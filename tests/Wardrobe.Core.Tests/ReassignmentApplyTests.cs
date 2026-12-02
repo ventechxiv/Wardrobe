@@ -53,7 +53,15 @@ public sealed class ReassignmentApplyTests : IDisposable
         var meta = new Dictionary<string, object?>
         {
             ["FileVersion"] = 4, ["Name"] = "Shirt", ["Author"] = "Author", ["Identifier"] = Guid.NewGuid().ToString(),
-            ["DefaultData"] = new Dictionary<string, object> { ["Files"] = files },
+            ["DefaultData"] = new Dictionary<string, object>
+            {
+                ["Files"] = files,
+                ["Manipulations"] = new object[]
+                {
+                    new { Type = "Eqdp", Manipulation = new { Gender = "Female", Race = "Midlander", SetId = 797, Slot = "Body", Entry = 12 } },
+                    new { Type = "Eqdp", Manipulation = new { Gender = "Female", Race = "Midlander", SetId = 797, Slot = "Legs", Entry = 192 } },
+                },
+            },
             ["Groups"] = new[]
             {
                 new Dictionary<string, object>
@@ -194,7 +202,7 @@ public sealed class ReassignmentApplyTests : IDisposable
     }
 
     [Fact]
-    public void Permanent_copy_is_the_whole_mod_plus_a_wardrobe_option_group()
+    public void Permanent_copy_is_the_whole_mod_with_the_item_moved()
     {
         var (game, mod, contents) = ReassignmentTests.Setup();
         WriteMod(mod, contents);
@@ -211,9 +219,15 @@ public sealed class ReassignmentApplyTests : IDisposable
         metaStream.CopyTo(ms);
         var read = Wardrobe.Core.Formats.Penumbra.PenumbraContentsReader.Parse(ms.ToArray(), new ModId("copy"));
         Assert.Equal((4, "Shirt on Target Shirt"), (read.FormatVersion, read.Text!.Name));
-        // The original mod is all there: its default files and its own option group, unchanged, and every file but backups.
+        // The rest of the mod is all there (its default data and its own option group, every file but backups), except the moved item:
+        // its model, material and textures (default data and the mod's own option) and its metadata are gone, so it is vanilla again.
         Assert.Equal(["", "Colour/Red", $"{result.GroupName}/{result.OptionName}"], read.Options.Select(o => o.Key));
-        Assert.Equal(contents.Options.Single().Redirects.Select(r => r.GamePath).Order(), read.Options[0].Redirects.Select(r => r.GamePath).Order());
+        Assert.Equal(["chara/equipment/e0797/model/c0101e0797_dwn.mdl", "mymod/glow.tex"], read.Options[0].Redirects.Select(r => r.GamePath).Order());
+        Assert.Empty(read.Options[1].Redirects);  // Colour/Red only recoloured the moved item
+        var keptMeta = Assert.Single(read.Options[0].Manipulations!);
+        Assert.Contains("\"Legs\"", keptMeta);  // the legs' metadata stays, the body's went
+        Assert.Equal(5, result.RemovedFromOriginal); // model, material, texture (default data), the option's texture, the body Eqdp
+        Assert.Contains(plan.UsedSourcePaths, p => p.EndsWith("c0101e0797_top.mdl", StringComparison.Ordinal));
         Assert.NotNull(zip.GetEntry("extra.tex"));
         Assert.Null(zip.GetEntry("old.json.bak"));
         Assert.Equal([result.OptionName], read.DefaultSelections![result.GroupName]); // the added group is on by default

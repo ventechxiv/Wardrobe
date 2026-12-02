@@ -17,7 +17,8 @@ public sealed record DerivedModInfo(string Name, string Author, string Descripti
 /// </summary>
 public static class DerivedModPackage
 {
-    public sealed record Result(string Path, long Bytes, int Files, string GroupName, string OptionName);
+    /// <param name="RemovedFromOriginal">Redirects and manipulations of the source item taken out of the copied mod.</param>
+    public sealed record Result(string Path, long Bytes, int Files, string GroupName, string OptionName, int RemovedFromOriginal = 0);
 
     /// <summary>Bytes the package's files will take before compression: the whole mod folder plus edited files.</summary>
     public static long EstimateBytes(ReassignmentPlan plan, string modFolder)
@@ -74,6 +75,10 @@ public static class DerivedModPackage
             }
         }
 
+        // A move, not a duplicate: the copy no longer changes the source item (its model, materials, textures and metadata for that
+        // set and slot), so it does not compete with another mod on that item. The mod's other items are untouched.
+        var removed = RemoveSourceItem(meta, plan);
+
         var groupName = $"Wardrobe: {plan.Request.TargetItem.Name}";
         var optionName = $"Show on {plan.Request.TargetItem.Name}";
         var groups = meta["Groups"] as JsonArray ?? [];
@@ -88,7 +93,8 @@ public static class DerivedModPackage
             ["Id"] = Guid.NewGuid().ToString(),
             ["Name"] = groupName,
             ["Description"] = $"Added by Wardrobe: shows this mod's {plan.Request.SourceItem.Name} on {plan.Request.TargetItem.Name} "
-                              + $"({plan.Source} → {plan.Target}). Turn it off to use the mod as it was.",
+                              + $"({plan.Source} → {plan.Target}). This copy no longer changes {plan.Request.SourceItem.Name}; "
+                              + "turning this option off shows the item on neither.",
             ["Priority"] = 0,
             ["DefaultSettings"] = 1,
             ["Options"] = new JsonArray
@@ -144,7 +150,90 @@ public static class DerivedModPackage
         }
 
         File.Move(temp, outputPath, overwrite: true);
-        return new Result(outputPath, bytes, files.Count - 1 + edited.Count, groupName, optionName);
+        return new Result(outputPath, bytes, files.Count - 1 + edited.Count, groupName, optionName, removed);
+    }
+
+    /// <summary>
+    /// Removes the source item from every part of the mod (default data, every option of Single/Multi groups, every container
+    /// of Combining groups): file redirects and swaps of its model, materials and textures (by the game's naming,
+    /// <c>…_{slot}.mdl</c>, <c>mt_c####{e|a}{set}_{slot}_*.mtrl</c>, textures named <c>…{e|a}{set}_{slot}_…</c>, plus every file in that folder the plan
+    /// used; paths outside the item's folder are kept), and its metadata (Eqp/Eqdp/Imc for that set and slot, Est for head/body, Gmp for head). Returns how many entries went.
+    /// </summary>
+    private static int RemoveSourceItem(JsonObject meta, ReassignmentPlan plan)
+    {
+        var src = plan.Source;
+        var folder = GearPaths.Folder(src.Kind, src.Set) + "/";
+        var setTag = $"{src.Kind}{src.Set:0000}_{src.Slot}";
+        var used = plan.UsedSourcePaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var slotName = PenumbraMeta.SlotName(src.Slot);
+        var estSlot = src.Slot switch { "met" => "Head", "top" => "Body", _ => null };
+        var objectType = src.Kind == 'a' ? "Accessory" : "Equipment";
+
+        bool IsSourcePath(string gamePath)
+        {
+            // Only the item's own folder: custom paths elsewhere (often shared, e.g. a body texture) stay in the mod.
+            var p = Wardrobe.Contracts.Library.GamePaths.Normalize(gamePath);
+            if (!p.StartsWith(folder, StringComparison.Ordinal))
+                return false;
+            if (used.Contains(p))
+                return true;
+            var name = p[(p.LastIndexOf('/') + 1)..];
+            return (p.Contains("/model/", StringComparison.Ordinal) && name.EndsWith($"_{src.Slot}.mdl", StringComparison.Ordinal))
+                   || ((p.Contains("/material/", StringComparison.Ordinal) || p.Contains("/texture/", StringComparison.Ordinal))
+                       && name.Contains(setTag + "_", StringComparison.Ordinal));
+        }
+
+        bool IsSourceManipulation(JsonNode? m)
+        {
+            if (m?["Manipulation"] is not JsonObject x)
+                return false;
+            int? Int(string k) => x[k] is JsonValue v && v.TryGetValue<int>(out var i) ? i : null;
+            string? Str(string k) => x[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+            return (string?)m["Type"] switch
+            {
+                "Eqp" or "Eqdp" => Int("SetId") == src.Set && Str("Slot") == slotName,
+                "Imc" => Str("ObjectType") == objectType && Int("PrimaryId") == src.Set && Str("EquipSlot") == slotName,
+                "Est" => estSlot is not null && Int("SetId") == src.Set && Str("Slot") == estSlot,
+                "Gmp" => src.Slot == "met" && Int("SetId") == src.Set,
+                _ => false,
+            };
+        }
+
+        var removed = 0;
+        void Clean(JsonNode? container)
+        {
+            if (container is not JsonObject c)
+                return;
+            foreach (var map in new[] { "Files", "FileSwaps" })
+                if (c[map] is JsonObject o)
+                    foreach (var key in o.Select(kv => kv.Key).Where(IsSourcePath).ToList())
+                    {
+                        o.Remove(key);
+                        removed++;
+                    }
+
+            if (c["Manipulations"] is JsonArray a)
+                for (var i = a.Count - 1; i >= 0; i--)
+                    if (IsSourceManipulation(a[i]))
+                    {
+                        a.RemoveAt(i);
+                        removed++;
+                    }
+        }
+
+        Clean(meta["DefaultData"]);
+        if (meta["Groups"] is JsonArray groups)
+            foreach (var g in groups)
+            {
+                if (g?["Options"] is JsonArray options)
+                    foreach (var o in options)
+                        Clean(o);
+                if (g?["Containers"] is JsonArray containers)
+                    foreach (var o in containers)
+                        Clean(o);
+            }
+
+        return removed;
     }
 
     /// <summary>The mod's files to copy (backups Penumbra leaves, *.bak, are skipped).</summary>

@@ -48,6 +48,9 @@ public sealed record ReassignmentPlan(
     IReadOnlyList<string> Blockers)
 {
     public bool CanApply => Blockers.Count == 0 && Files.Count > 0;
+
+    /// <summary>Normalised game paths of the source item that the plan takes from the mod (models, materials, textures, effects).</summary>
+    public IReadOnlyCollection<string> UsedSourcePaths { get; init; } = [];
 }
 
 /// <summary>
@@ -380,7 +383,10 @@ public static partial class ReassignmentPlanner
             => new(request, source, target,
                 files.Values.OrderBy(f => f.Role.StartsWith("material", StringComparison.Ordinal) ? 1 : f.Role.Contains("model", StringComparison.Ordinal) ? 0 : 2)
                     .ThenBy(f => f.GamePath, StringComparer.Ordinal).ToList(),
-                meta, fromMod, fromGame, unused, warnings.Distinct().ToList(), blockers.Distinct().ToList());
+                meta, fromMod, fromGame, unused, warnings.Distinct().ToList(), blockers.Distinct().ToList())
+            {
+                UsedSourcePaths = used.ToList(),
+            };
 
         private static string Yes(int bit) => bit != 0 ? "yes" : "no";
     }

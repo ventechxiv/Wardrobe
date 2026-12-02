@@ -159,6 +159,12 @@ metadata) and adds one Multi group "Wardrobe: <target item>" with a single optio
 reassignment's files, file swaps and manipulations; the `Identifier` gets a new GUID. Name "<mod> (+ <target item>)". Paths are
 written with the file's own capitalisation (one real mod's meta.json spelled 3 paths differently). FileVersion below 4 is refused.
 "Wear for everyone" then copies the original's option choices to the copy and turns the Wardrobe group on.
+**Then made a move (user report, 2026-12-01: the copy still listed the old item in Penumbra's Changed Items and conflicted with another
+mod on it):** before the Wardrobe group is added, the source item is removed from the default data, every Single/Multi option and every
+Combining container: redirects and swaps in the source item's folder for its model (`…_{slot}.mdl`), materials and textures (names
+containing `{e|a}{set}_{slot}_`) and every source-folder file the plan used, plus Eqp/Eqdp/Imc for that set and slot, Est (head/body) and
+Gmp (head). Paths outside the item's folder (often shared, e.g. body textures) are kept. Imc option groups are not edited. Name
+"<mod> (on <target item>)". Checked on 5 real mods: 5–40 entries removed each, nothing of the source item left, moved option complete.
 Checked: unit test (original groups and files intact, group on by default, backups skipped) and 5 real mods written and read back,
 0 inconsistent (≈500 MB of files). The description below is the first, item-only version.
 

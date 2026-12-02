@@ -1,5 +1,16 @@
 # Progress
 
+## 2026-12-01 — Saved copies move the item instead of duplicating it
+
+### Done
+- `DerivedModPackage.RemoveSourceItem` (see ITEM_REASSIGNMENT.md); `ReassignmentPlan.UsedSourcePaths`; copy named "(on <item>)";
+  Wear for everyone notes when the original mod is still on.
+- Tests: 327 total (322 run, 5 opt-in skipped), all passing; 5 real mods: no source-item files or metadata left in the copies.
+
+### Not verified in game yet
+- [ ] Penumbra's Changed Items for a new copy lists only the target item (plus the mod's other items).
+
+
 ## 2026-12-01 — Outfit conflicts, whole-archive imports, 7z/rar, whole-mod copies, resizable panels
 
 ### Done

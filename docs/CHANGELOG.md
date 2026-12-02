@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.2.0 — 2026-12-01
+- Saved copies ("Save as new mod", "Wear for everyone") now *move* the item: the copy no longer changes the original item (its model, materials, textures and metadata are taken out of every option), so it doesn't conflict with another mod on that item. The rest of the mod is unchanged. Wear for everyone warns when the original mod is still on.
+
 ## 0.1.1.0 — 2026-12-01
 - Outfits only switch off mods that change the same files as the outfit's mods (shared body/skin files don't count); everything else stays on, and the outfit's mods are raised above what remains.
 - Downloads: archives (.zip, and now .7z and .rar) holding mod packages are imported whole: every package inside, each disabled. "Only this" still imports one.

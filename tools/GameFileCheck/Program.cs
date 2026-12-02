@@ -133,7 +133,11 @@ foreach (var kv in fails.OrderByDescending(k => k.Value).Take(6)) Console.WriteL
             {
                 using var ms = new MemoryStream(); zip.GetEntry("meta.json").Open().CopyTo(ms);
                 var all = Wardrobe.Core.Formats.Penumbra.PenumbraContentsReader.Parse(ms.ToArray(), c.Mod).Options; var back = all[^1];
-                if (all.Count != c.Options.Count + 1 || all.Take(c.Options.Count).Zip(c.Options).Any(p => p.First.Redirects.Count != p.Second.Redirects.Count)) packageBad++;
+                var srcFolder = Wardrobe.Core.Reassignment.GearPaths.Folder(kind, set) + "/";
+                var leftover = all.Take(all.Count - 1).SelectMany(o => o.Redirects).Count(r => { var g = r.GamePath.ToLowerInvariant().Replace("\\", "/"); return g.StartsWith(srcFolder) && (g.EndsWith($"_{slot}.mdl") || g.Contains($"{kind}{set:0000}_{slot}_")); });
+                var leftoverMeta = all.Take(all.Count - 1).SelectMany(o => o.Manipulations ?? []).Count(m => m.Contains($"\"SetId\":{set},") && m.Contains($"\"{Wardrobe.Core.Reassignment.PenumbraMeta.SlotName(slot)}\""));
+                Console.WriteLine($"MOVE {Path.GetFileName(dir)} [{kind}{set:0000} {slot}]: removed {pmp.RemovedFromOriginal}, source-item files left {leftover}, source metadata left {leftoverMeta}, moved option files {back.Redirects.Count}");
+                if (all.Count != c.Options.Count + 1 || leftover > 0) packageBad++;
                 var missing = back.Redirects.Count(r => r.Kind == Wardrobe.Contracts.Engine.RedirectKind.File && zip.GetEntry(r.Target.Replace("\\", "/")) is null);
                 if (back.Redirects.Count != plan.Files.Count || missing > 0 || back.Manipulations.Count != plan.Meta.Count) packageBad++;
                 if (Environment.GetEnvironmentVariable("WARDROBE_DETAIL") == "1") Console.WriteLine($"PKG {Path.GetFileName(dir)}: opts {all.Count} vs {c.Options.Count}+1, redirects {back.Redirects.Count}/{plan.Files.Count}, missing {missing}, meta {back.Manipulations.Count}/{plan.Meta.Count}, perOption {string.Join(",", all.Take(c.Options.Count).Zip(c.Options).Where(p => p.First.Redirects.Count != p.Second.Redirects.Count).Select(p => p.Second.Key + ":" + p.First.Redirects.Count + "/" + p.Second.Redirects.Count).Take(3))}");

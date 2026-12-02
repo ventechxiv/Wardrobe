@@ -161,12 +161,13 @@ public sealed class ReassignmentService : IDisposable
 
         var meta = await engine.Mods.GetMetadataAsync(mod, ct).ConfigureAwait(false);
         var m = meta.IsSuccess ? meta.Value : null;
-        var name = $"{m?.Name ?? modName} (+ {target.Name})";
+        var name = $"{m?.Name ?? modName} (on {target.Name})";
         var info = new DerivedModInfo(
             name,
             m?.Author ?? "Unknown",
-            $"\"{m?.Name ?? modName}\" by {m?.Author ?? "unknown"}: the complete mod, plus an option group added by Wardrobe "
-            + $"({DateTimeOffset.Now:yyyy-MM-dd}) that also shows its {source.Name} on {target.Name}. The original mod's files belong to its author."
+            $"\"{m?.Name ?? modName}\" by {m?.Author ?? "unknown"}, with its {source.Name} moved to {target.Name} by Wardrobe "
+            + $"({DateTimeOffset.Now:yyyy-MM-dd}): everything else of the mod is unchanged; {source.Name} is left as the game has it. "
+            + "The original mod's files belong to its author."
             + $"\n\n{m?.Description}".TrimEnd(),
             m?.Version ?? "1.0.0",
             m?.Website,
@@ -190,8 +191,8 @@ public sealed class ReassignmentService : IDisposable
             return (result, $"Saved ({size}) to {result.Path}, but Penumbra cannot import it from Wardrobe; drag it into Penumbra yourself.", false);
         var imported = await engine.Mods.ImportPackageAsync(result.Path, ct).ConfigureAwait(false);
         return imported.IsSuccess
-            ? (result, $"Saved \"{name}\" ({size}) and handed it to Penumbra. It arrives disabled. It contains the whole mod plus the "
-                       + $"\"{result.GroupName}\" option, so you can use it instead of the original (turn the original and any temporary change off).", true)
+            ? (result, $"Saved \"{name}\" ({size}) and handed it to Penumbra. It arrives disabled. It is the whole mod with {source.Name} moved to "
+                       + $"{target.Name} (the \"{result.GroupName}\" option), so use it instead of the original: turn the original and any temporary change off.", true)
             : (result, $"Saved ({size}) to {result.Path}, but Penumbra did not import it: {imported.Message}", false);
     }
 
@@ -236,7 +237,8 @@ public sealed class ReassignmentService : IDisposable
             var added = now.Value.Where(m => !known.Contains(m.Id)).ToList();
             var match = added.FirstOrDefault(m => string.Equals(m.Name, expected, StringComparison.OrdinalIgnoreCase)) ?? (added.Count == 1 ? added[0] : null);
             if (match is not null)
-                return (match.Id, $"Installed \"{match.Name}\" in Penumbra." + await CopyOptionsAsync(mod, match.Id, result, ct).ConfigureAwait(false));
+                return (match.Id, $"Installed \"{match.Name}\" in Penumbra." + await CopyOptionsAsync(mod, match.Id, result, ct).ConfigureAwait(false)
+                                  + await OriginalStillOnAsync(mod, source, ct).ConfigureAwait(false));
         }
 
         return (null, $"Saved and handed to Penumbra, but it has not shown up in Penumbra's mod list yet. When it does, turn it on and wear {target.Name}.");
@@ -261,6 +263,18 @@ public sealed class ReassignmentService : IDisposable
         if (!(await engine.Settings.SetOptionsAsync(c.Id, copy, package.GroupName, [package.OptionName], ct).ConfigureAwait(false)).IsSuccess)
             problems++;
         return problems == 0 ? " Its options match the original's." : $" {problems} option setting(s) could not be copied; check its options in Penumbra.";
+    }
+
+    /// <summary>A note when the original mod is still enabled: it keeps changing the source item (and may compete there).</summary>
+    private async Task<string> OriginalStillOnAsync(ModId original, EquipmentModel source, CancellationToken ct)
+    {
+        var collection = await engine.Collections.GetLocalPlayerCollectionAsync(ct).ConfigureAwait(false);
+        if (!collection.IsSuccess || collection.Value is not { } c)
+            return string.Empty;
+        var s = await engine.Settings.GetAsync(c.Id, original, false, ct).ConfigureAwait(false);
+        return s.Value is { Enabled: true }
+            ? $" The original mod is still on, so {source.Name} still changes too; turn the original off in Penumbra if you don't want that."
+            : string.Empty;
     }
 
     // The package is named after the derived mod ("<mod> on <item>.pmp"), which is also the mod's name in its meta.json.
