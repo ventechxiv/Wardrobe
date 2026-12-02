@@ -2,7 +2,13 @@
   "Author": "ventechxiv",
   "Name": "Wardrobe",
   "Punchline": "An intelligent mod library and visual wardrobe.",
-  "Description": "Organises your mod library, shows mods as a browsable wardrobe and manages outfits. Currently works on top of Penumbra.\n\nCommands:\n/wardrobe - open the main window",
+  "Description": "Organises your Penumbra mod library into categories automatically, shows what each mod changes in game, sorts out conflicts with Smart Priority, manages outfits with Glamourer, and can show a gear mod on a different item.\n\nRequires Penumbra. Glamourer is optional (outfits and wearing items).\n\nCommands:\n/wardrobe - open the main window",
   "ApplicableVersion": "any",
-  "Tags": [ "penumbra", "mods", "wardrobe", "glamour" ]
+  "Tags": [
+    "penumbra",
+    "mods",
+    "wardrobe",
+    "glamour"
+  ],
+  "RepoUrl": "https://github.com/ventechxiv/Wardrobe"
 }

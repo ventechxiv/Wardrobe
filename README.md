@@ -5,9 +5,10 @@ categories automatically, shows what each one changes in game, sorts out conflic
 a gear mod on a different item.
 
 Wardrobe works **on top of Penumbra**: it talks to Penumbra through its official IPC and never writes to Penumbra's configuration
-or mod folders. New mods it imports arrive disabled; it never turns mods on, deletes or overwrites anything on its own.
+or mod folders. New mods it imports arrive disabled; it never turns mods on, deletes or overwrites anything on its own, only when you click
+something that says so.
 
-> Status: early development (0.1.0, unreleased). Built and tested against Dalamud API 15, Penumbra 1.7.2.1 and Glamourer 1.7.1.3.
+> Status: early development (0.1.0). Built and tested against Dalamud API 15, Penumbra 1.7.2.1 and Glamourer 1.7.1.3.
 
 ## Features
 
@@ -25,15 +26,31 @@ or mod folders. New mods it imports arrive disabled; it never turns mods on, del
   or save it as a new mod package (.pmp).
 - **Imports** — watches your downloads folder and imports mod packages through Penumbra (disabled).
 
-## Install (development build)
+## Install
 
-Wardrobe is not in a plugin repository yet.
+1. In game, open Dalamud Settings (`/xlsettings`) → **Experimental**.
+2. Under **Custom Plugin Repositories**, add this URL and tick **Enabled**, then **Save**:
+   ```
+   https://raw.githubusercontent.com/ventechxiv/Wardrobe/main/repo.json
+   ```
+3. Open the plugin installer (`/xlplugins`), search for **Wardrobe** and install it.
+4. `/wardrobe` opens the window. Penumbra is required; Glamourer is optional (outfits and wearing items).
+
+Wardrobe is a third-party plugin, not reviewed by the Dalamud team. It is early development software: keep backups of anything you
+care about (it never changes Penumbra's files, but mod settings changes are real).
+
+## Install from source (developers)
 
 1. Install the .NET 10 SDK and run XIVLauncher with Dalamud once.
 2. `dotnet build Wardrobe.slnx -c Release`
-3. In game: Dalamud Settings → Experimental → Dev Plugin Locations → add
-   `src/Wardrobe.Plugin/bin/Release/Wardrobe.dll`, then enable Wardrobe in the plugin installer.
-4. `/wardrobe` opens the window. Penumbra is required; Glamourer is optional (outfits and wearing items).
+3. Dalamud Settings → Experimental → Dev Plugin Locations → add `src/Wardrobe.Plugin/bin/Release/Wardrobe.dll`.
+
+## Releasing (maintainer)
+
+1. Raise `<Version>` in `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj`.
+2. `dotnet build src/Wardrobe.Plugin/Wardrobe.Plugin.csproj -c Release` → `src/Wardrobe.Plugin/bin/Release/Wardrobe/latest.zip`.
+3. `gh release create v<version> src/Wardrobe.Plugin/bin/Release/Wardrobe/latest.zip --title "Wardrobe <version>"`.
+4. In `repo.json`, set both versions, `LastUpdate` (Unix time) and the three download links to the new tag; commit and push.
 
 ## Building and testing
 
