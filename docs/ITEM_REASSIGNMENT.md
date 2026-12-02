@@ -153,6 +153,16 @@ plugin then shows it to others.
 
 ## Step 4 built (2026-12-01): permanent copy (derived mod package)
 
+**Changed later the same day (user request): the copy is the whole mod.** `DerivedModPackage.Write` now copies every file of the
+source mod (except Penumbra's `*.bak` backups) under its own relative path, keeps its `meta.json` (all option groups, default data,
+metadata) and adds one Multi group "Wardrobe: <target item>" with a single option "Show on <target item>", on by default, holding the
+reassignment's files, file swaps and manipulations; the `Identifier` gets a new GUID. Name "<mod> (+ <target item>)". Paths are
+written with the file's own capitalisation (one real mod's meta.json spelled 3 paths differently). FileVersion below 4 is refused.
+"Wear for everyone" then copies the original's option choices to the copy and turns the Wardrobe group on.
+Checked: unit test (original groups and files intact, group on by default, backups skipped) and 5 real mods written and read back,
+0 inconsistent (≈500 MB of files). The description below is the first, item-only version.
+
+
 - `DerivedModPackage.Write`: a .pmp (zip) with a FileVersion 4 `meta.json` (Name "<mod> on <target item>", the original author,
   a description naming the source mod and that its files belong to its author, original version/website/tags + "Wardrobe item change",
   `DefaultData` with Files / FileSwaps / Manipulations, no groups) — the layout of a real downloaded .pmp and of the user's library.

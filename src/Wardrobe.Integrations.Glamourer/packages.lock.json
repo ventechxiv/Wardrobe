@@ -19,6 +19,11 @@
         "resolved": "5.0.21",
         "contentHash": "ykJ7ffFl7P9YQKR/PLci6zupiLrsSCNkOTiw6OtzntH7d2kCYp5L1+3a/pksKgTEHcJBoPXFtg7VZSGVBseN9w=="
       },
+      "SharpCompress": {
+        "type": "Transitive",
+        "resolved": "0.50.12",
+        "contentHash": "mWQN8nU4VTF0LMJSQsKLpMScgWzVuF9OE17r9y/kiXb6ssW2JIgWaCjWeNmD1Jt6N5u6Hs1aksJoRdLbb7jTcw=="
+      },
       "wardrobe.contracts": {
         "type": "Project"
       },
@@ -26,6 +31,7 @@
         "type": "Project",
         "dependencies": {
           "LiteDB": "[5.0.21, )",
+          "SharpCompress": "[0.50.12, )",
           "Wardrobe.Contracts": "[1.0.0, )"
         }
       }

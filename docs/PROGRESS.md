@@ -1,5 +1,21 @@
 # Progress
 
+## 2026-12-01 — Outfit conflicts, whole-archive imports, 7z/rar, whole-mod copies, resizable panels
+
+### Done
+- Outfits: `OutfitPlanner.Plan` takes the active paths of every enabled mod and outfit mod (`SmartPriorityService.ActivePathsAsync`,
+  outfit mods with the outfit's options) and offers to switch off only in-scope mods sharing a non-shared-dependency file with the
+  outfit; mods never analysed are left on with a warning; without analysis data the old behaviour remains. Outfit UI wording updated.
+- Imports: containers are Ready and imported whole (`ImportQueue.InstallAllAsync`); 7z/rar via SharpCompress 0.50.12 (MIT, approved)
+  with the zip limits; archive entry paths normalised ("./" stripped). Imports tab: "Import all (N)", "Only this", retry.
+- Permanent copy = whole mod + "Wardrobe: <item>" group (see ITEM_REASSIGNMENT.md); copy gets the original's options.
+- `PanelLayout`: resizable / collapsible left panels (Outfits, Items, Gear, Conflicts), widths in settings key `ui.panels`.
+- Tests: 327 total (322 run, 5 opt-in skipped), all passing; real-data: 5 whole-mod copies consistent. Release zip includes SharpCompress.dll.
+
+### Not verified in game yet
+- [ ] Outfit apply only offers colliding mods; panels resize/hide and remember; archive and 7z/rar downloads import; whole-mod copy in Penumbra.
+
+
 ## 2026-12-01 — "Wear for everyone" (changes visible through sync plugins)
 
 ### Done

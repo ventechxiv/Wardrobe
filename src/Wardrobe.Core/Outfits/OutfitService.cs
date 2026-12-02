@@ -40,15 +40,19 @@ public static class OutfitPlanner
         => primaryCategories.Any(k => Taxonomy.SelfAndAncestors(k).Any(scope.Contains));
 
     /// <summary>
-    /// Works out every change: enable the outfit's mods and set their saved options; switch off other enabled mods
-    /// in the outfit's scope (optional, listed for confirmation). Mods outside the scope are never touched.
+    /// Works out every change: enable the outfit's mods and set their saved options; switch off other enabled mods in the
+    /// outfit's scope that change the same game files as the outfit's mods (optional, listed for confirmation). Mods that don't
+    /// collide with the outfit stay on; mods outside the scope are never touched (Smart Priority makes the outfit win those).
+    /// Without <paramref name="activePaths"/> (no analysis available) every enabled mod in scope is offered, as before.
     /// </summary>
+    /// <param name="activePaths">Game paths each mod redirects with the options it will run with (outfit mods: the outfit's options).</param>
     public static OutfitPlan Plan(
         Outfit outfit,
         CollectionInfo collection,
         IReadOnlyList<ModRow> rows,
         IReadOnlyDictionary<ModId, ModSettings> settings,
-        Func<ModId, IEnumerable<string>> primaryCategories)
+        Func<ModId, IEnumerable<string>> primaryCategories,
+        IReadOnlyDictionary<ModId, HashSet<string>>? activePaths = null)
     {
         var byId = rows.ToDictionary(r => r.Id);
         var inOutfit = outfit.Mods.Select(m => m.Mod).ToHashSet();
@@ -76,11 +80,39 @@ public static class OutfitPlanner
             }
         }
 
+        // Files the outfit needs. Body/skin and other shared files many mods rely on don't make a mod "conflict" with the outfit.
+        var outfitFiles = activePaths is null
+            ? null
+            : outfit.Mods.Where(m => byId.ContainsKey(m.Mod)).SelectMany(m => activePaths.GetValueOrDefault(m.Mod) ?? [])
+                .Where(p => !Priority.ActiveResources.IsSharedDependency(p)).ToHashSet(StringComparer.Ordinal);
+        var notChecked = new List<string>();
         foreach (var row in rows.Where(r => r.Enabled && !inOutfit.Contains(r.Id)).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
-            if (InScope(primaryCategories(row.Id), outfit.Scope.Count > 0 ? outfit.Scope : DefaultScope))
+        {
+            if (!InScope(primaryCategories(row.Id), outfit.Scope.Count > 0 ? outfit.Scope : DefaultScope))
+                continue;
+            if (outfitFiles is null)
+            {
                 changes.Add(new PlannedChange(row.Id, row.Name, ChangeKind.Disable, "switch off (not part of this outfit)", true));
+                continue;
+            }
 
-        return new OutfitPlan(outfit, collection, changes, missing);
+            if (activePaths!.GetValueOrDefault(row.Id) is not { } paths)
+            {
+                notChecked.Add(row.Name);
+                continue;
+            }
+
+            var shared = paths.Count(outfitFiles.Contains);
+            if (shared > 0)
+                changes.Add(new PlannedChange(row.Id, row.Name, ChangeKind.Disable,
+                    $"switch off (changes {shared} of the same file{(shared == 1 ? "" : "s")} as this outfit)", true));
+        }
+
+        var warnings = notChecked.Count == 0 ? null : new List<string>
+        {
+            $"Not checked for conflicts (not analysed yet), left on: {string.Join(", ", notChecked.Take(6))}{(notChecked.Count > 6 ? $" and {notChecked.Count - 6} more" : "")}.",
+        };
+        return new OutfitPlan(outfit, collection, changes, missing, warnings);
     }
 }
 
@@ -180,8 +212,25 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
         if (snap.Collection is not { } collection)
             throw new InvalidOperationException("No collection is active for your character.");
         var all = await engine.Settings.GetAllAsync(collection.Id, ct: ct).ConfigureAwait(false);
-        var plan = OutfitPlanner.Plan(outfit, collection, snap.Mods, all.IsSuccess ? all.Value! : new Dictionary<ModId, ModSettings>(), Primary);
-        return plan with { Warnings = Warnings(outfit) };
+        var settings = all.IsSuccess ? all.Value! : new Dictionary<ModId, ModSettings>();
+
+        // Which files every enabled mod and every outfit mod (with the outfit's options) changes, from the stored analysis.
+        IReadOnlyDictionary<ModId, HashSet<string>>? active = null;
+        if (priority is not null)
+        {
+            var mods = snap.Mods.Where(r => r.Enabled).Select(r => r.Id).Concat(outfit.Mods.Select(m => m.Mod)).ToHashSet();
+            var overrides = outfit.Mods.ToDictionary(m => m.Mod, m =>
+            {
+                var merged = new Dictionary<string, IReadOnlyList<string>>(settings.GetValueOrDefault(m.Mod)?.SelectedOptions ?? new Dictionary<string, IReadOnlyList<string>>());
+                foreach (var (g, o) in m.Options)
+                    merged[g] = o;
+                return (IReadOnlyDictionary<string, IReadOnlyList<string>>)merged;
+            });
+            active = await priority.ActivePathsAsync(mods, settings, overrides, ct).ConfigureAwait(false);
+        }
+
+        var plan = OutfitPlanner.Plan(outfit, collection, snap.Mods, settings, Primary, active);
+        return plan with { Warnings = [.. Warnings(outfit), .. plan.Warnings ?? []] };
     }
 
     private List<string> Warnings(Outfit outfit)

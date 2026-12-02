@@ -125,20 +125,22 @@ foreach (var kv in fails.OrderByDescending(k => k.Value).Take(6)) Console.WriteL
             return File.Exists(full) ? File.ReadAllBytes(full) : null;
         });
         planned++; if (plan.CanApply) ok++;
-        if (plan.CanApply && packaged < 15)
+        if (plan.CanApply && packaged < 5)
         {
             var outDir = Path.Combine(Path.GetTempPath(), "wardrobe-pmp-check");
             var pmp = Wardrobe.Core.Reassignment.DerivedModPackage.Write(plan, dir, new("check", "a", "d", "1", null, []), Path.Combine(outDir, $"{packaged}.pmp"));
             using (var zip = System.IO.Compression.ZipFile.OpenRead(pmp.Path))
             {
                 using var ms = new MemoryStream(); zip.GetEntry("meta.json").Open().CopyTo(ms);
-                var back = Wardrobe.Core.Formats.Penumbra.PenumbraContentsReader.Parse(ms.ToArray(), c.Mod).Options.Single();
+                var all = Wardrobe.Core.Formats.Penumbra.PenumbraContentsReader.Parse(ms.ToArray(), c.Mod).Options; var back = all[^1];
+                if (all.Count != c.Options.Count + 1 || all.Take(c.Options.Count).Zip(c.Options).Any(p => p.First.Redirects.Count != p.Second.Redirects.Count)) packageBad++;
                 var missing = back.Redirects.Count(r => r.Kind == Wardrobe.Contracts.Engine.RedirectKind.File && zip.GetEntry(r.Target.Replace("\\", "/")) is null);
                 if (back.Redirects.Count != plan.Files.Count || missing > 0 || back.Manipulations.Count != plan.Meta.Count) packageBad++;
+                if (Environment.GetEnvironmentVariable("WARDROBE_DETAIL") == "1") Console.WriteLine($"PKG {Path.GetFileName(dir)}: opts {all.Count} vs {c.Options.Count}+1, redirects {back.Redirects.Count}/{plan.Files.Count}, missing {missing}, meta {back.Manipulations.Count}/{plan.Meta.Count}, perOption {string.Join(",", all.Take(c.Options.Count).Zip(c.Options).Where(p => p.First.Redirects.Count != p.Second.Redirects.Count).Select(p => p.Second.Key + ":" + p.First.Redirects.Count + "/" + p.Second.Redirects.Count).Take(3))}");
                 packageBytes += pmp.Bytes;
             }
             packaged++;
-            if (packaged == 15) Directory.Delete(outDir, true);
+            if (packaged == 5) Directory.Delete(outDir, true);
         }
         files += plan.Files.Count; metaCount += plan.Meta.Count;
         foreach (var b in plan.Blockers) blockers[Shape(b)] = blockers.GetValueOrDefault(Shape(b)) + 1;

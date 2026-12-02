@@ -12,7 +12,8 @@ namespace Wardrobe.UI;
 /// mounts, minions, fashion accessories, emotes) with every mod for it and which one shows. Merges the former Items and
 /// Equipment tabs.
 /// </summary>
-public sealed class ItemsTab(CategoryIndex categories, ModLibraryService library, ModThumbnails thumbnails, SmartPriorityUi priority, EquipmentTab equipment)
+public sealed class ItemsTab(CategoryIndex categories, ModLibraryService library, ModThumbnails thumbnails, SmartPriorityUi priority, EquipmentTab equipment,
+    PanelLayout panels)
 {
     private static readonly Vector4 Good = new(0.45f, 0.85f, 0.45f, 1f);
     private static readonly Vector4 Warn = new(1f, 0.75f, 0.3f, 1f);
@@ -84,8 +85,7 @@ public sealed class ItemsTab(CategoryIndex categories, ModLibraryService library
             .ToList();
 
         var avail = ImGui.GetContentRegionAvail();
-        DrawList(visible, rows, new Vector2(Math.Min(380f, avail.X * 0.45f), avail.Y));
-        ImGui.SameLine();
+        panels.Left("items", 360f, avail.Y, size => DrawList(visible, rows, size));
         if (ImGui.BeginChild("##itemdetail", new Vector2(0, avail.Y), true))
         {
             if (selected is { } key && entities.FirstOrDefault(e => e.Key == key) is { } entity)

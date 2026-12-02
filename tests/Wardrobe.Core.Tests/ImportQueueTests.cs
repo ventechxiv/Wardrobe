@@ -136,8 +136,9 @@ public sealed class ImportQueueTests : IDisposable
         };
         var zip = Zips.Make(("visor/Facewear.pmp", Zips.PenumbraV4("Facewear")), ("visor/Wrist.pmp", Zips.PenumbraV4("Wrist")));
         var rec = await Download(rig, "visor.zip", zip);
-        Assert.Equal(ImportState.NeedsChoice, rec.State);
+        Assert.Equal(ImportState.Ready, rec.State);
 
+        // Choosing one package of an archive still works (Imports tab: "Import only this").
         await rig.Queue.InstallAsync(new ImportQueue.Request(rec.Id, "visor/Wrist.pmp", false), Ct);
 
         var done = await Get(rig, rec.Id);
@@ -191,7 +192,7 @@ public sealed class ImportQueueTests : IDisposable
     }
 
     [Fact]
-    public async Task Auto_import_takes_only_new_single_packages_without_an_installed_name()
+    public async Task Auto_import_takes_only_new_packages_and_archives_without_an_installed_name()
     {
         using var rig = Create(setup: e => e.InstalledMods[new ModId("Wedding Rings")] = "Wedding Rings");
         await rig.Library.RefreshAsync(Ct);
@@ -211,7 +212,6 @@ public sealed class ImportQueueTests : IDisposable
         await rig.Watcher.TickAsync(Ct);
         await rig.Watcher.TickAsync(Ct);
         var rings = await Download(rig, "rings.pmp", Zips.PenumbraV4("Wedding Rings"));
-        var zip = await Download(rig, "visor.zip", Zips.Make(("a.pmp", Zips.PenumbraV4("A"))));
         var fresh = await Download(rig, "Fireworks.pmp", Zips.PenumbraV4());
 
         for (var i = 0; i < 100 && (await Get(rig, fresh.Id)).State != ImportState.Installed; i++)
@@ -220,10 +220,57 @@ public sealed class ImportQueueTests : IDisposable
         Assert.Equal(ImportState.Installed, (await Get(rig, fresh.Id)).State);
         Assert.Equal(fresh.SourcePath, Assert.Single(rig.Engine.ImportCalls));
         Assert.Contains("An installed mod has this name", rig.Queue.AutoImportBlocker(await Get(rig, rings.Id)) ?? "");
-        Assert.Equal(ImportState.NeedsChoice, (await Get(rig, zip.Id)).State);
         var oldRec = (await rig.History.GetRecentAsync(ct: Ct)).Single(r => r.FileName == "old.pmp");
         Assert.True(oldRec.Baseline, $"{oldRec.State} {oldRec.Message} baseline={oldRec.Baseline}");
         Assert.Contains("already in the folder", rig.Queue.AutoImportBlocker(oldRec) ?? "");
+    }
+
+    [Fact]
+    public async Task An_archive_of_packages_is_imported_whole_one_package_at_a_time()
+    {
+        using var rig = Create();
+        // Penumbra stand-in: each install adds a mod named like the package's own meta.json.
+        rig.Engine.OnImport = path =>
+        {
+            var name = PackageInspector.Inspect(path).Info!.Name!;
+            Assert.StartsWith(rig.Staging, path); // copied out to Wardrobe's staging, never extracted into Downloads
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(30);
+                rig.Engine.InstalledMods[new ModId(name)] = name;
+                rig.Engine.MetadataNames[new ModId(name)] = name;
+                rig.Engine.RaiseChanged(new ModChange(ModChangeKind.Added, new ModId(name), null));
+            });
+            return EngineResult.Ok();
+        };
+        var rec = await Download(rig, "set.zip", Zips.Make(("Bibo/Top.pmp", Zips.PenumbraV4("Top")), ("Gen3/Top.pmp", Zips.PenumbraV4("Top Gen3")),
+            ("readme.txt", "hi"u8.ToArray()), ("broken.pmp", "not a zip"u8.ToArray())));
+
+        await rig.Queue.InstallAsync(new ImportQueue.Request(rec.Id, null, false), Ct);
+
+        var done = await Get(rig, rec.Id);
+        Assert.Equal(ImportState.Installed, done.State);
+        Assert.Equal(2, rig.Engine.ImportCalls.Count); // both packages (same file name, different folders); the broken one never reaches Penumbra...
+        Assert.Contains("Installed 2 of 3", done.Message);
+        Assert.Contains("broken.pmp", done.Message);      // ...which is reported, not fatal
+        Assert.Empty(rig.Engine.SetEnabledCalls);
+        Assert.Empty(Directory.EnumerateFiles(rig.Staging, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task A_7z_archive_is_imported_through_the_same_path()
+    {
+        using var rig = Create();
+        PenumbraAdds(rig.Engine, "Seven Top", "Seven Top");
+        var rec = await Download(rig, "set.7z", PackageInspectorTests.SevenZipFixture);
+        Assert.Equal(ImportState.Ready, rec.State);
+
+        await rig.Queue.InstallAsync(new ImportQueue.Request(rec.Id, null, false), Ct);
+
+        var done = await Get(rig, rec.Id);
+        Assert.Equal(ImportState.Installed, done.State);
+        Assert.Contains("Installed 1 of 1", done.Message);
+        Assert.Equal("Seven Top.pmp", Path.GetFileName(Assert.Single(rig.Engine.ImportCalls)));
     }
 
     /// <summary>Regression: the UI reads Pending every frame while an import runs; it threw NotSupportedException in game.</summary>

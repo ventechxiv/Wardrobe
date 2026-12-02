@@ -97,6 +97,11 @@
           "System.IO.Hashing": "9.0.8"
         }
       },
+      "SharpCompress": {
+        "type": "Transitive",
+        "resolved": "0.50.12",
+        "contentHash": "mWQN8nU4VTF0LMJSQsKLpMScgWzVuF9OE17r9y/kiXb6ssW2JIgWaCjWeNmD1Jt6N5u6Hs1aksJoRdLbb7jTcw=="
+      },
       "SQLitePCLRaw.bundle_e_sqlite3": {
         "type": "Transitive",
         "resolved": "2.1.13",
@@ -136,6 +141,7 @@
         "type": "Project",
         "dependencies": {
           "LiteDB": "[5.0.21, )",
+          "SharpCompress": "[0.50.12, )",
           "Wardrobe.Contracts": "[1.0.0, )"
         }
       },

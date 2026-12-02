@@ -161,12 +161,13 @@ public sealed class ReassignmentService : IDisposable
 
         var meta = await engine.Mods.GetMetadataAsync(mod, ct).ConfigureAwait(false);
         var m = meta.IsSuccess ? meta.Value : null;
-        var name = $"{m?.Name ?? modName} on {target.Name}";
+        var name = $"{m?.Name ?? modName} (+ {target.Name})";
         var info = new DerivedModInfo(
             name,
             m?.Author ?? "Unknown",
-            $"\"{m?.Name ?? modName}\" by {m?.Author ?? "unknown"}, moved from {source.Name} to {target.Name} by Wardrobe "
-            + $"({DateTimeOffset.Now:yyyy-MM-dd}). The original mod's files belong to its author.\n\n{m?.Description}".TrimEnd(),
+            $"\"{m?.Name ?? modName}\" by {m?.Author ?? "unknown"}: the complete mod, plus an option group added by Wardrobe "
+            + $"({DateTimeOffset.Now:yyyy-MM-dd}) that also shows its {source.Name} on {target.Name}. The original mod's files belong to its author."
+            + $"\n\n{m?.Description}".TrimEnd(),
             m?.Version ?? "1.0.0",
             m?.Website,
             [.. (m?.Tags ?? []), "Wardrobe item change"]);
@@ -189,7 +190,8 @@ public sealed class ReassignmentService : IDisposable
             return (result, $"Saved ({size}) to {result.Path}, but Penumbra cannot import it from Wardrobe; drag it into Penumbra yourself.", false);
         var imported = await engine.Mods.ImportPackageAsync(result.Path, ct).ConfigureAwait(false);
         return imported.IsSuccess
-            ? (result, $"Saved \"{name}\" ({size}) and handed it to Penumbra. It arrives disabled; turn it on when you want it (and turn off the original or the temporary change, so they don't compete).", true)
+            ? (result, $"Saved \"{name}\" ({size}) and handed it to Penumbra. It arrives disabled. It contains the whole mod plus the "
+                       + $"\"{result.GroupName}\" option, so you can use it instead of the original (turn the original and any temporary change off).", true)
             : (result, $"Saved ({size}) to {result.Path}, but Penumbra did not import it: {imported.Message}", false);
     }
 
@@ -234,10 +236,31 @@ public sealed class ReassignmentService : IDisposable
             var added = now.Value.Where(m => !known.Contains(m.Id)).ToList();
             var match = added.FirstOrDefault(m => string.Equals(m.Name, expected, StringComparison.OrdinalIgnoreCase)) ?? (added.Count == 1 ? added[0] : null);
             if (match is not null)
-                return (match.Id, $"Installed \"{match.Name}\" in Penumbra.");
+                return (match.Id, $"Installed \"{match.Name}\" in Penumbra." + await CopyOptionsAsync(mod, match.Id, result, ct).ConfigureAwait(false));
         }
 
         return (null, $"Saved and handed to Penumbra, but it has not shown up in Penumbra's mod list yet. When it does, turn it on and wear {target.Name}.");
+    }
+
+    /// <summary>
+    /// Gives the copy the original's option choices (the change was planned with them) and turns the added Wardrobe group on.
+    /// Settings only; the copy is not turned on here.
+    /// </summary>
+    private async Task<string> CopyOptionsAsync(ModId original, ModId copy, DerivedModPackage.Result package, CancellationToken ct)
+    {
+        if (!engine.Capabilities.Supports(EngineCapability.SetModOptions))
+            return string.Empty;
+        var collection = await engine.Collections.GetLocalPlayerCollectionAsync(ct).ConfigureAwait(false);
+        if (!collection.IsSuccess || collection.Value is not { } c)
+            return string.Empty;
+        var settings = await engine.Settings.GetAsync(c.Id, original, false, ct).ConfigureAwait(false);
+        var problems = 0;
+        foreach (var (group, options) in settings.Value?.SelectedOptions ?? new Dictionary<string, IReadOnlyList<string>>())
+            if (!(await engine.Settings.SetOptionsAsync(c.Id, copy, group, options, ct).ConfigureAwait(false)).IsSuccess)
+                problems++;
+        if (!(await engine.Settings.SetOptionsAsync(c.Id, copy, package.GroupName, [package.OptionName], ct).ConfigureAwait(false)).IsSuccess)
+            problems++;
+        return problems == 0 ? " Its options match the original's." : $" {problems} option setting(s) could not be copied; check its options in Penumbra.";
     }
 
     // The package is named after the derived mod ("<mod> on <item>.pmp"), which is also the mod's name in its meta.json.

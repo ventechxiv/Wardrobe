@@ -210,7 +210,8 @@ public sealed class DownloadWatcher : IDisposable
     public static ImportState StateFor(PackageKind? kind, int nested) => kind switch
     {
         PackageKind.PenumbraPackage or PackageKind.TexToolsPackage => ImportState.Ready,
-        PackageKind.Container when nested > 0 => ImportState.NeedsChoice,
+        // Archives holding mod packages are imported whole: every package inside (user's choice, 2026-12-01).
+        PackageKind.Container when nested > 0 => ImportState.Ready,
         null => ImportState.Detected,
         _ => ImportState.NotImportable,
     };

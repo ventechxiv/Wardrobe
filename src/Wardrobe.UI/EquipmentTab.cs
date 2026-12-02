@@ -53,9 +53,12 @@ public sealed class EquipmentTab
 
     public event Action<ModId>? ShowMod;
 
+    private readonly PanelLayout panels;
+
     public EquipmentTab(EquipmentService service, CategoryIndex categories, ModLibraryService library, ModThumbnails thumbnails, SmartPriorityUi priority,
-        ProfileService profiles)
+        ProfileService profiles, PanelLayout panels)
     {
+        this.panels = panels;
         this.service = service;
         this.library = library;
         this.thumbnails = thumbnails;
@@ -98,8 +101,7 @@ public sealed class EquipmentTab
 
         DrawFilters();
         var avail = ImGui.GetContentRegionAvail();
-        DrawList(new Vector2(Math.Min(440f, avail.X * 0.45f), avail.Y));
-        ImGui.SameLine();
+        panels.Left("gear", 400f, avail.Y, DrawList);
         if (ImGui.BeginChild("##equipdetail", new Vector2(0, avail.Y), true))
         {
             if (selected is { } id && data.Entries.FirstOrDefault(e => e.ItemId == id) is { } entry)

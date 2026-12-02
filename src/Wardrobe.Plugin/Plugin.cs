@@ -106,6 +106,7 @@ public sealed class Plugin : IDalamudPlugin
             .AddSingleton<OutfitService>()
             .AddSingleton<OutfitsTab>()
             .AddSingleton<LibraryNavigator>()
+            .AddSingleton<PanelLayout>()
             .AddSingleton<MainWindow>()
             .BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
 

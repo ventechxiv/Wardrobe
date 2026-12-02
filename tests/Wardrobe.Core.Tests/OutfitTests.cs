@@ -155,6 +155,39 @@ public sealed class OutfitTests
     }
 
     [Fact]
+    public void Only_mods_that_change_the_same_files_as_the_outfit_are_switched_off()
+    {
+        static ModRow Row(string id, bool on) => new(new ModId(id), id, on, 0, false, true);
+        var rows = new[] { Row("Skirt", false), Row("OtherSkirt", true), Row("Top", true), Row("SkinSharer", true), Row("NewMod", true), Row("Hair", true) };
+        var categories = new Dictionary<string, string[]>
+        {
+            ["Skirt"] = ["clothing/bottoms/skirts"], ["OtherSkirt"] = ["clothing/bottoms/skirts"], ["Top"] = ["clothing/tops"],
+            ["SkinSharer"] = ["clothing/tops"], ["NewMod"] = ["clothing/tops"], ["Hair"] = ["appearance/hair"],
+        };
+        const string skirtModel = "chara/equipment/e0001/model/c0201e0001_dwn.mdl";
+        const string skin = "chara/human/c0201/obj/body/b0001/texture/c0201b0001_b_d.tex";
+        var active = new Dictionary<ModId, HashSet<string>>
+        {
+            [new ModId("Skirt")] = [skirtModel, skin],
+            [new ModId("OtherSkirt")] = [skirtModel],                                            // same skirt model: conflict
+            [new ModId("Top")] = ["chara/equipment/e0005/model/c0201e0005_top.mdl"],             // different item: stays on
+            [new ModId("SkinSharer")] = ["chara/equipment/e0006/model/c0201e0006_top.mdl", skin], // only a shared body file: stays on
+            [new ModId("Hair")] = [skirtModel],                                                  // outside the outfit's scope: never switched off
+            // NewMod: not analysed yet
+        };
+        var outfit = new Outfit(0, "o", [new OutfitMod(new ModId("Skirt"), "Skirt", new Dictionary<string, IReadOnlyList<string>>())],
+            OutfitPlanner.DefaultScope, null, null, null, DateTimeOffset.Now, DateTimeOffset.Now);
+
+        var plan = OutfitPlanner.Plan(outfit, new CollectionInfo(new CollectionId(Guid.NewGuid()), "c"), rows, new Dictionary<ModId, ModSettings>(),
+            m => categories[m.Directory], active);
+
+        var off = Assert.Single(plan.Changes, c => c.Kind == ChangeKind.Disable);
+        Assert.Equal("OtherSkirt", off.Name);
+        Assert.Contains("1 of the same file", off.Detail);
+        Assert.Contains(plan.Warnings!, w => w.Contains("NewMod"));
+    }
+
+    [Fact]
     public async Task Apply_then_undo_restores_mods_options_and_the_exact_glamourer_look()
     {
         using var rig = await Create();

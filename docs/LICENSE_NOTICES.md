@@ -11,6 +11,7 @@ Wardrobe itself is MIT-licensed (see ../LICENSE).
 | Glamourer.Api | MIT (© Ottermandias) | NuGet reference for IPC contracts (outfits, "Wear this"); removed and restored 2026-12-01 |
 | Microsoft.Data.Sqlite / SQLitePCLRaw | MIT / Apache-2.0 | Local database |
 | Microsoft.Extensions.DependencyInjection | MIT | Service composition |
+| SharpCompress 0.50.12 | MIT (© Adam Hathcock) | Reading downloaded .7z and .rar archives (approved by the user 2026-12-01); redistributed with the plugin |
 | LiteDB 5.0.21 | MIT (© Mauricio David) | Reading a copy of Penumbra's `mod_data.db` (notes, local tags, favourites, import dates); redistributed with the plugin |
 | xUnit | Apache-2.0 | Tests only |
 | FFXIVClientStructs | MIT | Native engine research (bundled with Dalamud) |

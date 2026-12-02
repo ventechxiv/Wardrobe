@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.1.0 — unreleased
+## 0.1.1.0 — 2026-12-01
+- Outfits only switch off mods that change the same files as the outfit's mods (shared body/skin files don't count); everything else stays on, and the outfit's mods are raised above what remains.
+- Downloads: archives (.zip, and now .7z and .rar) holding mod packages are imported whole: every package inside, each disabled. "Only this" still imports one.
+- "Save as new mod" / "Wear for everyone" save the whole mod (all its options) plus a "Wardrobe: <item>" option, instead of only the changed item.
+- The lists on Outfits, Items, Gear and Conflicts are resizable (drag the bar) and can be hidden (double-click the bar); widths are remembered.
 - "Wear for everyone" in Change item: installs a permanent copy, turns it on with Smart Priority and puts the item on, so other players see it through sync plugins (a temporary change is only visible to you; the tooltip now says so).
 - "Change item" can save the change as a new mod (.pmp) to keep or share, and optionally import it into Penumbra (disabled). The package credits the original author; share it only where the author allows.
 - Fix: the inspector's buttons wrap to the next line instead of being cut off.

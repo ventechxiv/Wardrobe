@@ -114,6 +114,18 @@ public sealed class SmartPriorityService
     }
 
     /// <summary>Every conflict between enabled mods in the local player's effective collection (for the dashboard). Changes nothing.</summary>
+    /// <summary>
+    /// Game paths each mod redirects with its current options (or <paramref name="overrides"/>), from the stored analysis.
+    /// Mods never analysed are absent.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<ModId, HashSet<string>>> ActivePathsAsync(IReadOnlyCollection<ModId> mods, IReadOnlyDictionary<ModId, ModSettings> settings,
+        IReadOnlyDictionary<ModId, IReadOnlyDictionary<string, IReadOnlyList<string>>>? overrides = null, CancellationToken ct = default)
+    {
+        var stored = await store.GetStoredContentsAsync(mods, ct).ConfigureAwait(false);
+        return stored.ToDictionary(kv => kv.Key, kv => ActiveResources.Paths(kv.Value,
+            overrides?.GetValueOrDefault(kv.Key) is { } o ? o : ActiveResources.Selection(settings.GetValueOrDefault(kv.Key), kv.Value)));
+    }
+
     public async Task<(ConflictReport? Report, string? Error)> AnalyzeCollectionAsync(CancellationToken ct = default)
     {
         var collection = library.Snapshot.Collection;

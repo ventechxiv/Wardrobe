@@ -40,8 +40,11 @@ public sealed class ConflictsTab
     private (ModId Mod, string Name)? pendingDisable;
     private string? message;
 
-    public ConflictsTab(SmartPriorityService service, SmartPriorityUi priority, ModLibraryService library, ModThumbnails thumbnails)
+    private readonly PanelLayout panels;
+
+    public ConflictsTab(SmartPriorityService service, SmartPriorityUi priority, ModLibraryService library, ModThumbnails thumbnails, PanelLayout panels)
     {
+        this.panels = panels;
         this.service = service;
         this.priority = priority;
         this.library = library;
@@ -77,9 +80,7 @@ public sealed class ConflictsTab
         }
 
         var avail = ImGui.GetContentRegionAvail();
-        var listWidth = Math.Min(460f, avail.X * 0.45f);
-        DrawList(report, new Vector2(listWidth, avail.Y));
-        ImGui.SameLine();
+        panels.Left("conflicts", 420f, avail.Y, size => DrawList(report, size));
         if (ImGui.BeginChild("##conflictdetail", new Vector2(0, avail.Y), true))
         {
             if (selected is { } p)

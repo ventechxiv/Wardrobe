@@ -112,7 +112,7 @@ public sealed class ImportQueue : IDisposable
     public string? AutoImportBlocker(ImportRecord r)
     {
         if (r.State != ImportState.Ready)
-            return "Only single, checked packages are imported automatically.";
+            return "Only checked packages (or archives of packages) are imported automatically.";
         if (r.Baseline)
             return "Was already in the folder when Wardrobe started watching it.";
         if (watcher.IsClaimedByExternal(Path.GetDirectoryName(r.SourcePath) ?? string.Empty))
@@ -223,6 +223,11 @@ public sealed class ImportQueue : IDisposable
 
                 expectedName = nested.Info?.Name;
             }
+            else if (rec.Kind == PackageKind.Container)
+            {
+                await InstallAllAsync(rec, request, staging, ct).ConfigureAwait(false);
+                return;
+            }
             else
             {
                 if (rec.Kind is not (PackageKind.PenumbraPackage or PackageKind.TexToolsPackage))
@@ -271,6 +276,72 @@ public sealed class ImportQueue : IDisposable
             if (!keepStaging)
                 TryDelete(staging);
         }
+    }
+
+    /// <summary>
+    /// Every mod package inside an archive (.zip, .7z, .rar), one after another: each is copied out to Wardrobe's staging folder,
+    /// checked like a download of its own, and handed to the engine. Nothing is extracted into the user's folders.
+    /// </summary>
+    private async Task InstallAllAsync(ImportRecord rec, Request request, string staging, CancellationToken ct)
+    {
+        if (rec.Sha256 is { } expected && await Task.Run(() => PackageInspector.Sha256(rec.SourcePath), ct).ConfigureAwait(false) != expected)
+        {
+            await Finish(rec.Id, ImportState.Failed, "The file's content changed after it was checked.", null).ConfigureAwait(false);
+            return;
+        }
+
+        var installed = new List<ModId>();
+        var problems = new List<string>();
+        var i = 0;
+        foreach (var n in rec.Nested)
+        {
+            i++;
+            var file = Path.GetFileName(n.EntryPath);
+            await history.SetStateAsync(rec.Id, ImportState.Installing, $"Penumbra is importing {i} of {rec.Nested.Count}: {file}…", ct: ct).ConfigureAwait(false);
+            string package;
+            try
+            {
+                package = ExtractNested(rec, n.EntryPath, Path.Combine(staging, i.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            }
+            catch (Exception e) when (e is InvalidOperationException or InvalidDataException or IOException or UnauthorizedAccessException
+                                           or SharpCompress.Common.SharpCompressException)
+            {
+                problems.Add($"{file}: {e.Message}");
+                continue;
+            }
+
+            var inner = PackageInspector.Inspect(package);
+            if (!inner.IsInstallable)
+            {
+                problems.Add($"{file}: not an importable package ({inner.Problem ?? inner.Kind.ToString()})");
+                continue;
+            }
+
+            var (mod, note) = await InstallAndWaitAsync(package, inner.Info?.Name, ct).ConfigureAwait(false);
+            if (mod is { } m)
+                installed.Add(m);
+            else
+                problems.Add($"{file}: {note}");
+        }
+
+        var enabledSomewhere = new List<string>();
+        foreach (var m in installed)
+            if (await EnabledInAsync(m, ct).ConfigureAwait(false) is { Count: > 0 } where)
+                enabledSomewhere.Add($"{m.Directory} ({string.Join(", ", where)})");
+
+        if (installed.Count == 0)
+        {
+            await Finish(rec.Id, ImportState.Failed, $"None of the {rec.Nested.Count} packages could be imported: {string.Join("; ", problems)}", null).ConfigureAwait(false);
+            return;
+        }
+
+        var message = $"Installed {installed.Count} of {rec.Nested.Count} packages: {string.Join(", ", installed.Select(m => m.Directory))}."
+                      + (problems.Count > 0 ? $" Not imported: {string.Join("; ", problems)}." : "")
+                      + (enabledSomewhere.Count > 0 ? $" Enabled in a collection (Wardrobe did not do this): {string.Join("; ", enabledSomewhere)}." : " All disabled.");
+        await Finish(rec.Id, ImportState.Installed, message, installed[0]).ConfigureAwait(false);
+        notifier?.Notify(request.Automatic ? "Imported a new download" : "Imported",
+            $"{Path.GetFileName(rec.SourcePath)}: {installed.Count} mod{(installed.Count == 1 ? "" : "s")}, {(enabledSomewhere.Count > 0 ? "check: some are enabled" : "disabled, ready when you are")}",
+            problems.Count > 0 || enabledSomewhere.Count > 0 ? NoticeKind.Warning : NoticeKind.Success);
     }
 
     /// <summary>
@@ -351,16 +422,40 @@ public sealed class ImportQueue : IDisposable
         if (!rec.Nested.Any(n => n.EntryPath == entryPath) || !PackageInspector.IsSafeEntryName(entryPath))
             throw new InvalidOperationException($"\"{entryPath}\" is not one of the packages found in this archive.");
 
+        var declared = rec.Nested.First(n => n.EntryPath == entryPath).Size;
+        Directory.CreateDirectory(staging);
+        var target = Path.Combine(staging, SafeFileName(Path.GetFileName(entryPath)));
+        if (File.Exists(target))
+            target = Path.Combine(staging, $"{Guid.NewGuid():N}_{SafeFileName(Path.GetFileName(entryPath))}"); // same file name twice in one archive
+
+        Span<byte> magic = stackalloc byte[6];
+        using (var probe = File.OpenRead(rec.SourcePath))
+            magic = magic[..probe.ReadAtLeast(magic, magic.Length, throwOnEndOfStream: false)];
+        if (PackageInspector.IsSevenZipOrRar(magic))
+        {
+            using var archive = SharpCompress.Archives.ArchiveFactory.OpenArchive(rec.SourcePath, new SharpCompress.Readers.ReaderOptions());
+            var other = archive.Entries.FirstOrDefault(e => !e.IsDirectory && e.Key is { } k && PackageInspector.EntryPath(k) == entryPath)
+                        ?? throw new InvalidOperationException($"\"{entryPath}\" is no longer in the archive.");
+            if (other.Size != declared)
+                throw new InvalidOperationException("The archive changed after it was checked.");
+            using var src = other.OpenEntryStream();
+            CopyLimited(src, target, declared);
+            return target;
+        }
+
         using var zip = ZipFile.OpenRead(rec.SourcePath);
         var entry = zip.Entries.FirstOrDefault(e => e.FullName.Replace('\\', '/') == entryPath)
                     ?? throw new InvalidOperationException($"\"{entryPath}\" is no longer in the archive.");
-        var declared = rec.Nested.First(n => n.EntryPath == entryPath).Size;
         if (entry.Length != declared)
             throw new InvalidOperationException("The archive changed after it was checked.");
-
-        Directory.CreateDirectory(staging);
-        var target = Path.Combine(staging, SafeFileName(Path.GetFileName(entryPath)));
         using (var src = entry.Open())
+            CopyLimited(src, target, declared);
+        return target;
+    }
+
+    /// <summary>Copies an archive entry to Wardrobe's staging folder, refusing more bytes than the entry declared.</summary>
+    private static void CopyLimited(Stream src, string target, long declared)
+    {
         using (var dst = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
         {
             var buffer = new byte[1 << 16];
@@ -374,8 +469,6 @@ public sealed class ImportQueue : IDisposable
                 dst.Write(buffer, 0, n);
             }
         }
-
-        return target;
     }
 
     private static string SafeFileName(string name)

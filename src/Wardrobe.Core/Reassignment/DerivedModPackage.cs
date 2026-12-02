@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Wardrobe.Core.Reassignment;
 
@@ -8,39 +9,44 @@ namespace Wardrobe.Core.Reassignment;
 public sealed record DerivedModInfo(string Name, string Author, string Description, string Version, string? Website, IReadOnlyList<string> Tags);
 
 /// <summary>
-/// Item reassignment step 4: a plan written as a Penumbra mod package (.pmp) — a zip with a FileVersion 4 <c>meta.json</c>
-/// (metadata, <c>DefaultData</c> with Files / FileSwaps / Manipulations, no option groups) and the files. Layout checked on a real
-/// downloaded .pmp and the user's library (FileVersion 4, inline DefaultData and Groups), 2026-12-01.
-/// The package holds copies of the source mod's files it uses (they belong to the mod's author); game files are referenced by
-/// file swaps, never copied.
+/// Item reassignment step 4: a Penumbra mod package (.pmp) holding the <b>whole</b> source mod — every file, option group and
+/// metadata as it is — plus one added option group, on by default, that shows the mod on the target item. Layout: FileVersion 4
+/// <c>meta.json</c> with inline <c>DefaultData</c> and <c>Groups</c> (checked on a real downloaded .pmp and the user's library,
+/// whose Multi groups are <c>{Type, Id, Name, [Description], [Priority], [DefaultSettings], Options[{Id, Name, [Description], Files…}]}</c>).
+/// The package contains the mod author's files; game files are referenced by file swaps, never copied.
 /// </summary>
 public static class DerivedModPackage
 {
-    /// <summary>Folder inside the package for files Wardrobe changed (models and materials with retargeted names).</summary>
-    public const string EditedFolder = "wardrobe";
+    public sealed record Result(string Path, long Bytes, int Files, string GroupName, string OptionName);
 
-    public sealed record Result(string Path, long Bytes, int Files);
-
-    /// <summary>Bytes the package's files will take (before compression): used mod files plus edited files.</summary>
+    /// <summary>Bytes the package's files will take before compression: the whole mod folder plus edited files.</summary>
     public static long EstimateBytes(ReassignmentPlan plan, string modFolder)
-    {
-        long total = 0;
-        foreach (var f in plan.Files.Where(f => f.Source == PlannedSource.ModFile).Select(f => f.From).Distinct(StringComparer.OrdinalIgnoreCase))
-            if (ReassignmentPackage.ModFilePath(modFolder, f) is { } full && File.Exists(full))
-                total += new FileInfo(full).Length;
-        return total + plan.Files.Sum(f => (long)(f.Data?.Length ?? 0));
-    }
+        => ModFiles(modFolder).Sum(f => new FileInfo(f).Length) + plan.Files.Sum(f => (long)(f.Data?.Length ?? 0));
 
     public static Result Write(ReassignmentPlan plan, string modFolder, DerivedModInfo info, string outputPath)
     {
         if (!plan.CanApply)
             throw new InvalidOperationException(plan.Blockers.FirstOrDefault() ?? "Nothing to write.");
+        var root = Path.GetFullPath(modFolder);
+        var metaPath = Path.Combine(root, "meta.json");
+        if (!File.Exists(metaPath))
+            throw new InvalidOperationException("The mod has no meta.json.");
+        var meta = JsonNode.Parse(ReadShared(metaPath), documentOptions: new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip }) as JsonObject
+                   ?? throw new InvalidOperationException("The mod's meta.json is not an object.");
+        if ((meta["FileVersion"]?.GetValueKind() == JsonValueKind.Number ? meta["FileVersion"]!.GetValue<int>() : 0) < 4)
+            throw new InvalidOperationException("The mod uses an older Penumbra format (FileVersion below 4); Wardrobe can only copy FileVersion 4 mods.");
 
-        var files = new SortedDictionary<string, string>(StringComparer.Ordinal); // game path → path inside the package
-        var swaps = new SortedDictionary<string, string>(StringComparer.Ordinal); // game path → game path
-        var entries = new Dictionary<string, Func<Stream>>(StringComparer.OrdinalIgnoreCase); // package path → content
+        // Every file of the mod keeps its relative path; Wardrobe's edited files go to a folder the mod doesn't use.
+        var files = ModFiles(root).ToDictionary(f => Path.GetRelativePath(root, f).Replace('\\', '/'), f => f, StringComparer.OrdinalIgnoreCase);
+        var editedFolder = "wardrobe";
+        for (var i = 2; files.Keys.Any(k => k.StartsWith(editedFolder + "/", StringComparison.OrdinalIgnoreCase)); i++)
+            editedFolder = $"wardrobe{i}";
+
+        var redirects = new JsonObject();
+        var swaps = new JsonObject();
+        var edited = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         var n = 0;
-        foreach (var f in plan.Files)
+        foreach (var f in plan.Files.OrderBy(f => f.GamePath, StringComparer.Ordinal))
         {
             switch (f.Source)
             {
@@ -49,88 +55,108 @@ public static class DerivedModPackage
                     break;
                 case PlannedSource.ModFile:
                 {
-                    var full = ReassignmentPackage.ModFilePath(modFolder, f.From) ?? throw new InvalidOperationException($"'{f.From}' is outside the mod folder.");
-                    if (!File.Exists(full))
-                        throw new FileNotFoundException($"The mod's file {f.From} is missing.", full);
-                    var inside = Normalize(f.From);
-                    if (inside.StartsWith(EditedFolder + "/", StringComparison.OrdinalIgnoreCase))
-                        inside = "mod/" + inside; // never collide with Wardrobe's own folder
-                    entries.TryAdd(inside, () => new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
-                    files[f.GamePath] = inside;
+                    // Mod definitions sometimes spell a path with other capitals than the file on disk: use the file's own spelling,
+                    // which is also the name of its entry in the package.
+                    var wanted = f.From.Replace('\\', '/').TrimStart('/');
+                    var inside = files.Keys.FirstOrDefault(k => string.Equals(k, wanted, StringComparison.OrdinalIgnoreCase))
+                                 ?? throw new FileNotFoundException($"The mod's file {f.From} is missing.");
+                    redirects[f.GamePath] = inside.Replace('/', '\\');
                     break;
                 }
 
                 default:
                 {
-                    var data = f.Data ?? throw new InvalidOperationException($"No data for edited file {f.GamePath}.");
-                    var inside = $"{EditedFolder}/{n++:0000}_{Path.GetFileName(f.GamePath)}";
-                    entries[inside] = () => new MemoryStream(data, false);
-                    files[f.GamePath] = inside;
+                    var inside = $"{editedFolder}/{n++:0000}_{Path.GetFileName(f.GamePath)}";
+                    edited[inside] = f.Data ?? throw new InvalidOperationException($"No data for edited file {f.GamePath}.");
+                    redirects[f.GamePath] = inside.Replace('/', '\\');
                     break;
                 }
             }
         }
+
+        var groupName = $"Wardrobe: {plan.Request.TargetItem.Name}";
+        var optionName = $"Show on {plan.Request.TargetItem.Name}";
+        var groups = meta["Groups"] as JsonArray ?? [];
+        if (meta["Groups"] is null)
+            meta["Groups"] = groups;
+        var manipulations = new JsonArray();
+        foreach (var m in plan.Meta)
+            manipulations.Add(JsonNode.Parse(m.Json));
+        groups.Add(new JsonObject
+        {
+            ["Type"] = "Multi",
+            ["Id"] = Guid.NewGuid().ToString(),
+            ["Name"] = groupName,
+            ["Description"] = $"Added by Wardrobe: shows this mod's {plan.Request.SourceItem.Name} on {plan.Request.TargetItem.Name} "
+                              + $"({plan.Source} → {plan.Target}). Turn it off to use the mod as it was.",
+            ["Priority"] = 0,
+            ["DefaultSettings"] = 1,
+            ["Options"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["Id"] = Guid.NewGuid().ToString(),
+                    ["Name"] = optionName,
+                    ["Files"] = redirects,
+                    ["FileSwaps"] = swaps,
+                    ["Manipulations"] = manipulations,
+                },
+            },
+        });
+
+        meta["Name"] = info.Name;
+        meta["Author"] = info.Author;
+        meta["Description"] = info.Description;
+        meta["Version"] = info.Version;
+        if (info.Website is not null)
+            meta["Website"] = info.Website;
+        var tags = new JsonArray();
+        foreach (var t in info.Tags)
+            tags.Add(t);
+        meta["ModTags"] = tags;
+        if (meta.ContainsKey("Identifier"))
+            meta["Identifier"] = Guid.NewGuid().ToString(); // a new mod, not the original
+        meta.Remove("LastWrite");
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
         var temp = outputPath + ".partial";
         long bytes = 0;
         using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
         {
-            using (var meta = zip.CreateEntry("meta.json", CompressionLevel.Optimal).Open())
-                meta.Write(MetaJson(info, files, swaps, plan.Meta.Select(m => m.Json)));
-            foreach (var (inside, open) in entries)
+            using (var s = zip.CreateEntry("meta.json", CompressionLevel.Optimal).Open())
+                s.Write(Encoding.UTF8.GetBytes(meta.ToJsonString(new JsonSerializerOptions { WriteIndented = true })));
+            foreach (var (inside, full) in files)
             {
-                using var source = open();
+                if (inside.Equals("meta.json", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                using var source = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 using var target = zip.CreateEntry(inside, CompressionLevel.Optimal).Open();
                 source.CopyTo(target);
                 bytes += source.Length;
             }
+
+            foreach (var (inside, data) in edited)
+            {
+                using var target = zip.CreateEntry(inside, CompressionLevel.Optimal).Open();
+                target.Write(data);
+                bytes += data.Length;
+            }
         }
 
         File.Move(temp, outputPath, overwrite: true);
-        return new Result(outputPath, bytes, entries.Count);
+        return new Result(outputPath, bytes, files.Count - 1 + edited.Count, groupName, optionName);
     }
 
-    /// <summary>The package's meta.json (FileVersion 4). Paths inside the package are written with backslashes, as Penumbra does.</summary>
-    public static byte[] MetaJson(DerivedModInfo info, IReadOnlyDictionary<string, string> files, IReadOnlyDictionary<string, string> swaps, IEnumerable<string> manipulations)
+    /// <summary>The mod's files to copy (backups Penumbra leaves, *.bak, are skipped).</summary>
+    private static IEnumerable<string> ModFiles(string root)
+        => Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+            .Where(f => !f.EndsWith(".bak", StringComparison.OrdinalIgnoreCase));
+
+    private static byte[] ReadShared(string path)
     {
+        using var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         using var ms = new MemoryStream();
-        using (var w = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
-        {
-            w.WriteStartObject();
-            w.WriteNumber("FileVersion", 4);
-            w.WriteString("Name", info.Name);
-            w.WriteString("Author", info.Author);
-            w.WriteString("Description", info.Description);
-            w.WriteString("Version", info.Version);
-            w.WriteString("Website", info.Website ?? string.Empty);
-            w.WriteStartArray("ModTags");
-            foreach (var t in info.Tags)
-                w.WriteStringValue(t);
-            w.WriteEndArray();
-            w.WriteStartObject("DefaultData");
-            w.WriteStartObject("Files");
-            foreach (var (game, inside) in files)
-                w.WriteString(game, inside.Replace('/', '\\'));
-            w.WriteEndObject();
-            w.WriteStartObject("FileSwaps");
-            foreach (var (game, other) in swaps)
-                w.WriteString(game, other);
-            w.WriteEndObject();
-            w.WriteStartArray("Manipulations");
-            foreach (var m in manipulations)
-            {
-                using var doc = JsonDocument.Parse(m);
-                doc.RootElement.WriteTo(w);
-            }
-
-            w.WriteEndArray();
-            w.WriteEndObject();
-            w.WriteStartArray("Groups");
-            w.WriteEndArray();
-            w.WriteEndObject();
-        }
-
+        s.CopyTo(ms);
         return ms.ToArray();
     }
 
@@ -143,6 +169,4 @@ public static class DerivedModPackage
             s = s[..100].TrimEnd(' ', '.');
         return s.Length == 0 ? "Wardrobe item change" : s;
     }
-
-    private static string Normalize(string relative) => relative.Replace('\\', '/').TrimStart('/');
 }

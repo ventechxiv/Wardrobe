@@ -52,10 +52,8 @@ public static class PackageInspector
         var read = stream.ReadAtLeast(magic, magic.Length, throwOnEndOfStream: false);
         stream.Position = 0;
 
-        if (read >= 6 && magic.SequenceEqual(new byte[] { 0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C }))
-            return new InspectionResult(PackageKind.UnsupportedContainer, null, [], "7z archive: Wardrobe cannot open these yet. Extract it and Wardrobe will pick up the packages inside.");
-        if (read >= 4 && magic[..4].SequenceEqual("Rar!"u8))
-            return new InspectionResult(PackageKind.UnsupportedContainer, null, [], "RAR archive: Wardrobe cannot open these yet. Extract it and Wardrobe will pick up the packages inside.");
+        if (IsSevenZipOrRar(magic[..read]))
+            return InspectOther(stream, limits);
         if (read < 4 || !magic[..4].SequenceEqual(new byte[] { 0x50, 0x4B, 0x03, 0x04 }))
             return new InspectionResult(PackageKind.NotAMod, null, [], "Not a zip-based mod package.");
 
@@ -67,6 +65,62 @@ public static class PackageInspector
         catch (InvalidDataException e)
         {
             return Rejected($"Damaged or incomplete archive: {e.Message}");
+        }
+    }
+
+    /// <summary>An archive entry's path as Wardrobe shows and finds it: forward slashes, no leading "./".</summary>
+    public static string EntryPath(string key)
+    {
+        var p = key.Replace('\\', '/');
+        while (p.StartsWith("./", StringComparison.Ordinal))
+            p = p[2..];
+        return p;
+    }
+
+    /// <summary>7z ("7z\xBC\xAF\x27\x1C") or RAR ("Rar!") signature.</summary>
+    public static bool IsSevenZipOrRar(ReadOnlySpan<byte> magic)
+        => (magic.Length >= 6 && magic[..6].SequenceEqual(new byte[] { 0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C }))
+           || (magic.Length >= 4 && magic[..4].SequenceEqual("Rar!"u8));
+
+    /// <summary>
+    /// 7z / RAR (read with SharpCompress, MIT): the same limits as zips; they can only be containers of mod packages
+    /// (a .pmp is a zip). Password-protected and incomplete multi-part archives are refused.
+    /// </summary>
+    private static InspectionResult InspectOther(Stream stream, Limits limits)
+    {
+        try
+        {
+            using var archive = SharpCompress.Archives.ArchiveFactory.OpenArchive(stream, new SharpCompress.Readers.ReaderOptions { LeaveStreamOpen = true });
+            if (!archive.IsComplete)
+                return Rejected("This is one part of a multi-part archive; Wardrobe needs the whole archive in one file.");
+            var entries = archive.Entries.Where(e => !e.IsDirectory).ToList();
+            if (entries.Any(e => e.IsEncrypted))
+                return Rejected("The archive is password-protected.");
+            if (entries.Count > limits.MaxEntries)
+                return Rejected($"Too many files in the archive ({entries.Count} > {limits.MaxEntries}).");
+            long total = 0;
+            foreach (var e in entries)
+            {
+                if (!IsSafeEntryName(e.Key ?? string.Empty))
+                    return Rejected($"Unsafe path inside the archive: \"{e.Key}\".");
+                total += e.Size;
+                if (e.Size < 0 || total > limits.MaxTotalUncompressed)
+                    return Rejected($"Archive would unpack to more than {limits.MaxTotalUncompressed >> 30} GB.");
+            }
+
+            var nested = entries
+                .Where(e => e.Size > 0 && PackageExtensions.Contains(Path.GetExtension(e.Key ?? string.Empty)))
+                .Select(e => new NestedPackage(EntryPath(e.Key!), e.Size))
+                .OrderBy(n => n.EntryPath, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            return nested.Count > 0
+                ? new InspectionResult(PackageKind.Container, null, nested, null)
+                : new InspectionResult(PackageKind.NotAMod, null, [], "Archive contains no mod package (.pmp, .pcp, .ttmp, .ttmp2).");
+        }
+        catch (Exception e) when (e is InvalidOperationException or InvalidDataException or IOException or NotSupportedException or ArgumentException
+                                       or SharpCompress.Common.SharpCompressException)
+        {
+            return Rejected($"Damaged, incomplete or unsupported archive: {e.Message}");
         }
     }
 

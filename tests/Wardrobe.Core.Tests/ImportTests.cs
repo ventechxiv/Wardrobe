@@ -112,12 +112,20 @@ public sealed class PackageInspectorTests
     }
 
     [Fact]
-    public void Sevenzip_and_rar_are_recognised_by_content_and_unsupported()
+    public void Sevenzip_archives_are_containers_of_their_packages_and_broken_ones_are_rejected()
     {
-        Assert.Equal(PackageKind.UnsupportedContainer, Inspect([0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0, 4]).Kind);
-        Assert.Equal(PackageKind.UnsupportedContainer, Inspect("Rar!\u001a\u0007\0"u8.ToArray()).Kind);
+        var r = Inspect(SevenZipFixture);
+        Assert.Equal(PackageKind.Container, r.Kind);
+        Assert.Equal("Bibo/Seven Top.pmp", Assert.Single(r.Nested).EntryPath);
+        // Only a signature, no archive behind it: damaged, never thrown.
+        Assert.Equal(PackageKind.Rejected, Inspect([0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0, 4]).Kind);
+        Assert.Contains(Inspect("Rar!\u001a\u0007\0"u8.ToArray()).Kind, new[] { PackageKind.Rejected, PackageKind.NotAMod }); // empty RAR: nothing to import
         Assert.Equal(PackageKind.NotAMod, Inspect("hello world"u8.ToArray()).Kind);
     }
+
+    /// <summary>A real .7z (made with libarchive): "Bibo/Seven Top.pmp" (a FileVersion 4 package named "Seven Top") and readme.txt.</summary>
+    internal static readonly byte[] SevenZipFixture = Convert.FromBase64String(
+        "N3q8ryccAAMtzuY6WgEAAAAAAAAjAAAAAAAAADFgXQAANBpGElBICjBXX+FCcuzChNC6obEhMcilTDWVISrq2KR3xqU9dvPOpSwyDJS8CsBwt2Jv3owEfGqkf2gpGCcT/tN0yh55LUEXpx7BvW2wbeFH6MV2Gczn6HUgWtAJyn4IR4P+2LlOeFz3hnzcFPElz6VMKpF4lJXr3oQopfQuES+5CJQ8xEnEZwCEVqZx7rTpaOrAGoUFV/nnHoYU/V8ITDDma///6640AAAAgTMHrg/VMJWzlyTT/rN+L4mSvr482phlZvi7z3BPVxjxoW2C6pgO+yDuNty1oT3EB9b6pLwqBqMosA1SNr4uLlmLAkouOudRvDOcpH+FQsfrcvBr6Z3WoeRzxA/a7rs7051ZqO17HzWKugFLboyIA3lZXCiUxmCh2c/iRpvhkX6lpap2wWAh+J1UchNLbcedx/f5RNbquXWI5hs6Czuo+70Ts9Yh5WuiTf/6L4AAFwaAqgEJgLAABwsBAAEjAwEBBV0AAIAADIENCgFWho5WAAA=");
 
     [Fact]
     public void Truncated_zip_is_rejected_not_thrown()
@@ -300,11 +308,11 @@ public sealed class DownloadWatcherTests : IDisposable
         await Settle(w);
 
         var rec = Assert.Single(w.Records);
-        Assert.Equal(ImportState.NeedsChoice, rec.State);
+        Assert.Equal(ImportState.Ready, rec.State); // archives of packages are imported whole
         await w.SetIgnoredAsync(rec.Id, true, Ct);
         Assert.Equal(ImportState.Ignored, Assert.Single(w.Records).State);
         await w.SetIgnoredAsync(rec.Id, false, Ct);
-        Assert.Equal(ImportState.NeedsChoice, Assert.Single(w.Records).State);
+        Assert.Equal(ImportState.Ready, Assert.Single(w.Records).State);
     }
 
     [Fact]

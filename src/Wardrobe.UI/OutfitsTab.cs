@@ -14,7 +14,7 @@ namespace Wardrobe.UI;
 /// changes first; one undo restores the previous mods and the exact previous Glamourer look.
 /// </summary>
 public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library, CategoryIndex categories, ModThumbnails thumbnails, IGlamourerBridge glamourer,
-    ProfileService profiles)
+    ProfileService profiles, PanelLayout panels)
 {
     private const string ProfilePopup = "Character profile###wardrobeProfile";
     private CharacterProfile? profileDraft;
@@ -63,8 +63,7 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
         ImGui.Separator();
 
         var avail = ImGui.GetContentRegionAvail();
-        DrawList(new Vector2(Math.Min(300f, avail.X * 0.35f), avail.Y));
-        ImGui.SameLine();
+        panels.Left("outfits", 280f, avail.Y, DrawList);
         if (ImGui.BeginChild("##outfitdetail", new Vector2(0, avail.Y), true))
         {
             if (editor is not null)
@@ -75,7 +74,7 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
                 DrawOutfit(outfit);
             else
                 ImGui.TextWrapped("Save your current look as an outfit, or pick one on the left. Applying an outfit switches on its mods "
-                                  + "(with their saved options), switches off other clothing and accessory mods, and applies its Glamourer "
+                                  + "(with their saved options), switches off clothing and accessory mods that change the same files, makes the outfit's mods win the rest, and applies its Glamourer "
                                   + "design if it has one. You always see the changes first, and Undo puts everything back.");
         }
 
@@ -297,7 +296,7 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
     private void DrawOutfit(Outfit o)
     {
         ImGui.TextUnformatted(o.Name);
-        ImGui.TextColored(Dim, $"{o.Mods.Count} mods · Glamourer design: {o.DesignName ?? "none"} · switches off other {string.Join(" and ", o.Scope)} mods");
+        ImGui.TextColored(Dim, $"{o.Mods.Count} mods · Glamourer design: {o.DesignName ?? "none"} · switches off {string.Join(" and ", o.Scope)} mods that collide with it");
         if (o.Note is { Length: > 0 } note)
             ImGui.TextWrapped(note);
 
@@ -371,7 +370,7 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
         if (!canApply)
             ImGui.EndDisabled();
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("Same preview and undo as an outfit: switches on the design's mods with its options, switches off other clothing mods (you choose), applies the design.");
+            ImGui.SetTooltip("Same preview and undo as an outfit: switches on the design's mods with its options, switches off clothing mods that collide with it (you choose), applies the design.");
         ImGui.SameLine();
         if (ImGui.Button("Save as outfit"))
             Run(outfits.SaveOutfitAsync(outfit).ContinueWith(t => { selected = t.Result; selectedDesign = null; }, TaskContinuationOptions.OnlyOnRanToCompletion),
@@ -566,7 +565,7 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
             if (optional.Count > 0)
             {
                 ImGui.Separator();
-                ImGui.TextColored(Warn, "Other clothing/accessory mods that are on (untick to keep one on):");
+                ImGui.TextColored(Warn, "Mods that change the same files as this outfit (untick to keep one on; the outfit's mods are then raised above it):");
                 foreach (var c in optional)
                 {
                     var off = !keepEnabled.Contains(c.Mod);

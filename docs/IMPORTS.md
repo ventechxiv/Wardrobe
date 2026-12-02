@@ -21,13 +21,17 @@ Verified facts this design relies on (2026-12-01):
 3. **Inspect** (Core, no Dalamud): sniff by content, not extension: zip (`PK\x03\x04`), 7z, rar.
    - Zip with `meta.json` + `default_mod.json` at the root → Penumbra package (`.pmp`); read name/author/version.
    - Zip with `TTMPL.mpl` → TexTools package (`.ttmp2`/`.ttmp`); read name/author/version.
-   - Other zip → container: list nested `.pmp/.pcp/.ttmp/.ttmp2` entries as choices.
-   - 7z/rar → listed as "unsupported container" (needs a library; not added without approval).
+   - Other zip → container: list nested `.pmp/.pcp/.ttmp/.ttmp2` entries.
+   - 7z/rar → read with SharpCompress (MIT, approved 2026-12-01): containers of packages, same limits; password-protected
+     and incomplete multi-part archives are refused. Tested on a real .7z made with libarchive; no real .rar was available.
+   - **Containers are imported whole** (user's choice, 2026-12-01): state Ready, "Import all (N)" imports every package inside
+     one after another (each copied out to Wardrobe's staging folder, checked again, then handed to Penumbra; nothing is
+     extracted into Downloads); "Only this" still imports a single package. Auto-import treats containers like packages.
    - Limits on every zip: max 20,000 entries, max 8 GB declared uncompressed, max compression ratio 200:1 for entries over
      1 MB, entry names with `..`, a root, or a drive are rejected (zip-slip).
 4. **Hash** (SHA-256, streamed) to recognise a file already seen or imported.
-5. **Decide** (step 2): auto-import only a single, valid package that is not known by hash and whose name does not match an
-   installed mod; everything else waits for the user.
+5. **Decide** (step 2): auto-import a valid package or archive of packages that is not known by hash and whose name does not
+   match an installed mod; everything else waits for the user.
 6. **Install** (step 2): through `IModEngine.Mods.ImportPackageAsync`, one at a time; link the next `ModAdded` to it; verify
    the mod is disabled in every collection Wardrobe can read and report (never toggle) if not.
 7. **History** (schema v7, user data: never pruned by scans) of every package seen and its outcome.

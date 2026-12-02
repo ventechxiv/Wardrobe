@@ -41,12 +41,36 @@ public sealed class ReassignmentApplyTests : IDisposable
         }
     }
 
-    private (FakeEngine Engine, MemoryStore Store, ReassignmentTests.FakeGame Game, ModContents Contents, LibrarySyncService Sync, ModLibraryService Lib) Setup()
+    /// <summary>The test mod on disk: its files plus a FileVersion 4 meta.json (default files and one option group of its own).</summary>
+    private void WriteMod(Dictionary<string, byte[]> mod, ModContents contents)
     {
-        var (game, mod, contents) = ReassignmentTests.Setup();
         Directory.CreateDirectory(ModFolder);
         foreach (var (name, bytes) in mod)
             File.WriteAllBytes(Path.Combine(ModFolder, name), bytes);
+        File.WriteAllBytes(Path.Combine(ModFolder, "extra.tex"), [9]);
+        File.WriteAllBytes(Path.Combine(ModFolder, "old.json.bak"), [8]);
+        var files = contents.Options.Single().Redirects.ToDictionary(r => r.GamePath, r => r.Target);
+        var meta = new Dictionary<string, object?>
+        {
+            ["FileVersion"] = 4, ["Name"] = "Shirt", ["Author"] = "Author", ["Identifier"] = Guid.NewGuid().ToString(),
+            ["DefaultData"] = new Dictionary<string, object> { ["Files"] = files },
+            ["Groups"] = new[]
+            {
+                new Dictionary<string, object>
+                {
+                    ["Type"] = "Single", ["Id"] = Guid.NewGuid().ToString(), ["Name"] = "Colour",
+                    ["Options"] = new[] { new Dictionary<string, object> { ["Id"] = Guid.NewGuid().ToString(), ["Name"] = "Red",
+                        ["Files"] = new Dictionary<string, string> { ["chara/equipment/e0797/texture/v01_c0101e0797_top_s.tex"] = "extra.tex" } } },
+                },
+            },
+        };
+        File.WriteAllText(Path.Combine(ModFolder, "meta.json"), JsonSerializer.Serialize(meta));
+    }
+
+    private (FakeEngine Engine, MemoryStore Store, ReassignmentTests.FakeGame Game, ModContents Contents, LibrarySyncService Sync, ModLibraryService Lib) Setup()
+    {
+        var (game, mod, contents) = ReassignmentTests.Setup();
+        WriteMod(mod, contents);
         var engine = new FakeEngine
         {
             TemporaryModsEnabled = true,
@@ -170,12 +194,10 @@ public sealed class ReassignmentApplyTests : IDisposable
     }
 
     [Fact]
-    public void Permanent_copy_is_a_penumbra_package_our_reader_accepts()
+    public void Permanent_copy_is_the_whole_mod_plus_a_wardrobe_option_group()
     {
         var (game, mod, contents) = ReassignmentTests.Setup();
-        Directory.CreateDirectory(ModFolder);
-        foreach (var (name, bytes) in mod)
-            File.WriteAllBytes(Path.Combine(ModFolder, name), bytes);
+        WriteMod(mod, contents);
         var plan = ReassignmentPlanner.Plan(new ReassignmentRequest(contents.Mod, ReassignmentTests.Source, ReassignmentTests.Target, []), contents,
             new GameTables(game), rel => ReassignmentService.ReadModFile(ModFolder, rel));
         var info = new DerivedModInfo("Shirt on Target Shirt", "Author", "moved", "1.0", null, ["Wardrobe item change"]);
@@ -188,8 +210,14 @@ public sealed class ReassignmentApplyTests : IDisposable
         using var ms = new MemoryStream();
         metaStream.CopyTo(ms);
         var read = Wardrobe.Core.Formats.Penumbra.PenumbraContentsReader.Parse(ms.ToArray(), new ModId("copy"));
-        var data = Assert.Single(read.Options);
         Assert.Equal((4, "Shirt on Target Shirt"), (read.FormatVersion, read.Text!.Name));
+        // The original mod is all there: its default files and its own option group, unchanged, and every file but backups.
+        Assert.Equal(["", "Colour/Red", $"{result.GroupName}/{result.OptionName}"], read.Options.Select(o => o.Key));
+        Assert.Equal(contents.Options.Single().Redirects.Select(r => r.GamePath).Order(), read.Options[0].Redirects.Select(r => r.GamePath).Order());
+        Assert.NotNull(zip.GetEntry("extra.tex"));
+        Assert.Null(zip.GetEntry("old.json.bak"));
+        Assert.Equal([result.OptionName], read.DefaultSelections![result.GroupName]); // the added group is on by default
+        var data = read.Options[2];
         Assert.Equal(plan.Meta.Count, data.Manipulations!.Count);
         // Every planned path is in the package: mod and edited files as files, game files as swaps.
         Assert.Equal(plan.Files.Select(f => f.GamePath).Order(), data.Redirects.Select(r => r.GamePath).Order());

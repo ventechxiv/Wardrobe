@@ -108,18 +108,22 @@ public sealed class ImportsTab(DownloadWatcher watcher, ModLibraryService librar
             ImGui.TextWrapped(string.Join(" ", notes));
 
             ImGui.TableNextColumn();
-            if (r.State is ImportState.Ready or ImportState.AlreadyImported && r.Kind is PackageKind.PenumbraPackage or PackageKind.TexToolsPackage)
+            var isArchive = r.Kind == PackageKind.Container && r.Nested.Count > 0;
+            if ((r.State is ImportState.Ready or ImportState.AlreadyImported && r.Kind is PackageKind.PenumbraPackage or PackageKind.TexToolsPackage)
+                || (isArchive && r.State is ImportState.Ready or ImportState.NeedsChoice))
             {
                 var canInstall = queue.CanInstall;
                 if (!canInstall)
                     ImGui.BeginDisabled();
-                if (ImGui.SmallButton($"Import##{r.Id}"))
-                    RequestImport(r, null, r.Info?.Name ?? r.FileName, Duplicate(r, installed, byHash));
+                if (ImGui.SmallButton(isArchive ? $"Import all ({r.Nested.Count})##{r.Id}" : $"Import##{r.Id}"))
+                    RequestImport(r, null, isArchive ? r.FileName : r.Info?.Name ?? r.FileName, Duplicate(r, installed, byHash));
+                if (isArchive && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui.SetTooltip("Imports every mod package in this archive, one after another. Each starts disabled.");
                 if (!canInstall)
                     ImGui.EndDisabled();
                 ImGui.SameLine();
             }
-            else if (r.State == ImportState.Failed && (r.Kind is PackageKind.PenumbraPackage or PackageKind.TexToolsPackage || r.ChosenEntry is not null))
+            else if (r.State == ImportState.Failed && (r.Kind is PackageKind.PenumbraPackage or PackageKind.TexToolsPackage || r.ChosenEntry is not null || isArchive))
             {
                 if (ImGui.SmallButton($"Retry##{r.Id}"))
                     RequestImport(r, r.ChosenEntry, r.Info?.Name ?? r.FileName, "It failed or was interrupted before. Check Penumbra first: it may already have imported it.");
@@ -156,8 +160,8 @@ public sealed class ImportsTab(DownloadWatcher watcher, ModLibraryService librar
         if (!canInstall)
             ImGui.EndDisabled();
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("Only single mod packages that arrive after the folder was added, are not already installed by name,\n"
-                             + "and are not watched by Penumbra's own importer. Zips with several packages always wait for you.\n"
+            ImGui.SetTooltip("Mod packages, and .zip / .7z / .rar archives of packages (every package inside), that arrive after the folder\n"
+                             + "was added, are not already installed by name, and are not watched by Penumbra's own importer.\n"
                              + "Imported mods are never enabled.");
         ImGui.SameLine();
         if (!queue.CanInstall)
@@ -285,13 +289,13 @@ public sealed class ImportsTab(DownloadWatcher watcher, ModLibraryService librar
                     ImGui.TextColored(Dim, $"by {i.Author ?? "?"} · v{i.Version ?? "?"}");
                 break;
             case PackageKind.Container:
-                ImGui.TextWrapped($"Archive with {r.Nested.Count} mod package{(r.Nested.Count == 1 ? "" : "s")}{(r.State == ImportState.NeedsChoice ? ", pick one to import:" : ":")}");
+                ImGui.TextWrapped($"Archive with {r.Nested.Count} mod package{(r.Nested.Count == 1 ? "" : "s")} (all are imported; or import one):");
                 foreach (var n in r.Nested)
                 {
                     var file = Path.GetFileName(n.EntryPath);
-                    if (r.State == ImportState.NeedsChoice && queue.CanInstall)
+                    if (r.State is ImportState.Ready or ImportState.NeedsChoice && queue.CanInstall)
                     {
-                        if (ImGui.SmallButton($"Import##{r.Id}_{n.EntryPath}"))
+                        if (ImGui.SmallButton($"Only this##{r.Id}_{n.EntryPath}"))
                             RequestImport(r, n.EntryPath, file, InstalledByFileName(file));
                         ImGui.SameLine();
                     }

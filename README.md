@@ -23,8 +23,9 @@ something that says so.
 - **Outfits and profiles** — Glamourer designs as outfits (with their linked mods), saved looks, per-character profiles.
 - **Change item** — show a gear mod on another item in the same slot: preview every file and metadata change, apply it to your
   current collection as a temporary Penumbra mod (removable at any time, re-applied when Penumbra restarts), "Change and Wear",
-  or save it as a new mod package (.pmp).
-- **Imports** — watches your downloads folder and imports mod packages through Penumbra (disabled).
+  "Wear for everyone" (visible to others through sync plugins), or save the whole mod plus the change as a new mod (.pmp).
+- **Imports** — watches your downloads folder and imports mod packages through Penumbra (disabled), including every package
+  inside .zip, .7z and .rar archives.
 
 ## Install
 
@@ -67,7 +68,7 @@ packages only where the author allows it.
 
 ## Credits and licences
 
-Wardrobe is MIT-licensed (see [`LICENSE`](LICENSE)). It uses Penumbra.Api and Glamourer.Api (MIT) for IPC, LiteDB (MIT) and
-Microsoft.Data.Sqlite. It contains no code from Penumbra itself. Details: [`docs/LICENSE_NOTICES.md`](docs/LICENSE_NOTICES.md).
+Wardrobe is MIT-licensed (see [`LICENSE`](LICENSE)). It uses Penumbra.Api and Glamourer.Api (MIT) for IPC, LiteDB (MIT),
+SharpCompress (MIT) and Microsoft.Data.Sqlite. It contains no code from Penumbra itself. Details: [`docs/LICENSE_NOTICES.md`](docs/LICENSE_NOTICES.md).
 
 FINAL FANTASY XIV © SQUARE ENIX CO., LTD. Wardrobe is not affiliated with or endorsed by Square Enix.
