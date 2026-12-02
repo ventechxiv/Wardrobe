@@ -1,0 +1,208 @@
+using Wardrobe.Contracts.Engine;
+using Wardrobe.Contracts.Library;
+using Wardrobe.Contracts.Outfits;
+using Wardrobe.Core.Library;
+using Wardrobe.Core.Outfits;
+
+namespace Wardrobe.Core.Tests;
+
+public sealed class OutfitTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private sealed class MemoryOutfits : IOutfitStore
+    {
+        private readonly List<Outfit> all = [];
+        private long next = 1;
+
+        public Task<IReadOnlyList<Outfit>> GetAllAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<Outfit>>(all.ToList());
+
+        public Task<long> SaveAsync(Outfit outfit, CancellationToken ct = default)
+        {
+            var o = outfit.Id == 0 ? outfit with { Id = next++ } : outfit;
+            all.RemoveAll(x => x.Id == o.Id);
+            all.Add(o);
+            return Task.FromResult(o.Id);
+        }
+
+        public Task DeleteAsync(long id, CancellationToken ct = default)
+        {
+            all.RemoveAll(x => x.Id == id);
+            return Task.CompletedTask;
+        }
+    }
+
+    internal sealed class FakeGlamourer : IGlamourerBridge
+    {
+        public string State = "LOOK-BEFORE";
+        public readonly List<string> Calls = [];
+        /// <summary>Like the real bridge: false until the first refresh when <see cref="NeedsRefresh"/> is set.</summary>
+        public bool NeedsRefresh;
+        public bool IsAvailable => !NeedsRefresh;
+        public string Status => NeedsRefresh ? "not probed yet" : "fake";
+
+        public Task RefreshAsync(CancellationToken ct = default)
+        {
+            NeedsRefresh = false;
+            return Task.CompletedTask;
+        }
+        public Task<IReadOnlyList<GlamourerDesign>> GetDesignsAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<GlamourerDesign>>([]);
+
+        public Task<(BridgeResult Result, string? State)> GetPlayerStateAsync(CancellationToken ct = default)
+            => Task.FromResult((BridgeResult.Success, (string?)State));
+
+        public Task<BridgeResult> ApplyDesignToPlayerAsync(Guid design, CancellationToken ct = default)
+        {
+            Calls.Add($"design {design}");
+            State = "LOOK-DESIGN";
+            return Task.FromResult(BridgeResult.Success);
+        }
+
+        public Task<BridgeResult> ApplyPlayerStateAsync(string state, CancellationToken ct = default)
+        {
+            Calls.Add($"state {state}");
+            State = state;
+            return Task.FromResult(BridgeResult.Success);
+        }
+
+        public Dictionary<Guid, IReadOnlyList<GlamourerDesignMod>> DesignMods = [];
+        public List<WornItem> Worn = [];
+
+        public Task<(BridgeResult Result, IReadOnlyList<GlamourerDesignMod> Mods)> GetDesignModsAsync(Guid design, CancellationToken ct = default)
+            => Task.FromResult((BridgeResult.Success, DesignMods.GetValueOrDefault(design) ?? (IReadOnlyList<GlamourerDesignMod>)[]));
+
+        public Task<(BridgeResult Result, IReadOnlyList<WornItem> Items)> GetWornAsync(CancellationToken ct = default)
+            => Task.FromResult((BridgeResult.Success, (IReadOnlyList<WornItem>)Worn.ToList()));
+
+        public Task<BridgeResult> SetItemAsync(GearSlot slot, ulong itemId, CancellationToken ct = default)
+        {
+            Calls.Add($"item {slot} {itemId}");
+            State = $"LOOK-ITEM-{itemId}";
+            return Task.FromResult(BridgeResult.Success);
+        }
+    }
+
+    private static ModAnalysis A(string mod, string category)
+        => new(new ModId(mod), "fp", new ModContents(new ModId(mod), "x", 4, []), new Dictionary<string, GameResource>(),
+            [new CategoryClaim(category, 0.95, true, 1, "A:resources", ["e"])], [], []);
+
+    private sealed record Rig(FakeEngine Engine, ModLibraryService Library, CategoryIndex Index, OutfitService Service, FakeGlamourer Glamourer, LibrarySyncService Sync) : IDisposable
+    {
+        public CollectionId Coll => Engine.LocalCollection!.Id;
+
+        public bool On(string mod) => Engine.SettingsStore.TryGetValue((Coll, new ModId(mod)), out var s) && s.Enabled;
+
+        public void Dispose()
+        {
+            Index.Dispose();
+            Sync.Dispose();
+            Library.Dispose();
+        }
+    }
+
+    /// <summary>Skirt and Boots (outfit), OldTop (clothing, on), Hair (appearance, on), Dance (animation, on).</summary>
+    private static async Task<Rig> Create()
+    {
+        var engine = new FakeEngine
+        {
+            Caps = new EngineCapabilitySetBuilder()
+                .Supported(EngineCapability.EnumerateMods).Supported(EngineCapability.ReadModSettings)
+                .Supported(EngineCapability.SetModEnabled).Supported(EngineCapability.SetModOptions)
+                .Supported(EngineCapability.ReadCollectionAssignments).Build(),
+        };
+        foreach (var m in new[] { "Skirt", "Boots", "OldTop", "Hair", "Dance" })
+            engine.InstalledMods[new ModId(m)] = m;
+        var coll = engine.LocalCollection!.Id;
+        foreach (var m in new[] { "OldTop", "Hair", "Dance" })
+            await engine.SetEnabledAsync(coll, new ModId(m), true, Ct);
+        await engine.SetOptionsAsync(coll, new ModId("Skirt"), "Length", ["Short"], Ct);
+        engine.SetEnabledCalls.Clear();
+        engine.SetOptionsCalls.Clear();
+
+        var store = new RecordingStore();
+        await store.SaveAnalysesAsync([A("Skirt", "clothing/bottoms/skirts"), A("Boots", "clothing/shoes/boots"), A("OldTop", "clothing/tops"),
+            A("Hair", "appearance/hair"), A("Dance", "animations/dancing")], Ct);
+        var lib = new ModLibraryService(engine);
+        await lib.RefreshAsync(Ct);
+        var sync = new LibrarySyncService(engine, lib, new LibraryIndexer(engine, store));
+        var index = new CategoryIndex(store, sync);
+        await index.ReloadAsync(Ct);
+        var glam = new FakeGlamourer();
+        return new Rig(engine, lib, index, new OutfitService(engine, lib, index, new MemoryOutfits(), glam), glam, sync);
+    }
+
+    private static Outfit Outfit(Guid? design = null) => new(0, "Date night",
+        [
+            new OutfitMod(new ModId("Skirt"), "Skirt", new Dictionary<string, IReadOnlyList<string>> { ["Length"] = ["Long"] }),
+            new OutfitMod(new ModId("Boots"), "Boots", new Dictionary<string, IReadOnlyList<string>>()),
+            new OutfitMod(new ModId("Gone"), "Uninstalled mod", new Dictionary<string, IReadOnlyList<string>>()),
+        ], OutfitPlanner.DefaultScope, design, design is null ? null : "Evening", null, DateTimeOffset.Now, DateTimeOffset.Now);
+
+    [Fact]
+    public async Task Plan_enables_outfit_mods_sets_options_and_offers_to_switch_off_only_clothing()
+    {
+        using var rig = await Create();
+        var plan = await rig.Service.PlanAsync(Outfit(), Ct);
+
+        Assert.Contains(plan.Changes, c => c is { Name: "Skirt", Kind: ChangeKind.Enable, Optional: false });
+        Assert.Contains(plan.Changes, c => c is { Name: "Skirt", Kind: ChangeKind.SetOptions, Group: "Length" } && c.Options!.SequenceEqual(["Long"]));
+        Assert.Contains(plan.Changes, c => c is { Name: "Boots", Kind: ChangeKind.Enable });
+        var off = Assert.Single(plan.Changes, c => c.Kind == ChangeKind.Disable);
+        Assert.Equal(("OldTop", true), (off.Name, off.Optional));
+        Assert.DoesNotContain(plan.Changes, c => c.Name is "Hair" or "Dance");
+        Assert.Equal("Uninstalled mod", Assert.Single(plan.Missing).Name);
+        Assert.Empty(rig.Engine.SetEnabledCalls); // planning changes nothing
+    }
+
+    [Fact]
+    public async Task Apply_then_undo_restores_mods_options_and_the_exact_glamourer_look()
+    {
+        using var rig = await Create();
+        var design = Guid.NewGuid();
+        var plan = await rig.Service.PlanAsync(Outfit(design), Ct);
+
+        var applied = await rig.Service.ApplyAsync(plan, new HashSet<ModId>(), Ct);
+        Assert.Empty(applied.Problems);
+        Assert.True(rig.On("Skirt") && rig.On("Boots") && !rig.On("OldTop") && rig.On("Hair") && rig.On("Dance"));
+        Assert.Equal(["Long"], rig.Engine.SettingsStore[(rig.Coll, new ModId("Skirt"))].SelectedOptions["Length"]);
+        Assert.Equal("LOOK-DESIGN", rig.Glamourer.State);
+        // Switch-offs happen before switch-ons.
+        Assert.Equal(new ModId("OldTop"), rig.Engine.SetEnabledCalls.First().Item2);
+
+        var undone = await rig.Service.UndoAsync(Ct);
+        Assert.Empty(undone.Problems);
+        Assert.True(!rig.On("Skirt") && !rig.On("Boots") && rig.On("OldTop") && rig.On("Hair"));
+        Assert.Equal(["Short"], rig.Engine.SettingsStore[(rig.Coll, new ModId("Skirt"))].SelectedOptions["Length"]);
+        Assert.Equal("LOOK-BEFORE", rig.Glamourer.State);
+        Assert.Null(rig.Service.LastApply);
+    }
+
+    [Fact]
+    public async Task Unticked_switch_offs_are_kept_on()
+    {
+        using var rig = await Create();
+        var plan = await rig.Service.PlanAsync(Outfit(), Ct);
+
+        await rig.Service.ApplyAsync(plan, new HashSet<ModId> { new("OldTop") }, Ct);
+
+        Assert.True(rig.On("OldTop"));
+        Assert.True(rig.On("Skirt"));
+        Assert.Empty(rig.Glamourer.Calls); // no design in this outfit: Glamourer untouched
+    }
+
+    [Fact]
+    public async Task Saving_the_current_look_captures_enabled_clothing_with_options()
+    {
+        using var rig = await Create();
+        await rig.Engine.SetEnabledAsync(rig.Coll, new ModId("Skirt"), true, Ct);
+        await rig.Library.RefreshAsync(Ct);
+
+        var current = rig.Service.CurrentOutfitMods().Select(r => r.Name).Order().ToList();
+        Assert.Equal(["OldTop", "Skirt"], current); // hair and animations are not outfit material
+
+        var id = await rig.Service.SaveAsync(0, "Casual", rig.Service.CurrentOutfitMods().Select(r => r.Id).ToList(), null, null, Ct);
+        var saved = rig.Service.Outfits.Single(o => o.Id == id);
+        Assert.Equal(["Short"], saved.Mods.Single(m => m.Name == "Skirt").Options["Length"]);
+        Assert.Equal(OutfitPlanner.DefaultScope, saved.Scope);
+    }
+}

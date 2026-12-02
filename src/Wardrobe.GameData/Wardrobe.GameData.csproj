@@ -1,0 +1,15 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+
+  <!-- Reads game sheets via Lumina (bundled with Dalamud). Only this project and the plugin touch Lumina. -->
+  <PropertyGroup>
+    <Use_DalamudPackager>false</Use_DalamudPackager>
+    <Use_Dalamud_ImGui>false</Use_Dalamud_ImGui>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Wardrobe.Contracts\Wardrobe.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

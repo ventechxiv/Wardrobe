@@ -1,0 +1,418 @@
+using System.IO.Compression;
+using System.Threading.Channels;
+using Wardrobe.Contracts.Engine;
+using Wardrobe.Contracts.Imports;
+using Wardrobe.Core.Library;
+
+namespace Wardrobe.Core.Imports;
+
+public enum NoticeKind
+{
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+/// <summary>Shows a short message to the user (a toast in game). Implemented outside Core.</summary>
+public interface IUserNotifier
+{
+    void Notify(string title, string content, NoticeKind kind);
+}
+
+/// <summary>
+/// Installs packages through the engine, one at a time. Penumbra's install call only queues, so each install waits for
+/// the engine's "mod added" event and links it by name. Afterwards every collection is checked: the new mod must be
+/// disabled. Wardrobe never enables, overwrites or deletes mods, and never deletes the user's download; the only files
+/// it deletes are its own staging copies of packages taken out of a container.
+/// </summary>
+public sealed class ImportQueue : IDisposable
+{
+    public const string AutoImportKey = "imports.auto";
+
+    private readonly IModEngine engine;
+    private readonly DownloadWatcher watcher;
+    private readonly IImportHistoryStore history;
+    private readonly ISettingsStore settings;
+    private readonly ModLibraryService library;
+    private readonly IUserNotifier? notifier;
+    private readonly string stagingRoot;
+    private readonly TimeSpan addedTimeout;
+    private readonly Channel<Request> requests = Channel.CreateUnbounded<Request>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly HashSet<long> handled = [];
+    private readonly CancellationTokenSource stop = new();
+    private Task? worker;
+
+    public ImportQueue(IModEngine engine, DownloadWatcher watcher, IImportHistoryStore history, ISettingsStore settings,
+        ModLibraryService library, IUserNotifier? notifier, string stagingRoot, TimeSpan? addedTimeout = null)
+    {
+        this.engine = engine;
+        this.watcher = watcher;
+        this.history = history;
+        this.settings = settings;
+        this.library = library;
+        this.notifier = notifier;
+        this.stagingRoot = stagingRoot;
+        this.addedTimeout = addedTimeout ?? TimeSpan.FromMinutes(3);
+    }
+
+    /// <summary>Import new, unambiguous downloads without asking. Off until the user turns it on.</summary>
+    public bool AutoImport { get; private set; }
+
+    /// <summary>The record currently being installed, if any.</summary>
+    public long? Current { get; private set; }
+
+    /// <summary>Imports waiting behind the current one. (Unbounded single-reader channels cannot count, so this is tracked here.)</summary>
+    public int Pending => Volatile.Read(ref pending);
+
+    private int pending;
+
+    public bool CanInstall => engine.Capabilities.Supports(EngineCapability.ImportPackage)
+                              && engine.Capabilities.Supports(EngineCapability.ChangeNotifications);
+
+    public async Task StartAsync(CancellationToken ct = default)
+    {
+        AutoImport = await settings.GetAsync(AutoImportKey, ct).ConfigureAwait(false) == "true";
+
+        // An import cut short by closing the game may or may not have reached Penumbra: never retry it blindly.
+        foreach (var r in await history.GetRecentAsync(ct: ct).ConfigureAwait(false))
+            if (r.State is ImportState.Queued or ImportState.Installing)
+                await history.SetStateAsync(r.Id, ImportState.Failed, "Interrupted (Wardrobe was closed). Check Penumbra before importing again.", ct: ct).ConfigureAwait(false);
+
+        // Staging copies left by an interrupted import are Wardrobe's own files.
+        if (Directory.Exists(stagingRoot))
+            foreach (var d in Directory.EnumerateDirectories(stagingRoot, "import-*"))
+                TryDelete(d);
+
+        watcher.RequestReload();
+        watcher.Changed += OnWatcherChanged;
+        worker = Task.Run(() => RunAsync(stop.Token), CancellationToken.None);
+        OnWatcherChanged();
+    }
+
+    public async Task SetAutoImportAsync(bool enabled, CancellationToken ct = default)
+    {
+        await settings.SetAsync(AutoImportKey, enabled ? "true" : "false", ct).ConfigureAwait(false);
+        AutoImport = enabled;
+        if (enabled)
+            OnWatcherChanged();
+    }
+
+    /// <summary>Queues a user-requested import. For containers, <paramref name="nestedEntry"/> names the chosen package.</summary>
+    public void Enqueue(long recordId, string? nestedEntry = null)
+    {
+        lock (handled)
+            handled.Add(recordId);
+        _ = history.SetStateAsync(recordId, ImportState.Queued, null, chosenEntry: nestedEntry);
+        Interlocked.Increment(ref pending);
+        requests.Writer.TryWrite(new Request(recordId, nestedEntry, Automatic: false));
+    }
+
+    /// <summary>Why this record would not be imported automatically, or null when it would be.</summary>
+    public string? AutoImportBlocker(ImportRecord r)
+    {
+        if (r.State != ImportState.Ready)
+            return "Only single, checked packages are imported automatically.";
+        if (r.Baseline)
+            return "Was already in the folder when Wardrobe started watching it.";
+        if (watcher.IsClaimedByExternal(Path.GetDirectoryName(r.SourcePath) ?? string.Empty))
+            return "Penumbra's own watcher imports from this folder.";
+        if (InstalledNameMatch(r) is { } match)
+            return $"An installed mod has this name (\"{match}\").";
+        if (watcher.Records.Any(o => o.Id != r.Id && o.Sha256 == r.Sha256 && o.State is ImportState.Installed or ImportState.Queued or ImportState.Installing))
+            return "The same file is already being imported or was imported.";
+        return null;
+    }
+
+    public string? InstalledNameMatch(ImportRecord r)
+    {
+        if (r.Info?.Name is not { } name)
+            return null;
+        var key = LibraryReportBuilder.NormalizeName(name);
+        return library.Snapshot.Mods.FirstOrDefault(m => LibraryReportBuilder.NormalizeName(m.Name) == key)?.Name;
+    }
+
+    private void OnWatcherChanged()
+    {
+        if (!AutoImport || !CanInstall)
+            return;
+        foreach (var r in watcher.Records)
+        {
+            if (AutoImportBlocker(r) is not null)
+                continue;
+            lock (handled)
+                if (!handled.Add(r.Id))
+                    continue;
+            _ = history.SetStateAsync(r.Id, ImportState.Queued, "Queued automatically.");
+            Interlocked.Increment(ref pending);
+            requests.Writer.TryWrite(new Request(r.Id, null, Automatic: true));
+        }
+    }
+
+    private async Task RunAsync(CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var request in requests.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            {
+                Interlocked.Decrement(ref pending);
+                Current = request.RecordId;
+                try
+                {
+                    await InstallAsync(request, ct).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    await Finish(request.RecordId, ImportState.Failed, $"Import failed: {e.Message}", null).ConfigureAwait(false);
+                }
+                finally
+                {
+                    Current = null;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>One install, start to finish. Internal for tests.</summary>
+    internal async Task InstallAsync(Request request, CancellationToken ct)
+    {
+        var rec = (await history.GetRecentAsync(ct: ct).ConfigureAwait(false)).FirstOrDefault(r => r.Id == request.RecordId);
+        if (rec is null)
+            return;
+        if (!CanInstall)
+        {
+            await Finish(rec.Id, ImportState.Failed, "The mod engine cannot import packages right now (is Penumbra loaded?).", null).ConfigureAwait(false);
+            return;
+        }
+
+        // The download must still be exactly the file that was checked.
+        var info = new FileInfo(rec.SourcePath);
+        if (!info.Exists || info.Length != rec.Size || info.LastWriteTimeUtc != rec.LastWrite.UtcDateTime)
+        {
+            await Finish(rec.Id, ImportState.Failed, "The file changed or disappeared after it was checked. It will be checked again if it is still there.", null).ConfigureAwait(false);
+            return;
+        }
+
+        var staging = Path.Combine(stagingRoot, $"import-{rec.Id}-{Guid.NewGuid():N}");
+        var keepStaging = false; // Penumbra may still be reading the copy after a timeout: leave it for the next start
+        try
+        {
+            string package;
+            string? expectedName;
+            if (request.NestedEntry is { } entry)
+            {
+                try
+                {
+                    package = ExtractNested(rec, entry, staging);
+                }
+                catch (Exception e) when (e is InvalidOperationException or InvalidDataException or IOException or UnauthorizedAccessException)
+                {
+                    await Finish(rec.Id, ImportState.Failed, e.Message, null).ConfigureAwait(false);
+                    return;
+                }
+
+                var nested = PackageInspector.Inspect(package);
+                if (!nested.IsInstallable)
+                {
+                    await Finish(rec.Id, ImportState.Failed, $"\"{Path.GetFileName(entry)}\" is not an importable package: {nested.Problem ?? nested.Kind.ToString()}", null).ConfigureAwait(false);
+                    return;
+                }
+
+                expectedName = nested.Info?.Name;
+            }
+            else
+            {
+                if (rec.Kind is not (PackageKind.PenumbraPackage or PackageKind.TexToolsPackage))
+                {
+                    await Finish(rec.Id, ImportState.Failed, "This file is not a single mod package.", null).ConfigureAwait(false);
+                    return;
+                }
+
+                if (rec.Sha256 is { } expected && await Task.Run(() => PackageInspector.Sha256(rec.SourcePath), ct).ConfigureAwait(false) != expected)
+                {
+                    await Finish(rec.Id, ImportState.Failed, "The file's content changed after it was checked.", null).ConfigureAwait(false);
+                    return;
+                }
+
+                package = rec.SourcePath;
+                expectedName = rec.Info?.Name;
+            }
+
+            await history.SetStateAsync(rec.Id, ImportState.Installing, "Penumbra is importing…", chosenEntry: request.NestedEntry, ct: ct).ConfigureAwait(false);
+            var (mod, linkNote) = await InstallAndWaitAsync(package, expectedName, ct).ConfigureAwait(false);
+            if (mod is null)
+            {
+                keepStaging = true;
+                await Finish(rec.Id, ImportState.Failed, linkNote, null).ConfigureAwait(false);
+                return;
+            }
+
+            var enabledIn = await EnabledInAsync(mod.Value, ct).ConfigureAwait(false);
+            var name = expectedName ?? mod.Value.Directory;
+            string message;
+            if (enabledIn is null)
+                message = $"Installed as \"{mod.Value.Directory}\". Could not check collections.";
+            else if (enabledIn.Count == 0)
+                message = $"Installed as \"{mod.Value.Directory}\", disabled in every collection.";
+            else
+                message = $"Installed as \"{mod.Value.Directory}\", but enabled in: {string.Join(", ", enabledIn)}. Wardrobe did not enable it and did not change it.";
+            if (linkNote.Length > 0)
+                message += " " + linkNote;
+
+            await Finish(rec.Id, ImportState.Installed, message, mod).ConfigureAwait(false);
+            notifier?.Notify(request.Automatic ? "Imported a new download" : "Imported", $"{name} — {(enabledIn is { Count: > 0 } ? "check: enabled in " + string.Join(", ", enabledIn) : "disabled, ready when you are")}",
+                enabledIn is { Count: > 0 } ? NoticeKind.Warning : NoticeKind.Success);
+        }
+        finally
+        {
+            if (!keepStaging)
+                TryDelete(staging);
+        }
+    }
+
+    /// <summary>
+    /// Calls the engine and waits for the "mod added" event. Imports run one at a time, so the first added mod whose
+    /// name matches is ours; if no name matches but exactly one mod was added, that one is taken (with a note).
+    /// </summary>
+    private async Task<(ModId? Mod, string Note)> InstallAndWaitAsync(string package, string? expectedName, CancellationToken ct)
+    {
+        var added = Channel.CreateUnbounded<ModId>();
+        void OnChanged(ModChange c)
+        {
+            if (c.Kind == ModChangeKind.Added && c.Mod is { } m)
+                added.Writer.TryWrite(m);
+        }
+
+        engine.Changed += OnChanged;
+        try
+        {
+            var result = await engine.Mods.ImportPackageAsync(package, ct).ConfigureAwait(false);
+            if (!result.IsSuccess)
+                return (null, $"Penumbra refused the package: {result.Message ?? result.Status.ToString()}");
+
+            var seen = new List<ModId>();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(addedTimeout);
+            var key = expectedName is null ? null : LibraryReportBuilder.NormalizeName(expectedName);
+            try
+            {
+                while (true)
+                {
+                    var mod = await added.Reader.ReadAsync(timeout.Token).ConfigureAwait(false);
+                    seen.Add(mod);
+                    if (key is null)
+                        return (mod, string.Empty);
+                    var meta = await engine.Mods.GetMetadataAsync(mod, ct).ConfigureAwait(false);
+                    var name = meta.IsSuccess ? meta.Value!.Name : mod.Directory;
+                    if (LibraryReportBuilder.NormalizeName(name) == key || LibraryReportBuilder.NormalizeName(mod.Directory).StartsWith(key, StringComparison.Ordinal))
+                        return (mod, string.Empty);
+                }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return seen.Count == 1
+                    ? (seen[0], $"Linked to \"{seen[0].Directory}\", the only mod Penumbra added, although its name differs.")
+                    : (null, seen.Count == 0
+                        ? $"Penumbra did not report a new mod within {addedTimeout.TotalMinutes:0} minutes. Check Penumbra's import window."
+                        : $"Penumbra added {seen.Count} mods and none matched the package name; not linked.");
+            }
+        }
+        finally
+        {
+            engine.Changed -= OnChanged;
+        }
+    }
+
+    /// <summary>Names of collections in which the mod is enabled (directly or inherited); null when they cannot be read.</summary>
+    private async Task<IReadOnlyList<string>?> EnabledInAsync(ModId mod, CancellationToken ct)
+    {
+        if (!engine.Capabilities.Supports(EngineCapability.ListCollections) || !engine.Capabilities.Supports(EngineCapability.ReadModSettings))
+            return null;
+        var collections = await engine.Collections.GetCollectionsAsync(ct).ConfigureAwait(false);
+        if (!collections.IsSuccess)
+            return null;
+        var enabled = new List<string>();
+        foreach (var c in collections.Value!)
+        {
+            var s = await engine.Settings.GetAsync(c.Id, mod, ct: ct).ConfigureAwait(false);
+            if (s.IsSuccess && s.Value is { Enabled: true })
+                enabled.Add(c.Name);
+        }
+
+        return enabled;
+    }
+
+    /// <summary>Copies one package out of a container into Wardrobe's own staging folder, within the inspected limits.</summary>
+    private static string ExtractNested(ImportRecord rec, string entryPath, string staging)
+    {
+        if (!rec.Nested.Any(n => n.EntryPath == entryPath) || !PackageInspector.IsSafeEntryName(entryPath))
+            throw new InvalidOperationException($"\"{entryPath}\" is not one of the packages found in this archive.");
+
+        using var zip = ZipFile.OpenRead(rec.SourcePath);
+        var entry = zip.Entries.FirstOrDefault(e => e.FullName.Replace('\\', '/') == entryPath)
+                    ?? throw new InvalidOperationException($"\"{entryPath}\" is no longer in the archive.");
+        var declared = rec.Nested.First(n => n.EntryPath == entryPath).Size;
+        if (entry.Length != declared)
+            throw new InvalidOperationException("The archive changed after it was checked.");
+
+        Directory.CreateDirectory(staging);
+        var target = Path.Combine(staging, SafeFileName(Path.GetFileName(entryPath)));
+        using (var src = entry.Open())
+        using (var dst = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+        {
+            var buffer = new byte[1 << 16];
+            long total = 0;
+            int n;
+            while ((n = src.Read(buffer)) > 0)
+            {
+                total += n;
+                if (total > declared)
+                    throw new InvalidDataException("Archive entry is larger than it declares.");
+                dst.Write(buffer, 0, n);
+            }
+        }
+
+        return target;
+    }
+
+    private static string SafeFileName(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var clean = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim(' ', '.');
+        return clean.Length == 0 ? "package.pmp" : clean;
+    }
+
+    private async Task Finish(long id, ImportState state, string message, ModId? mod)
+    {
+        await history.SetStateAsync(id, state, message, installedMod: mod).ConfigureAwait(false);
+        watcher.RequestReload();
+        if (state == ImportState.Failed)
+            notifier?.Notify("Import failed", message, NoticeKind.Error);
+    }
+
+    private static void TryDelete(string dir)
+    {
+        try
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    public void Dispose()
+    {
+        watcher.Changed -= OnWatcherChanged;
+        stop.Cancel();
+        requests.Writer.TryComplete();
+        try { worker?.Wait(TimeSpan.FromSeconds(2)); } catch (AggregateException) { }
+        stop.Dispose();
+    }
+
+    internal readonly record struct Request(long RecordId, string? NestedEntry, bool Automatic);
+}

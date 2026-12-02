@@ -1,0 +1,14 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+
+  <PropertyGroup>
+    <Use_DalamudPackager>false</Use_DalamudPackager>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Wardrobe.Contracts\Wardrobe.Contracts.csproj" />
+    <ProjectReference Include="..\Wardrobe.Core\Wardrobe.Core.csproj" />
+  </ItemGroup>
+
+</Project>

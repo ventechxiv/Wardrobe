@@ -1,0 +1,137 @@
+# API compatibility
+
+Everything here was checked against upstream source or the local install on **2026-12-01**.
+Anything not listed is unverified and must not be used until it is checked and added.
+
+## Toolchain
+
+| Component | Version | Source of truth |
+|---|---|---|
+| .NET SDK | 10.0.404 installed | `dotnet --list-sdks` |
+| Dalamud runtime target | `net10.0` (`net10.0-windows7.0` for plugins) | `Hooks/dev/Dalamud.runtimeconfig.json` |
+| Dalamud (installed) | 15.0.4.1 → API level 15 | `%AppData%\XIVLauncher\addon\Hooks` |
+| Dalamud.NET.Sdk | 15.0.0 (latest on NuGet) | nuget.org |
+| ImGui bindings | `Dalamud.Bindings.ImGui` (bundled with Dalamud, not ImGui.NET) | `Hooks/dev` |
+| Lumina / Lumina.Excel | bundled with Dalamud | `Hooks/dev`, accessed through `IDataManager` |
+| FFXIVClientStructs | bundled with Dalamud | `Hooks/dev` |
+| Visual Studio / Rider | not installed — CLI builds only | `vswhere` absent |
+
+Dalamud bundles `SQLite-net` + `e_sqlite3` for its own use; plugins run in an isolated load
+context, so Wardrobe ships its own `Microsoft.Data.Sqlite` (10.0.x). **To verify in Milestone 1:**
+the native `e_sqlite3.dll` loads cleanly next to Dalamud's copy, and FTS5 is available.
+
+## Penumbra (installed 1.7.2.1)
+
+Package: `Penumbra.Api` **5.19.2** on NuGet (MIT). Upstream `main` is at 5.20.0 (unreleased on NuGet).
+API version is reported as `(Breaking, Feature)` by `Penumbra.ApiVersion.V5`; we require `Breaking == 5`.
+Feature-level differences are handled per call via `ICallGateSubscriber.HasFunction/HasAction`
+and `Penumbra.CheckSupportedFeatures`.
+
+Verified operations (from `Penumbra.Api/Api/*.cs`):
+
+| Wardrobe capability | Penumbra IPC | Notes |
+|---|---|---|
+| Enumerate mods | `GetModList` → `Dictionary<dir, name>` | |
+| Mod changed-items | `GetChangedItems(dir, name)`, `GetChangedItemAdapterList` | Penumbra's own item identification |
+| Import package | `InstallMod(path)` (label `Penumbra.InstallMod.V5`) | Accepts .pmp/.pcp/.ttmp/.ttmp2. Success = queued only; the mod arrives via `ModAdded(dir)` with no link to the call. Penumbra never overwrites: duplicates get "Name (2)" |
+| Penumbra's own download watcher | `pluginConfigs/Penumbra/config/io.json` → `Watcher.{WatchDirectory, EnableDirectoryWatch, EnableAutomaticModImport}` | Not in IPC. Read-only by `PenumbraIoConfig`; values written only when non-default, both default false (verified in the Penumbra repository, branch `testing`, 2026-12-01). User has no io.json → off |
+| Register existing folder | `AddMod(dir)` | dir must already be inside the mod root |
+| Delete mod | `DeleteMod(dir, name)` | Wardrobe will never call this without explicit user action |
+| Reload mod | `ReloadMod(dir, name)` | |
+| Mod folder path (organisation) | `GetModPath` (label `Penumbra.GetModPath.V5`, `(string dir, string name) -> (int ec, string fullPath, bool fullDefault, bool nameDefault)`) / `SetModPath` | Used read-only (capability `ReadModOrganization`) for the library report. `fullPath` is "Folder/Sub/Mod name". Never call `SetModPath` without explicit user action. |
+| Available options | `GetAvailableModSettings(dir, name)` → group → (options[], GroupType) | |
+| Settings in a collection | `GetCurrentModSettings(WithTemp)`, `GetAllModSettings`, `GetSettingsInAllCollections` | (enabled, priority, options, inherited[, temporary]) |
+| Enable / disable | `TrySetMod(collection, dir, enabled)` | |
+| Priority | `TrySetModPriority` | |
+| Options | `TrySetModSetting`, `TrySetModSettings` | |
+| Per-mod inheritance | `TryInheritMod` | |
+| Copy settings | `CopyModSettings` | |
+| Collections | `GetCollections`, `GetCollectionsByIdentifier` | |
+| Collection by type / for object | `GetCollection(type)`, `GetCollectionForObject(idx)` | |
+| Assign collection | `SetCollection(type, …)`, `SetCollectionForObject(idx, …)` | |
+| Resolve paths | `ResolvePath(collection, path)`, `ResolvePaths`, `ResolvePlayerPath(s)`, `ReverseResolve*` | Basis for shadow-mode comparison |
+| Meta manipulations | `GetMetaManipulations`, `GetPlayerMetaManipulations` | |
+| Resource trees | `GetGameObjectResourceTrees`, `GetPlayerResourceTrees` | |
+| Redraw | `RedrawObject(idx, type)`, `RedrawAll`, `RedrawCollectionMembers` | |
+| Temporary mods / settings | `AddTemporaryMod*`, `SetTemporaryModSettings*`, temporary collections | Useful for non-destructive previews |
+| Presets | `GetPreset`, `ApplyPreset` | Newer API; capability-checked |
+| Events | `ModAdded`, `ModDeleted`, `ModMoved` (folder rename only), `ModSettingChanged`, `ModDirectoryChanged`, `EnabledChange`, `Initialized`, `Disposed` | Used for incremental rescans |
+| State | `GetModDirectory`, `GetEnabledState`, `GetConfiguration` | |
+
+### Used by Smart Priority (checked against the Penumbra.Api 5.19.2 XML docs, 2026-12-01)
+`GetAllModSettings(collection, ignoreInheritance, ignoreTemporary: false, key: 0)` · `GetCurrentModSettings` · `TrySetModPriority` · `TrySetMod` · `TryInheritMod(inherit: true)` for undo of an inherited setting · `ResolvePath` (returns `CollectionInactive` for a collection not in use, or the input path when nothing redirects it) · `RedrawObject(0)` · `GetCollection(type)` to warn when the collection is also the Base collection.
+Not documented: whether `TrySetModPriority` on an inherited setting creates a local copy (`TrySetModSetting` is documented to remove inheritance). Wardrobe reads the settings back after applying and reports what it finds.
+No IPC exists for editing a mod's file mappings or "changed items"; item reassignment cannot be done through settings calls (see `SMART_PRIORITY.md`).
+
+### Used by item reassignment (2026-12-01)
+`AddTemporaryMod(string tag, Guid collectionId, Dictionary<string, string> paths, string manipString, int priority)` → CollectionMissing,
+InvalidGamePath, InvalidManipulation, InvalidArgument or Success; `RemoveTemporaryMod(string tag, Guid collectionId, int priority)` →
+CollectionMissing, NothingDone or Success (Penumbra.Api 5.19.2 XML docs). Capability `TemporaryMods`. Paths map game paths to files or
+game paths ("redirections or swaps"). `manipString`: Penumbra's `MetaApi.ConvertManips` (testing branch, read 2026-12-01 for behaviour
+only) does Base64 → GZip → first byte = version; versions 0, 1, 2 are accepted; version 0 = UTF-8 JSON read by `MetaDictionary`'s
+JSON converter, an array of `{"Type", "Manipulation"}` objects (the converter mod definitions use). Wardrobe writes version 0.
+Penumbra itself produces version 1 (binary) for its own exports. Still to see in game: temporary-mod precedence over regular mods
+(Wardrobe checks with `ResolvePath` after applying and reports what it finds). Details: `ITEM_REASSIGNMENT.md`.
+
+### Gaps (not exposed by IPC)
+
+| Missing | Plan |
+|---|---|
+| Collection **inheritance** graph (parents of a collection) | Read `pluginConfigs/Penumbra/collections/<guid>.json` → `Inheritance: Guid[]` read-only |
+| Create / rename / delete permanent collections | Unsupported in PenumbraEngine; UI tells the user to do it in Penumbra |
+| Mod metadata: author, description, version, website, tags | Read `<ModDirectory>/<mod>/meta.json` read-only (FileVersion 4) |
+| Local mod data: notes, local tags, favourites, import date | Penumbra keeps these in `pluginConfigs/Penumbra/mod_data.db` — **a LiteDB file, not SQLite** (header "This is a LiteDB file", checked 2026-12-01). Read by `PenumbraLocalDataReader` (LiteDB 5.0.21, same as Penumbra ships; approved by the user 2026-12-01) from a shared-read **copy** in %TEMP%/Wardrobe, deleted after reading. Collection `LocalModData`: `_id` = mod folder, `Note`, `LocalTags[]`, `Favorite`, `ImportDate` (Unix ms), `Folder`, `LastConfigEdit`. Capability `ReadModLocalData` (Degraded) |
+| Conflict list | Computed by Wardrobe from mod files + priorities; validated against `ResolvePath` |
+| Event for display-name / metadata edits | `ModMetaWatcher`: read-only FileSystemWatcher on `<mod root>/*/meta.json` (verified missing in game 2026-12-01) |
+| Default state of newly installed mods | Expected disabled (no settings entry) — **must be confirmed in Milestone 3** before we rely on it; Wardrobe explicitly checks after `ModAdded` |
+
+## Glamourer (installed 1.7.1.3)
+
+Package: `Glamourer.Api` **2.8.2** (MIT). Version via `Glamourer.ApiVersion.V2` → `(Major, Minor)`.
+
+| Capability | IPC |
+|---|---|
+| Designs | `GetDesignList(Extended)`, `ApplyDesign(Name)`, `AddDesign`, `UpdateDesign`, `GetDesignBase64/JObject` |
+| Items | `SetItem(idx, slot, itemId, stains, key, flags)`, `SetBonusItem` |
+| State | `GetState(Base64)`, `ApplyState`, `ReapplyState`, `RevertState`, `RevertToAutomation`, lock/unlock |
+| Events | `StateChanged(WithType)`, `StateFinalized`, `GPoseChanged` |
+
+Used by `Wardrobe.Integrations.Glamourer.GlamourerBridge` (removed and restored at the user's request on 2026-12-01; local player = object index 0, key 0), verified against the
+2.8.2 source on 2026-12-01: `ApiVersion.V2` → (Major, Minor); `GetDesignListExtended` → `Dictionary<Guid, (DisplayName, FullPath, DisplayColor, ShownInQdb)>`;
+`GetStateBase64(int objectIndex, uint key)` → `(ec, string?)`; `ApplyDesign(Guid, int, uint, ApplyFlag)`; `ApplyState(object base64OrJObject, int, uint, ApplyFlag)`.
+Flags used: `Once | Equipment | Customization` (Glamourer's StateDefault adds `Lock`; Wardrobe never locks). Availability is probed per label (HasFunction || HasAction).
+Glamourer.Api 2.8.2 does not reference Luna, so it does not clash with Penumbra.Api's Luna fallback.
+Designs as outfits use `GetDesignJObject(Guid)` → Newtonsoft `JObject` (same shape as Glamourer's design files: `Mods[]` with `Name`, `Directory`, `State`, `Priority`, `Settings[].Options[].State`); "current look" and dye keeping use `GetState(int objectIndex, uint key)` → `(ec, JObject?)` with `Equipment.<Slot>.ItemId/Stain/Stain2`. Both checked against the 2.8.2 package XML docs; JSON parsed by `GlamourerFormat` (Core), checked on all 56 of the user's design files.
+"Wear this" also uses `SetItem` (label `Glamourer.SetItem.V3`, `(int objectIndex, ApiEquipSlot slot, ulong itemId, IReadOnlyList<byte> stains, uint key, ApplyFlag flags)`, checked against the 2.8.2 package XML docs) with object 0, key 0, `ApplyFlag.Once` and the slot's **current dyes** read from `GetState` (Stain, Stain2), so dyes are kept. Wardrobe's `GearSlot` values equal `ApiEquipSlot` (Head 3, Body 4, Hands 5, Legs 7, Feet 8, Ears 9, Neck 10, Wrists 11, RFinger 12, LFinger 14).
+
+Dalamud `IPlayerState` (`IsLoaded`, `ContentId`, `CharacterName`, `HomeWorld.ValueNullable?.Name`; Dalamud.xml, API 15) identifies the logged-in character for profiles, read on the framework thread.
+
+No preview-without-changing-live-state API exists. "Preview" in Wardrobe therefore means
+apply-then-revert, and the UI must say so.
+
+## Dalamud services we rely on
+`IDalamudPluginInterface` (IPC, config dir), `IFramework.RunOnFrameworkThread`, `IDataManager`
+(`GetFile(string)` → `FileResource.Data` and `FileExists(string)` for the game's own files, both in Dalamud.xml of 15.0.4.1, used by item reassignment)
+(Lumina sheets), `ITextureProvider`, `IObjectTable`, `IClientState`, `IPluginLog`,
+`ICommandManager`, `INotificationManager`, `IGameInteropProvider` + `ISigScanner` (native engine research only).
+
+## Game data (Lumina, bundled with Dalamud) — verified 2026-12-01
+
+Read through `IDataManager.Excel` (`Lumina.Excel.ExcelModule.GetSheet<T>()`), sheet types from `Lumina.Excel.Sheets`.
+Members checked by reflecting the shipped `Lumina.Excel.dll`; encodings checked by reading the user's game files
+offline with the same `LuminaSnapshotBuilder` and matching the user's 407 mods.
+
+| Sheet | Members used | Verified encoding |
+|---|---|---|
+| `Item` | `Name`, `ModelMain`, `ModelSub`, `EquipSlotCategory` | gear: `set = ModelMain & 0xFFFF`, `variant = (ModelMain >> 16) & 0xFFFF`; weapon: `w = & 0xFFFF`, `b = >> 16`, `variant = >> 32` (e.g. Weathered Shortsword → w0201 b0043 v1) |
+| `EquipSlotCategory` | `MainHand, OffHand, Head, Body, Gloves, Legs, Feet, Ears, Neck, Wrists, FingerL, FingerR` (sbyte, 1 = occupies) | slot → file code met/top/glv/dwn/sho/ear/nek/wrs/rir+ril |
+| `ModelChara` | `Type`, `Model`, `Base`, `Variant` | Type 3 → `chara/monster/m{Model}/obj/body/b{Base}`, Type 2 → `chara/demihuman/d{Model}` |
+| `Mount` | `Singular`, `ModelChara` (RowRef) | e.g. hybodus → m0651 |
+| `Companion` | `Singular`, `Model` (RowRef ModelChara) | **m8xxx are minions** (m8009 chigoe larva, m8045 wind-up airship) |
+| `Ornament` | `Singular`, `Model` (ushort = ModelChara row id) | Parasol → ModelChara 2939 → m6001 b0001 |
+| `Emote` / `ActionTimeline` | `Emote.Name`, `Emote.ActionTimeline[]` → `ActionTimeline.Key` | key `emote/pose05_loop` ↔ `chara/human/c*/animation/a*/bt_common/emote/pose05_loop.pap` |
+| `CharaMakeCustomize` | — | has no name field; hairstyles are only named via unlock items → not used |
+
+Coverage on the user's library: gear 85%, accessories 94%, weapons 75%, monster models 95%, body animations 59%
+(the rest are Change-Pose variants and job actions, which have no emote row), demihuman 41%. 283/407 mods get named items.
+Mount/minion names are stored lowercase in the sheets; Wardrobe capitalises the first letter.

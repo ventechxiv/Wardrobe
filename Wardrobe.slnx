@@ -1,0 +1,20 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Wardrobe.Contracts/Wardrobe.Contracts.csproj" />
+    <Project Path="src/Wardrobe.Core/Wardrobe.Core.csproj" />
+    <Project Path="src/Wardrobe.Database/Wardrobe.Database.csproj" />
+    <Project Path="src/Wardrobe.Engine.Penumbra/Wardrobe.Engine.Penumbra.csproj" />
+    <Project Path="src/Wardrobe.GameData/Wardrobe.GameData.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/Wardrobe.Integrations.Glamourer/Wardrobe.Integrations.Glamourer.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/Wardrobe.Plugin/Wardrobe.Plugin.csproj" />
+    <Project Path="src/Wardrobe.UI/Wardrobe.UI.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Wardrobe.Core.Tests/Wardrobe.Core.Tests.csproj" />
+    <Project Path="tests/Wardrobe.Database.Tests/Wardrobe.Database.Tests.csproj" />
+  </Folder>
+</Solution>

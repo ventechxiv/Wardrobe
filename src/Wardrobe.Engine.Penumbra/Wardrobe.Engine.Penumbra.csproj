@@ -1,0 +1,20 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+
+  <PropertyGroup>
+    <Use_DalamudPackager>false</Use_DalamudPackager>
+    <Use_Dalamud_ImGui>false</Use_Dalamud_ImGui>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- MIT licensed IPC contracts. Version verified in docs/API_COMPATIBILITY.md -->
+    <PackageReference Include="Penumbra.Api" Version="5.19.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Wardrobe.Contracts\Wardrobe.Contracts.csproj" />
+    <ProjectReference Include="..\Wardrobe.Core\Wardrobe.Core.csproj" />
+  </ItemGroup>
+
+</Project>

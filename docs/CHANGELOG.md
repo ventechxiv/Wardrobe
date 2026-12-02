@@ -1,0 +1,49 @@
+# Changelog
+
+## 0.1.0 — unreleased
+- "Change item" can save the change as a new mod (.pmp) to keep or share, and optionally import it into Penumbra (disabled). The package credits the original author; share it only where the author allows.
+- Fix: the inspector's buttons wrap to the next line instead of being cut off.
+- "Change item" can now apply: the mod shows on the chosen item in your current collection through a temporary mod (the mod and Penumbra's files are untouched), Wardrobe checks what Penumbra loads, re-applies it after Penumbra restarts, and removes it on request. "Change and Wear" also puts the item on with Glamourer and restores your previous look when removed.
+- Library navigation redesign: a short sidebar (Library: All, Favourites, Recently Added, Enabled; nine categories with icons and right-aligned counts; Unclassified / Needs Review) with sub-categories as filter buttons above the mods (Clothing → Tops → Shirts …), a clickable breadcrumb, an optional collapsible folder tree (accordion option), pins, "hide empty", and a resizable sidebar. The old "Other" category is split into Weapons & Effects, Minions, Mounts, Audio and Utilities. Counts are unique mods and follow the search. Choices are remembered. Stored categories and your corrections are unchanged.
+- Items and Equipment are one tab: "Gear (all items)" is the equipment browser (now also says which mod shows), the other kinds list what your mods change (weapons, mounts, minions, fashion accessories, emotes).
+- "Change item…" in the inspector: preview showing a gear mod on another item in the same slot — every file, the metadata, which races get the mod's model, other items on that model, mods and reservations already on it. Preview only; nothing is changed.
+- Equipment tab: every gear item with the mods that change its model, items that share the model, status (available, has mods, in use, conflict, reserved), "free items in this slot", and reservations.
+- Conflicts tab: every pair of enabled mods that change the same files, who wins, undecided ties, mods that change nothing, protected mods losing files, with a suggestion and one-click "Make … win" / "Disable…" / "Ask Penumbra who shows".
+- Outfits tab lists your Glamourer designs: see the mods each design links, apply a design as an outfit (preview, undo, Smart Priority), or save it as an outfit.
+- "Save current look" preselects only the mods that change the items you are wearing (from Glamourer).
+- Fix: clicking "Wear this" broke the window's layout state (ImGui disabled-stack mismatch) and did nothing; it now always reports what happened and keeps your dyes.
+- Outfits are back (mods with options + an optional Glamourer design, preview, undo), now with Smart Priority so the outfit's mods win.
+- Character profiles: one per character, with its body framework and expected Penumbra collection; outfits can belong to a profile; mods made for another body are flagged.
+- "Wear this" in the inspector: turns the mod on with Smart Priority and puts the item it replaces on your character with Glamourer (undo wear).
+- Smart Priority: turning a mod on makes it win the files it shares with other enabled mods, using the smallest priority that works. Protected and priority-locked mods, a confirmation for side effects, history, undo and an optional order-preserving priority clean-up (Priority tab).
+- Initial solution and architecture (Milestone 0).
+- Unified engine abstraction with capability discovery and engine-mode safety controller.
+- Penumbra engine over verified IPC (Penumbra.Api 5.19.2).
+- Main window: engine status, capability report, mod list with enable/disable.
+- Fix: `meta.json` with a non-numeric `FileVersion` no longer throws.
+- Fix: Redraw was reported unsupported (IPC probe ignored action-type gates).
+- SQLite library index with migrations, backups and full-text search.
+- Automatic, debounced library updates when mods change in Penumbra.
+- Diagnostics tab: scan status, rescan, database health.
+- Fix: renaming a mod (or editing its author/description/tags) in Penumbra now updates Wardrobe. Penumbra sends no event for this, so Wardrobe watches `meta.json` files read-only.
+- Resource analysis: every game file a mod (and each of its options) changes is decoded and stored.
+- Automatic categories from those resources (hierarchical, multi-category, with confidence and evidence).
+- Category sidebar with counts, Categories column with evidence tooltips.
+- Diagnostics shows the latest backup on disk, not only one made this session.
+- Game data: mods now list the in-game items, mounts, minions, fashion accessories and emotes they change.
+- Search finds mods by the game item they change.
+- Categories: Mounts, Minions and Fashion accessories from game data; the "Props" guess is gone (those were minion replacements).
+- Fix: weapon and monster base IDs were not parsed (regex escape lost).
+- Metadata classification: mod names, tags and option names refine clothing styles (skirts, boots, crop tops, …) where the game files support it.
+- Derived tags for body frameworks (Bibo+, YAB, Rue, TBSE, Gen3, …) and Au Ra scales, searchable, with evidence.
+- Categories column shows the most specific category.
+- Manual corrections: right-click (or double-click) a mod to fix its categories and tags. Corrections survive rescans and rule changes; "Reset to automatic" undoes them.
+- "Needs review" list in the sidebar: mods with no category or low confidence, until corrected or marked reviewed.
+- Body compatibility from files: race and gender tags from gear/body models; body frameworks named in the text are checked against them (e.g. "mentions TBSE but only female models").
+- Report tab (read-only): duplicates, file overlaps with priority winners, body compatibility, Penumbra folders vs categories, copy as text.
+- Report includes Penumbra's notes, local tags, favourites and recent imports, read from a copy of mod_data.db (LiteDB).
+- Report: "Alternatives" groups mods that replace exactly the same files (e.g. colour variants); "Duplicates" now means the same name.
+- Imports tab: watches your Downloads (and any folder you add) for mod packages, waits until downloads finish, identifies .pmp/.ttmp2/zip containers by content with zip-slip/bomb limits, hashes them and keeps a history. Shows whether Penumbra's own download watcher is on. Nothing is installed yet.
+- Imports: Import button (and a per-package choice inside zips), optional automatic import of new downloads, always disabled; a second copy needs confirmation; in-game notifications.
+- All Mods grid view: each mod shows its own picture when it has one, otherwise the game icon of what it changes. Inspector pane with pictures, description, options and changed items. Favourites.
+- Items tab: browse every in-game item, mount, minion, accessory and emote your mods change, and see which mod shows.

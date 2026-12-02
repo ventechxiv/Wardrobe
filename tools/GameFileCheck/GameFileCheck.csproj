@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Read-only check of Wardrobe's game-file readers against the installed game (via Dalamud's Lumina) and a mod library.
+       Not part of Wardrobe.slnx. See docs/TESTING.md for how to run it. -->
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>disable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Lumina"><HintPath>$(APPDATA)\XIVLauncher\addon\Hooks\dev\Lumina.dll</HintPath></Reference>
+    <ProjectReference Include="..\..\src\Wardrobe.Core\Wardrobe.Core.csproj" />
+  </ItemGroup>
+</Project>

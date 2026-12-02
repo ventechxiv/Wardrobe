@@ -1,0 +1,56 @@
+# Wardrobe
+
+A Dalamud plugin for FINAL FANTASY XIV that turns your Penumbra mod library into a browsable wardrobe: it sorts your mods into
+categories automatically, shows what each one changes in game, sorts out conflicts, manages outfits with Glamourer, and can show
+a gear mod on a different item.
+
+Wardrobe works **on top of Penumbra**: it talks to Penumbra through its official IPC and never writes to Penumbra's configuration
+or mod folders. New mods it imports arrive disabled; it never turns mods on, deletes or overwrites anything on its own.
+
+> Status: early development (0.1.0, unreleased). Built and tested against Dalamud API 15, Penumbra 1.7.2.1 and Glamourer 1.7.1.3.
+
+## Features
+
+- **Mod library** — automatic categories (Clothing, Accessories, Character Appearance, Animations, Weapons & Effects, Minions,
+  Mounts, Audio, Utilities) from the files each mod changes, with your own corrections and tags on top. Compact sidebar with
+  filter buttons, or a folder tree; favourites, recently added, search by mod, item, category or tag.
+- **Items** — every gear item, mount, minion, fashion accessory and emote your mods change: which mods, which one shows, which items
+  share a model, free items per slot, reservations.
+- **Smart Priority** — turning a mod on makes it win the files it shares with other enabled mods, using the smallest priority
+  change that works; protections, confirmation for side effects, history and undo.
+- **Conflicts** — pairs of enabled mods fighting over the same files, who wins, and one-click fixes.
+- **Outfits and profiles** — Glamourer designs as outfits (with their linked mods), saved looks, per-character profiles.
+- **Change item** — show a gear mod on another item in the same slot: preview every file and metadata change, apply it to your
+  current collection as a temporary Penumbra mod (removable at any time, re-applied when Penumbra restarts), "Change and Wear",
+  or save it as a new mod package (.pmp).
+- **Imports** — watches your downloads folder and imports mod packages through Penumbra (disabled).
+
+## Install (development build)
+
+Wardrobe is not in a plugin repository yet.
+
+1. Install the .NET 10 SDK and run XIVLauncher with Dalamud once.
+2. `dotnet build Wardrobe.slnx -c Release`
+3. In game: Dalamud Settings → Experimental → Dev Plugin Locations → add
+   `src/Wardrobe.Plugin/bin/Release/Wardrobe.dll`, then enable Wardrobe in the plugin installer.
+4. `/wardrobe` opens the window. Penumbra is required; Glamourer is optional (outfits and wearing items).
+
+## Building and testing
+
+- `dotnet build Wardrobe.slnx -c Debug`
+- `dotnet test` (unit tests need no game; a few opt-in checks read a real mod library read-only, see `docs/TESTING.md`)
+- `tools/GameFileCheck` compares Wardrobe's game-file readers with the installed game (read-only).
+
+Architecture and design notes are in [`docs/`](docs/): start with `ARCHITECTURE.md` and `ROADMAP.md`.
+
+## Sharing mods made with "Change item"
+
+A package saved with **Save as new mod** contains copies of the original mod's files. They belong to the mod's author: share such
+packages only where the author allows it.
+
+## Credits and licences
+
+Wardrobe is MIT-licensed (see [`LICENSE`](LICENSE)). It uses Penumbra.Api and Glamourer.Api (MIT) for IPC, LiteDB (MIT) and
+Microsoft.Data.Sqlite. It contains no code from Penumbra itself. Details: [`docs/LICENSE_NOTICES.md`](docs/LICENSE_NOTICES.md).
+
+FINAL FANTASY XIV © SQUARE ENIX CO., LTD. Wardrobe is not affiliated with or endorsed by Square Enix.

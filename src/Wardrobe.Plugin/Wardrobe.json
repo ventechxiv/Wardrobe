@@ -1,0 +1,8 @@
+{
+  "Author": "ventechxiv",
+  "Name": "Wardrobe",
+  "Punchline": "An intelligent mod library and visual wardrobe.",
+  "Description": "Organises your mod library, shows mods as a browsable wardrobe and manages outfits. Currently works on top of Penumbra.\n\nCommands:\n/wardrobe - open the main window",
+  "ApplicableVersion": "any",
+  "Tags": [ "penumbra", "mods", "wardrobe", "glamour" ]
+}

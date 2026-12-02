@@ -1,0 +1,435 @@
+# Progress
+
+## 2026-12-01 — Item reassignment step 4: permanent copy; inspector button fix
+
+### Done
+- `DerivedModPackage` (.pmp writer), `ReassignmentService.SaveAsModAsync` / `EstimateCopyBytesAsync`, window buttons
+  "Save as new mod", "Save and import into Penumbra", "Open export folder".
+- Inspector: "Edit categories & tags", "Change item..." and "Open website" wrap when the panel is too narrow (was cut off, user screenshot).
+- Tests: 323 total (318 run, 5 opt-in skipped), all passing. Real data: 15 packages from the user's mods read back consistently.
+
+### Not verified in game yet
+- [ ] Import of a saved package; the new mod's look; "Open export folder" opens Explorer.
+
+
+## 2026-12-01 — Item reassignment step 3: apply as a temporary mod, "Change and Wear"
+
+### Done
+- Contracts: capability `TemporaryMods`, `ITemporaryModService` (engine facet), `SavedReassignment` / `IReassignmentStore`.
+- Penumbra engine: `AddTemporaryMod` / `RemoveTemporaryMod` IPC (verified in the 5.19.2 XML docs); synchronous remove for shutdown.
+- Database v12 `item_reassignments` + `SqliteReassignmentStore`.
+- Core: `ReassignmentService` apply / remove / re-apply-all / dispose, `ReassignmentPackage`, `PenumbraMeta.ManipulationString`
+  (format confirmed against Penumbra's decoder, read for behaviour only).
+- UI: Apply, Change and Wear, "Item changes in effect" with Remove, in the Change item window.
+- Tests: 321 total (316 run, 5 opt-in skipped), all passing; apply/re-apply/mod-changed/remove/refusal against the fake engine,
+  manipulation string decoded the way Penumbra does, DB round trip.
+
+### In game (user screenshot, 2026-12-01)
+- [x] Apply accepted by Penumbra (no InvalidManipulation); resolve check: all 60 checked files resolve to the new ones
+  (Oasis Tunic look on Aetherial Cotton Halfrobe).
+- Fix: "Change and Wear" skipped wearing ("Glamourer is not available") because the bridge was not probed yet; it now refreshes
+  first, like "Wear this". Added a "Wear" button per applied change. Regression test added (322 tests, 317 run, all passing).
+- [ ] The look on the character after wearing; Penumbra reload / Wardrobe unload behaviour.
+
+
+## 2026-12-01 — Library navigation redesign; Items and Equipment merged
+
+### Done
+- Core `LibraryNavigation` (pure): Library views, nine primary categories, Management. Built from the stored category definitions:
+  built-in keys are grouped, never renamed (Clothing/Accessories/Animations follow their own sub-categories; Character Appearance
+  groups them as Hair, Face & Makeup, Body & Skin (+ body frameworks), Racial Features; "Other" is split into Weapons & Effects
+  (weapons, shields, job effects, VFX, summons), Minions (+ other creatures), Mounts, Audio, Utilities (Interface, Housing & World,
+  Technical)). Custom sub-categories appear under their parent, custom top-level categories as their own entry.
+- `NavigationCounts`: unique mods per entry (a mod in Shirts and Jackets counts once in Tops and Clothing); analysed mods in no
+  category land under Unclassified; flagged ones under Needs review. Rebuilt only when mods, classification, search/enabled-only,
+  import dates or the window change, not per frame.
+- `NavigationPreferences` (JSON in the settings table, key `ui.navigation`): layout, accordion, hide empty, sidebar width,
+  recent days (30), pins, expanded folders, selection.
+- UI `LibraryNavigator`: compact sidebar (icons, right-aligned counts, section labels, ellipsised names, pins via right-click,
+  layout/hide-empty/accordion toggles, drag-to-resize, double-click the edge to reset), breadcrumb, wrapping filter-button rows (one
+  per level; single-choice rows hidden), tree mode with chevrons, collapsed by default. Sizes scale with Dalamud's global scale.
+  Recently Added uses Penumbra's import dates (read-only local data), newest first.
+- Items tab: kind selector; "Gear (all items)" draws the former Equipment tab (plus "Shows: …" / who wins); Weapons & tools kind
+  added. Equipment tab removed from the tab bar.
+- Checked on a copy of the user's database: 403 analysed mods, 783 primary category claims, every one reachable from its
+  navigation entry; no mod outside both a category and Unclassified/Needs Review.
+- Tests: 316 total (311 run, 5 opt-in skipped), all passing.
+
+### Not verified in game yet
+- [ ] Sidebar, filter buttons, breadcrumb and tree look and behave right; wrapping at narrow widths; UI scale 100%/150%
+- [ ] Preferences are remembered after reloading the plugin
+- [ ] Items tab: Gear view and the other kinds
+
+
+## 2026-12-01 — Item reassignment step 2: planner and "Change item…" preview
+
+### Done
+- `Wardrobe.Core.Reassignment`: planner, game tables, Penumbra metadata shapes, service. Contracts: `IGameFileSource`,
+  `ModOptionContents.Manipulations` (raw JSON per manipulation from meta.json), `IModCatalog.GetFolderAsync` (read-only; default
+  "unsupported", implemented by the Penumbra engine). GameData: `DalamudGameFileSource`.
+- UI: "Change item..." button in the inspector (gear mods only) opens a preview window. Nothing is applied or written.
+- Real-data check: 142 of the user's gear mods planned, 124 possible, all game sources exist, all edited files re-read (details in
+  ITEM_REASSIGNMENT.md).
+- Tests: 310 total (305 run, 5 opt-in skipped), all passing.
+
+### Not verified in game yet
+- The preview window itself (layout, target search) and the plan's correctness, which can only be shown by applying (step 3).
+
+
+## 2026-12-01 — Item reassignment step 1: game-file readers and name editor
+
+### Done
+- `Wardrobe.Core.GameFiles`: `EqpTable` (EQP + GMP), `EqdpTable`, `EstTable`, `ImcTable`; `MdlStrings` / `MtrlStrings` read model
+  material names and material texture paths and retarget them to another gear set with same-length, in-place edits only.
+- Layouts taken from the real game files with a read-only probe, two of them different from what was assumed
+  (EQP/GMP block mask is entry 0; EQDP data follows the header directly). A model can use another race's materials, so only the
+  set id is ever replaced.
+- `tools/GameFileCheck` (outside the solution): IMC identical to Lumina on 50,335 entries; EQDP model bits match model files on
+  8074–8100 of 8100 slots per race; EST skeletons exist for 99%/91%; model/material strings identical to Lumina; all 3349 models
+  and 2123 materials in the user's library readable.
+- Tests: 305 total (300 run, 5 opt-in skipped), all passing. Nothing user-visible changed.
+
+
+## 2026-12-01 — Item reassignment research (Smart Priority step 3, research only)
+
+- Findings and design in `ITEM_REASSIGNMENT.md`: what a transfer must change (model per race, materials into the target's IMC
+  material folder, unique texture paths, EQP/GMP/EQDP/EST/IMC/Atr/Shp for the target), how Penumbra's own Item Swap does it
+  (behaviour only), what Lumina can read (IMC, MDL, MTRL; no writers, no EQP/EQDP), the delivery options (temporary mod per
+  collection via `AddTemporaryMod` without copying files; derived `.pmp` via `InstallMod`), metadata string format, licences.
+- Checked on the user's data, read-only: material and texture references inside real .mdl/.mtrl files, `.pmp` layout,
+  9 metadata types and their JSON shapes across the library (no mod uses FileSwaps).
+- No code yet. Four facts to confirm in game are listed in the note.
+- Conflicts tab and Equipment tab confirmed working by the user ("That works", before this step for Conflicts).
+
+
+## 2026-12-01 — Equipment availability (Smart Priority step 2b)
+
+### Done
+- `ModelKey` (e/a + set + slot, same text as affected items' "via"), `EquipmentReservation` (+ `IReservationStore`, schema v11 `SqliteReservationStore`).
+- `EquipmentAvailability` (Core, pure): every named gear item from game data grouped by item (items can occupy two slots), the model(s) it uses, other items sharing them, mods changing those models (enabled first, by priority), reservations in effect, status; `FreeIn(slot)`. `EquipmentService` builds it from game data + `CategoryIndex.AllAffected` + the library + reservations (Global, active profile, current collection, outfit).
+- Equipment tab: slot / status / search (name, item id, model) filters, virtualised list with icons, detail with shared-model warning, "show free items in this slot", mods with toggles (Smart Priority) and "Show in All Mods", reservations (add with scope and note, remove).
+- Tests: 297 total (292 run, 5 opt-in skipped), all passing.
+
+### Not verified yet (needs the game)
+- [ ] Equipment tab loads quickly; statuses match what you know of your mods
+- [ ] Shared-model warning lists the right items; free-items filter works
+- [ ] Reserving and removing a reservation; reserved items drop out of "free"
+
+
+## 2026-12-01 — Conflict dashboard (Smart Priority step 2a)
+
+### Done
+- `ConflictAnalyzer` (Core, pure): enabled mods' active files (default data + selected options) → every pair sharing files with the winner by priority (ties left undecided), identical-file pairs, body/skin/shared file counts, protections; per mod: files won / lost / undecided and state (wins, partly hidden, changes nothing, undecided); a suggestion per pair. Same rules as Smart Priority.
+- `SmartPriorityService.AnalyzeCollectionAsync` (local player's effective collection, stored analysis, protections) and `ActualWinnerAsync` (asks Penumbra via `ResolvePath` which mod really supplies up to 3 shared files).
+- Conflicts tab: summary counts, filters (all, undecided, mods that change nothing, protected losing files, body/skin), search, virtualised pair list, detail with both mods (thumbnail, priority, files won/lost), suggestion, shared files, "Make … win" (Smart Priority with its preview/undo), "Disable…" (confirmation, this collection only), "Ask Penumbra who shows". Rebuilds itself after any change (at most every 2 s).
+- Timing on a copy of the user's database, worst case (all 403 mods on): load 184 ms, analysis 49 ms, 150 pairs.
+- Tests: 293 total (288 run, 5 opt-in skipped), all passing.
+
+### Not verified yet (needs the game)
+- [x] The Conflicts tab works (user, 2026-12-01: "That works")
+- [ ] "Ask Penumbra who shows" answers for a tie
+- [ ] "Make … win" and "Disable…" work and the list updates
+
+
+## 2026-12-01 — In-game feedback: Glamourer designs as outfits, "Wear this" fixed
+
+User (screenshot): no outfits from Glamourer; "Wear this" does not put the item on.
+
+### Found
+- `dalamud.log`: ImGui "BeginDisabled/EndDisabled Mismatch" from "Wear this": the busy flag was read before and after the button, and the click flipped it. Same pattern fixed for the outfit Undo button and two Imports controls (flags now read once per frame).
+- "Wear this" silently did nothing when Glamourer had not been checked yet (that only happened on opening the Outfits tab) or when the mod had no known gear item.
+- Glamourer designs were only offered as an optional link inside an outfit; the user expects them to be outfits. 19 of the user's 56 designs link 58 mods.
+
+### Done
+- Bridge: `GetDesignJObject` (design mod links) and `GetState` (worn items with dyes), parsed by `GlamourerFormat` in Core; `SetItem` keeps the slot's dyes, refreshes Glamourer on demand and logs its result.
+- Outfits tab: "Glamourer designs" list (filter, "(saved)" marker). A design shows its linked mods and can be applied like an outfit (preview, Smart Priority, undo) or saved as an outfit with the design's options. Mods a design switches off are shown but not used.
+- "Save current look" preselects only enabled clothing/accessory mods that change an item you wear now (falls back to all of them when Glamourer cannot tell).
+- "Wear this" always ends with a message (worn, Glamourer unavailable, no known item, Glamourer refused).
+- Tests: 288 total (284 run, 4 opt-in skipped), all passing; opt-in check parsed all 56 real design files.
+
+### Not verified yet (needs the game)
+- [x] Designs list matches Glamourer; applying a design with linked mods switches them on and applies the look; Undo restores both (user, 2026-12-01: "That all works well")
+- [ ] Whether Glamourer also applies a design's linked mods by itself on `ApplyDesign` (would show as temporary settings in Penumbra)
+- [x] "Wear this" puts the item on with your dyes; "Undo wear" restores (user, 2026-12-01)
+- [x] "Save current look" preselects only what you wear (user, 2026-12-01)
+
+
+## 2026-12-01 — Outfits, Glamourer and character profiles back; "Wear this"
+
+User: "Bring them back" (outfit presets, character profiles, Glamourer).
+
+### Done
+- Restored the removed outfit code and the `Wardrobe.Integrations.Glamourer` project exactly as built earlier (recovered from this session's history), schema v8 in use again, Outfits tab back.
+- Character profiles: `CharacterProfile` (content id, name, world, expected collection, body framework, note), `SqliteProfileStore` (schema v10, also `outfits.profile_id`), `ProfileService` (automatic by logged-in character via Dalamud `IPlayerState`, or chosen for the session; body-framework fit; warning when Penumbra uses another collection; suggestion from enabled mods' body tags). Wardrobe never assigns collections.
+- Outfits: belong to a profile or are shared; list shows the active profile's and shared outfits; apply warns about other-body mods, collection mismatch and other-profile outfits; applying runs Smart Priority for the outfit's mods (outfit-internal conflicts ignored, decisions reported not taken) and undo reverts those priorities first.
+- "Wear this" (inspector): Smart Priority enable with the usual confirmation, then Glamourer `SetItem` for the chosen item the mod replaces (from affected items); previous Glamourer look saved for "Undo wear". Body-fit line in the inspector and the enable confirmation.
+- Tests: 284 total (281 run, 3 opt-in skipped), all passing.
+
+### Not verified yet (needs the game)
+- [ ] Outfits tab: Glamourer shows Connected; save, apply, undo work (never tested in game before removal)
+- [ ] New profile picks up your character, world, collection and a sensible body framework; it is selected automatically next login
+- [ ] "Wear this" puts the item on; check whether your dyes are kept (empty stain list) and Undo wear restores the look
+- [ ] Applying an outfit raises its mods over other enabled mods; Undo puts priorities back
+
+
+## 2026-12-01 — Smart Priority (new requirement, step 1)
+
+### Done
+- Contracts `Wardrobe.Contracts.Priority`: protections, conflicts (MutuallyExclusive / Direct / Partial, shared-dependency and cross-slot paths, potential conflicts from unselected options), plans, transactions, `IPriorityStore`, settings.
+- `ModContents.DefaultSelections` from `meta.json` `DefaultSettings` (Single = option index, Multi = bit mask; checked against all 409 groups in the user's library).
+- Core: `ActiveResources`, `SmartPriorityPlanner` (highest conflicting + 1; ties never count as winning; blocks on locks/protections; side effects need confirmation), `PriorityNormalizer` (order-preserving), `SmartPriorityService` (re-plan before apply, rollback if enabling fails, read-back + ResolvePath verification, redraw, history, undo that skips settings changed since, restore original, reset automatic, normalisation).
+- Database schema v9: `mod_protections`, `mod_transactions`, `priority_history`; `SqlitePriorityStore` (also rebuilds mod contents from the analysis tables).
+- UI: every enable toggle (grid, list, inspector, Items tab) goes through Smart Priority; confirmation popup; inspector "Check conflicts", protection marks, restore original; new **Priority** tab (settings, history with Undo, undo all automatic changes, normalise with preview).
+- Penumbra engine: no new IPC (uses the verified `TrySetModPriority`, `TrySetMod`, `TryInheritMod`, `GetAllModSettings`, `ResolvePath`, `RedrawObject`). `DetectConflicts` capability now Degraded = computed by Wardrobe.
+- Tests: 271 total (268 run, 3 opt-in skipped), all passing. 30 new: planner (minimum priority, already winning, ties, range limit, negatives, no inflation, protections, locks, multi-resource/shared body files, cross-slot, conflict kinds, option-dependent, defaults), normaliser, service with a fake engine (collection isolation, rollback on failed enable, stale preview, undo + later user change, inherited undo, restore/reset, normalisation undo), store round trips.
+
+### Not verified yet (needs the game)
+- [ ] Turning on a conflicting mod raises its priority to highest + 1 and it shows on the character
+- [ ] Verification line ("Checked N contested files") matches what you see
+- [ ] Undo puts the old priority back; Penumbra shows it
+- [ ] Changing a priority of an inherited setting leaves the parent collection alone
+- [ ] Normalise keeps every winner
+
+### Decisions
+- Glamourer, outfit presets and character profiles: the user brought them back ("Bring them back", 2026-12-01).
+
+## 2026-12-01 — Milestone 0 complete, Milestone 1 started
+
+### Done
+- Environment inspected: .NET SDK 10.0.404; Dalamud 15.0.4.1 (API 15, net10.0); Penumbra 1.7.2.1; Glamourer 1.7.1.3; no Visual Studio/Rider (CLI builds); 407 mod folders in the Penumbra mod folder, all `meta.json` FileVersion 4.
+- APIs verified from source: Penumbra.Api 5.19.2 (commit 6717d08), Glamourer.Api 2.8.2 → `API_COMPATIBILITY.md`.
+- Licenses reviewed → `LICENSE_NOTICES.md`. **Penumbra has no license; the native engine must be a clean implementation.**
+- Native engine feasibility → `NATIVE_ENGINE_RESEARCH.md`.
+- Architecture, roadmap, schema draft, testing, security, migration docs.
+- Solution `Wardrobe.slnx`: Contracts, Core, Engine.Penumbra, UI, Plugin, Core.Tests. Builds with 0 warnings (warnings are errors in src).
+- `IModEngine` + facets, capability model, `EngineResult`, `EngineModeController` (single-redirector guarantee), `EngineGuard`.
+- `PenumbraEngine`: version gate (Breaking = 5), per-label capability probing, mod list, options, settings read/write, collections, local-player collection, resolve, changed items, redraw, change events; metadata + inheritance read-only from files.
+- `ModLibraryService` + `MainWindow` (`/wardrobe`): engine status, capability table, searchable mod list with enable/disable for the local player's collection.
+- Tests: 31 unit tests pass. Opt-in smoke test parsed every `meta.json` in the real library (read-only) with no failures.
+
+### Not verified yet (needs the game)
+- [x] Plugin loads as a dev plugin and `/wardrobe` opens (user, 2026-12-01)
+- [x] Engine connects to Penumbra API 5.19; capability table matches expectations except Redraw
+- [x] Fixed: Redraw reported Unsupported because the probe checked `HasFunction` only; Penumbra registers redraw as an action. Probe now checks `HasFunction || HasAction` — re-verify in game
+- [x] Mod list matches Penumbra; enabled states match for the local player (user, 2026-12-01)
+- [x] Toggling a mod in Wardrobe changes it in Penumbra, and vice versa marks Wardrobe stale (user, 2026-12-01)
+- [ ] Unloading/reloading Penumbra flips health to Unavailable and back
+
+## 2026-12-01 — Milestone 4, step 3: outfits removed; rest of M4 dropped
+
+- Outfits (mods + options + optional Glamourer design, apply with confirmation, undo) and a Glamourer integration project were built and unit-tested, then **removed at the user's request** ("We can get rid of this outfits tab. Don't chase the rest of milestone 4 either.") before any in-game test.
+- Removed: Outfits tab, `OutfitService`/`OutfitPlanner`, `SqliteOutfitStore`, outfit contracts, `Wardrobe.Integrations.Glamourer` (Glamourer.Api package no longer referenced), their tests.
+- Kept: schema v8 tables `outfits`/`outfit_mods` (already applied to the user's database; released migrations never change). Marked unused; nothing reads or writes them.
+- M4 ends with step 1 (grid, pictures, inspector, favourites) and step 2 (Affected Items browser). Character profiles and Glamourer integration are not planned.
+- Tests: 241 total (238 run, 3 opt-in skipped), all passing.
+
+## 2026-12-01 — Milestone 4, step 2: Affected Items browser
+
+### Done
+- `AffectedEntities` (Core): inverts per-mod affected items into per-entity mod lists (`CategoryIndex.Entities`, rebuilt with every reload); `Ownership` says who shows in the current collection: Vanilla / Single / WinnerByPriority / Tie (Penumbra decides). Per entity, not per file; the UI says so.
+- Items tab: virtualised list with game icons, kind filter (gear, mounts, minions, fashion accessories, emotes), search, "Changed by several enabled mods" filter; detail pane with icon, slot/model, who shows, and the mods (thumbnail, enable toggle, priority, "wins by priority", "Show in All Mods" which clears filters, selects the mod and switches tabs).
+- On the user's DB copy: 1,161 entities (995 items, 82 emotes, 40 minions, 38 mounts, 6 fashion accessories); 144 changed by 2+ mods; most contested: Wind-up cursor (14 mods), Plush cushion (12), Cherry bomb (9).
+- Tests: 241 total (238 run, 3 opt-in skipped), all passing.
+
+### Not verified yet (needs the game)
+- [x] Items tab with icons, filters, "Changed by several enabled mods", winner by priority; "Show in All Mods" works (user screenshot, 2026-12-01)
+
+## 2026-12-01 — Milestone 4, step 1: grid, pictures, inspector, favourites
+
+### Done
+- Survey of the user's library: 42 of 409 mods ship their own picture (21 png, 18 jpg, 3 webp): 20 via meta.json `Image` (`images\_MetaImage.png`), 22 Heliosphere-style `cover.*` in the folder root; no option images. A picture-only grid would be ~90 % blank.
+- Thumbnail rule (user request: "add the mod's own picture if it has it"): the mod's own picture first; otherwise the game icon of the first affected item/mount/minion/accessory/emote (283 mods have affected items); otherwise a tile with the category name.
+- `PenumbraModImages` (Core): meta.json `Image`, group/option `Image`, then root images (cover/preview/thumbnail/main first). Paths from meta.json must resolve inside the mod folder and exist; max 12. New `IModCatalog.GetImagesAsync`. Full library scan: 0.3 s; done lazily per visible tile.
+- Game icons: `GameDataSnapshot.Icons` (Item/Mount/Companion/Ornament.Icon, Emote.Icon; verified by reflection); `GameDataIndex.IconFor`. Not part of the game-data version (no re-analysis).
+- UI: All Mods has a grid/list toggle (grid default) and a tile-size slider. Grid is virtualised (only visible rows drawn/loaded). Click selects, double-click opens the category editor. Tiles: picture, name, enabled checkbox, favourite star. Inspector pane (both views): picture viewer (several pictures selectable), author/version, enabled, favourite, edit categories, "Open website" (http/https only, on click), categories, tags, "Changes in game" with icons, options, description.
+- Textures via Dalamud `ITextureProvider.GetFromFile` / `GetFromGameIcon` (shared cache, released when unused). Pictures never leave the machine.
+- Favourites = the user tag `favourite` (survives rescans, searchable); sidebar "Favourites (N)".
+- Tests: 238 total (235 run, 3 opt-in skipped), all passing.
+
+### Not verified yet (needs the game)
+- [x] Grid, pictures, icons, inspector and favourites look right in game (user: "Looks right", 2026-12-01)
+
+## 2026-12-01 — Milestone 3, step 2: installing imports
+
+### Done
+- `ImportQueue` (Core): one install at a time. Before installing: the download must still have the checked size/write time, and a direct package must still have the checked SHA-256. Containers: the chosen entry must be one of the inspected entries and pass the entry-name check; it is copied (size-capped to its declared length) into `%TEMP%/Wardrobe/staging/import-*` and re-inspected.
+- Install via `IModEngine.Mods.ImportPackageAsync`; then waits (3 min) for `ModAdded`, links by normalised name (or folder-name prefix); if no name matches but exactly one mod was added, links it with a note; otherwise Failed with a clear message.
+- After linking: reads the mod's settings in every collection. Never changes them; reports "disabled in every collection" or "enabled in: X" (e.g. through inheritance).
+- Staging copies are deleted after linking; after a timeout they are kept (Penumbra may still be reading) and removed at the next start. Imports interrupted by closing the game become Failed ("check Penumbra first"), never retried automatically.
+- Auto-import (setting `imports.auto`, default **off**): only `Ready` single packages that are not baseline, not in a folder Penumbra's own watcher auto-imports from, with no installed mod of the same name, and not already imported/in progress by hash. Containers always wait.
+- Imports tab: auto-import switch with rules tooltip, current import, Import / per-package Import / Retry buttons, confirmation popup before a likely second copy ("Penumbra never overwrites: … (2)"), reasons a file is not auto-imported.
+- Toasts via Dalamud `INotificationManager.AddNotification(Notification)` (API 15, verified by reflection).
+- Tests: 233 total (230 run, 3 opt-in skipped), all passing, stable over 3 runs. Fake engine simulates Penumbra's queue-then-ModAdded behaviour.
+
+### Not verified yet (needs the game)
+- [x] "[Anno] Day off" imported; row says "Installed as [Anno] Day off, disabled in …" (user screenshot, 2026-12-01)
+- [x] "Wedding Rings" asked for confirmation (installed name) (user screenshot, 2026-12-01)
+- [x] Fixed after the in-game run: the Imports tab crashed while an import was running. `ImportQueue.Pending` used `ChannelReader.Count`, which unbounded single-reader channels do not support (NotSupportedException). Now an Interlocked counter; regression test reads Pending/Current mid-import
+- [x] Container: the visor's wrist version and "SHRINExNAOS_ A helion sculpt" (from a zip) imported, disabled in every collection; only the chosen package is in the mod folder; staging empty (history + mod folder checked, 2026-12-01)
+- [x] New downloads imported manually ("[Carpe Nukem] Snowfall", "Fireworks (1)"); a third identical Fireworks download was flagged "Same file as …, imported" (2026-12-01)
+- [ ] Auto-import on + a new download → imported once, disabled
+
+## 2026-12-01 — Milestone 3, step 1: download watching and inspection (nothing installed)
+
+### Done
+- Design in `docs/IMPORTS.md`. Verified: `InstallMod.V5` only queues (result via `ModAdded`); Penumbra never overwrites (adds "(2)"); Penumbra's own watcher lives in `config/io.json` → `Watcher` (defaults off; the user has no io.json → off).
+- `PackageInspector` (Core): content sniffing (zip / 7z / rar magic), Penumbra package (root `meta.json`; FileVersion 4 packages have no default_mod.json), TexTools pack (`TTMPL.mpl`, old JSON-lines too), containers with nested packages, name/author/version. Safety: ≤ 20,000 entries, ≤ 8 GB declared, ratio ≤ 200:1 for entries ≥ 1 MB, rejects `..`, rooted, drive, ADS (`:`) and reserved device names. Nothing is extracted.
+- `DownloadWatcher`: FileSystemWatcher + reconciliation every 5 min; ignores partials (.crdownload/.part/…); a file is processed once size and write time are stable for 3 s and no other process has it open for writing; SHA-256; "already imported/ignored" by hash. Files older than the moment a folder was added are "baseline" and will never be auto-imported. Read-only towards the folder.
+- Schema v7: `settings`, `import_history`. Default folder: Windows' known Downloads folder.
+- Imports tab: watched folders (add / stop watching / rescan), Penumbra watcher state, table of files with contents, status, notes ("An installed mod has this name", baseline), Ignore/Unignore.
+- Offline check on the user's Downloads (read-only): 22 candidates → 8 Penumbra packages and 8 TexTools packs with name/author/version, 3 containers (2, 2 and 5 packages), 3 × 7z unsupported. First run misread "Fireworks - by Solona.pmp" (v4, meta.json only) as not a mod → fixed. SHA-256 of the 293 MB file: ~1 s.
+- Tests: 224 total (221 run, 3 opt-in skipped), all passing.
+
+### Not verified yet (needs the game)
+- [x] Schema v7 upgrade; Imports tab lists the Downloads folder and its files marked "already in the folder" (user screenshot, 2026-12-01)
+- [x] A new download ("Fireworks - by Solona (1).pmp") appeared, not baseline, with name/author/version (user, 2026-12-01)
+- [x] Penumbra watcher line says "off"; Ignore works (user, 2026-12-01)
+- [x] Fixed after the in-game run: Unignore was only reachable via an unlabeled "Show ignored" toggle → checkbox now shows the count, and an "Undo" appears right after ignoring. Added "Identical to …" when the same content was downloaded twice (both Fireworks files share one SHA-256 on the user's DB copy)
+- [ ] Undo / Show ignored (N) / "Identical to" note in game
+
+## 2026-12-01 — Milestone 2, step 5: library report and body compatibility (stage C)
+
+### Done
+- `CompatibilityAnalyzer` (stage `C:files`, v1): race tags (`race:midlander-f`, `race:lalafell-m`, …) from paths whose race code decides which race loads them (gear/accessory `.mdl`, anything under `chara/human/cXXXX/obj/{body,face,hair,tail,zear}`). Gear materials/textures are ignored: they carry a race code in the name but are shared. `gender:female` / `gender:male` from gear and body files only — accessory models are shared by both genders (most rings exist only as c0101).
+- Body framework check: stage B framework tags (Bibo+, Gen2/3, YAB, Rue, Lavabod, Pythia = female; TBSE = male; HRBody not checked) get "Consistent with the files" evidence, or confidence capped at 0.3 plus a `check:body-mismatch` tag when the files are only for the other gender. Files show gender, never which framework — the UI says so.
+- Fingerprint now `A{a}B{b}C{c}:G…` → every mod is re-analysed once.
+- Report tab (read-only, "Copy as text"): overview; possible duplicates (identical game-file sets, or same name ignoring case/punctuation); file overlaps between mods (all options, mod-invented custom paths excluded) with "enabled together" filter and the priority winner; body compatibility summary + mismatches; Penumbra folders vs Wardrobe categories via `GetModPath` IPC (new capability `ReadModOrganization`).
+- Found on investigation: Penumbra's `mod_data.db` is **LiteDB**, not SQLite. With the user's approval, added LiteDB 5.0.21 (MIT, same version Penumbra ships) to Core. `PenumbraLocalDataReader` copies the file (shared read) to %TEMP%/Wardrobe, opens the copy read-only, deletes it. New capability `ReadModLocalData` (Degraded). Report section: favourites, notes, local tags (installed mods only) and the 15 most recent imports.
+- Real file check (read-only copy): 754 entries (407 installed mods + 347 for removed mods), 0 favourites/notes/local tags, all with import dates; original unchanged, no temp files left.
+- Offline check on the user's 407 mods: female-only 133, male-only 6, both 56, no gear/body models 212; 84 framework mentions consistent; 4 mismatches, all TBSE mentioned on mods with only female models (e.g. "[HS] Arwen" lists TBSE among downloadable sizes; Heliosphere installed a female size). First run wrongly flagged "Wedding Rings" (c0101 ring model) → accessories excluded from the gender decision.
+- Overlap query on a copy of the user's DB: 1,011 pairs in 0.3 s; three copies of "[DMC] Sin-Vergil theme Job remake" with identical files.
+- Tests: 193 total (190 run, 3 opt-in skipped), all passing.
+
+### Not verified yet (needs the game)
+- [ ] Re-analysis of all mods on first scan (rules version C1)
+- [ ] Tooltip groups tags: "From the files" (race/gender, mismatch in orange), "Mentioned by the mod", "Your tags"
+- [x] Report tab builds in game: 407 mods analysed, 953 overlaps (76 enabled together), 45 Penumbra folders, 5 body mismatches; Engine tab shows ReadModOrganization Supported and ReadModLocalData Degraded (user screenshots, 2026-12-01)
+- [x] Fixed after the in-game run: "Possible duplicates (58)" counted mods with identical game paths as duplicates; on a DB copy most were alternatives (7 "Elpis Glow" colours, 4 teleport VFX, skybox packs, scale recolours). Duplicates now require the same name; identical-path mods are grouped under "Alternatives" (about 10 groups expected)
+- [x] Duplicates/Alternatives sections after the fix (user: "Looks right", 2026-12-01)
+- [ ] Report: Penumbra local data section shows 407 installed entries and recent imports (Engine tab lists ReadModLocalData as Degraded)
+
+## 2026-12-01 — Milestone 2, step 4: manual corrections and review list
+
+### Done
+- Schema v6 (user-owned, scans never write): `user_category_edits`, `user_tag_edits`, `mod_reviews`. `SqliteUserEditStore` implements `IUserEditStore`.
+- `EffectiveClassification` (Core) merges automatic claims with edits: user additions are primary with stage `user`; hidden automatic categories/tags disappear; hiding everything falls back to Unclassified; automatic data is never modified.
+- `ModCorrections` stores edits relative to the automatic result (choosing what the analysis already says clears the edit), so improved analysis still reaches mods the user never changed.
+- Review list: a mod needs review when it has no category or its best primary confidence is below 0.5, until the user corrects a category or marks it reviewed. On the user's library (DB copy, read-only) that is 10 mods, e.g. "Zoey's tattoo" (Shared resources, 0.15), skeleton packs, "Vanilla Plus Eyes" (0.24).
+- UI: right-click a mod name → Edit categories & tags… / Mark as reviewed / Reset to automatic; double-click opens the editor. Editor window: category tree with checkboxes (automatic / added by you / removed by you), tag list with hide/add, reviewed checkbox, reset. Sidebar "Needs review (N)". Tooltips show "set by you" and user tags. Search matches user tags.
+- Edits survive full rescans, reanalysis, and a mod disappearing and coming back (rows are never deleted).
+- Known limitation: edits are keyed to the mod's folder; renaming the folder in Penumbra makes it a new mod for Wardrobe (edits stay with the old, removed row).
+- Tests: 172 total (169 run, 3 opt-in skipped), all passing.
+
+### Not verified yet (needs the game)
+- [x] Schema v6 upgrade, review list, editor, corrections persisting (user: "Works in game", 2026-12-01)
+
+## 2026-12-01 — Milestone 2, step 3: metadata classification (stage B)
+
+### Done
+- `MetadataClassifier` (stage `B:metadata`, v1) + `MetadataDictionary` (one editable file): reads mod name, folder name, creator tags, option/group names and description.
+- Category rules only fire when stage A (game files) already found the parent category — text never invents a category the files don't support, never overrides stage A. Description text never creates categories (only tags).
+- Whole-word matching (spaces/hyphens/underscores interchangeable, plural allowed); negation guard ("No belts", "Without cape", "Less clipping with horns", "Hide skirt").
+- Derived tags with evidence: body frameworks (`body:bibo+`, `yab`, `rue`, `tbse`, `gen3`, `gen2`, `lavabod`, `pythia`, `hrbody`) and `feature:scales`. Shown as "mentioned by the mod, not verified" — not compatibility claims.
+- Schema v5 `mod_tags`. Search matches tags and category names ("skirt", "bibo"). Categories column shows the most specific category ("Crop tops" instead of "Tops, Crop tops"); tooltip shows text evidence and tags.
+- Fingerprint now `A{a}B{b}:G{game}:{meta}` so dictionary edits re-analyse everything once.
+- Offline check on the user's 407 mods: 65 of 105 clothing mods refined (skirts 16, boots 13, belts 12, dresses 12, lingerie 12, sweaters 11, pants 11, …); tags: bibo+ 65, yab 27, rue 19, scales 14, tbse 13, gen3 11, lavabod 7, pythia 4, gen2 3.
+- False matches found in the first offline run and fixed: "No belts" / "No Scales" / "Less clipping with horns" (negation), "Home Run" / "Sprint VFX" → running (terms removed), Au Ra scales → Tattoos (now a tag).
+- Known limitation: description framework mentions include credits ("Thanks to Bizu for Bibo+"); these stay at confidence 0.5.
+- Tests: 156 total (153 run, 3 opt-in skipped), all passing.
+
+### Not verified yet (needs the game)
+- [x] Schema v5 upgrade + re-analysis of all mods on first scan (refined categories present in game; user, 2026-12-01)
+- [x] Categories column and sidebar show refined styles (Skirts 16, Crop tops 2, Heels 6, Boots 13 — match offline counts; user screenshot, 2026-12-01)
+- [x] Searching "skirt" filters to skirt mods (user screenshot, 2026-12-01)
+- [x] Tooltip shows "from mod text" evidence next to file evidence (Layerlush: Skirts/Heels from options; user screenshot, 2026-12-01)
+- [ ] Tags section in tooltip; "bibo" / "scales" searches (not shown explicitly)
+
+### Next in Milestone 2
+1. Manual corrections (user categories/tags that survive rescans) + review queue for low-confidence and unclassified mods.
+2. Read-only migration report (incl. Penumbra's own local tags/notes from mod_data.db).
+3. Compatibility evidence from paths (race codes per resource) vs. declared (stage B tags).
+
+## 2026-12-01 — Milestone 2, step 2: game data and affected items
+
+### Done
+- `Wardrobe.GameData` (only project besides Plugin that touches Lumina): `LuminaSnapshotBuilder` turns Item/EquipSlotCategory/ModelChara/Mount/Companion/Ornament/Emote/ActionTimeline into a plain `GameDataSnapshot`; `DalamudGameDataSource` uses the client's `IDataManager.Excel`.
+- Core `GameDataIndex`: resource → named entities (gear by set+slot, all variants; weapons by w+b; creatures by model type+id, narrowed by base; emotes by timeline key). Content hash `Version` re-triggers analysis after a game patch.
+- Classification rules v2: mounts, minions and fashion accessories from game data (new category Fashion accessories); evidence names the item. **Removed the m8xxx "props" guess: game data shows they are minions** (Beach Ball replaces the Chigoe larva minion).
+- Schema v4 `mod_affected_items` (reverse index by kind+id and name). Search box matches affected item names; category tooltip lists "Changes in game". Diagnostics shows game data source, version, counts and load time.
+- Game data loads in parallel with Penumbra; a follow-up scan adds names (only re-analyses mods analysed without game data).
+- Bug found by offline verification: weapon body / monster base regex lost its `\d` escape (weapons resolved 0%); fixed + regression test.
+- Offline verification against the user's game files and 407 mods: see API_COMPATIBILITY.md "Game data". "Minions, mounts & monsters" bucket went from 19 + 62 "props" to **0** — all named.
+- Tests: 134 total (131 run, 3 opt-in skipped), all passing.
+
+### Not verified yet (needs the game)
+- [x] Game data loads in the client in 77 ms (offline cold load was ~14 s); version A0F89A603B2FE926 matches the offline run, so in-game and offline checks used identical data (user, 2026-12-01)
+- [x] Tooltips show "Changes in game" names (user, 2026-12-01)
+- [x] Searching an item name ("Parasol", "Angel wings") finds mods (user, 2026-12-01)
+- [x] Sidebar shows Mounts, Minions, Fashion accessories; schema v4 upgrade backed up (`wardrobe.db.pre-v4.20261201-122411.bak`) (user, 2026-12-01)
+
+### Next in Milestone 2
+1. Stage B metadata classification (names, tags, option names) to refine Tops/Bottoms and detect body frameworks.
+2. Manual category corrections that survive rescans + review queue.
+3. Read-only migration report (incl. Penumbra's own tags/notes).
+
+## 2026-12-01 — Milestone 2, step 1: resource analysis and categories
+
+### Done
+- `IModCatalog.GetContentsAsync` + `ReadModContents` capability: every file redirect, file swap and manipulation per option (default data + all `Groups[].Options[]`). Penumbra backend reads `meta.json` FileVersion 4 read-only; older formats are reported with a warning, not guessed.
+- `GamePathParser`: decodes equipment/accessory slot + set id + race, hair/face/eyes/body/tail/ears, body and facial animations (set, folder, file name), skeletons, monsters/demihumans, weapons, shared textures, action timelines, VFX, sound/voice, music, UI, housing/environment, shaders, custom paths.
+- `Taxonomy`: built-in hierarchy (spec §8) plus `Bottoms` (parent of skirts/pants/shorts), `Body scaling & height`, `Props`, `Minions, mounts & monsters`.
+- `ResourceClassifier` (stage A, rules v1): weighted by file type; primary = ≥10% of weighted resources; Full outfit when body + legs + hands/feet; every claim carries confidence and sample-path evidence. Rsp manipulations → body scaling.
+- Analysis is skipped when `A{rules version}:{SHA-256 of meta.json}` is unchanged; meta.json edits (via the watcher) re-analyse that mod.
+- Schema v3: `categories`, `mod_options`, `mod_files`, `game_resources`, `mod_classifications`; `mods.analysis_fingerprint/warning`.
+- UI: category sidebar with counts (hierarchical), Categories column, hover tooltip with confidence + evidence; low-confidence shown in amber.
+- Real library (read-only): 407 mods, 0 unclassified, 40,152 redirects, 13,252 resources; analyse 0.6 s, first save 1.4 s, DB 16 MB.
+- Tests: 117 total (114 run, 3 opt-in skipped), all passing.
+
+### Findings from the user's library
+- `chara/monster/m8xxx` models are props (beach ball, drinks, blankets, bouquets) — rule added, marked "observed pattern, unverified" until checked against game data.
+- Remaining "Minions, mounts & monsters" (19) are mostly mounts and wing/umbrella models; telling them apart needs game data (next step).
+- Path rules cannot distinguish garment styles (shirt vs coat, skirt vs pants): those stay at Tops/Bottoms until metadata (stage B) or image (stage C) refine them.
+
+### Not verified yet (needs the game)
+- [x] Upgrade to schema v3 in game creates a backup and keeps the index (`wardrobe.db.pre-v3.20261201-120856.bak`, user 2026-12-01)
+- [x] Second scan analyses 0 (unchanged mods skipped)
+- [x] Sidebar counts, filters and evidence tooltips look right (user, 2026-12-01)
+- [ ] Editing a mod's options in Penumbra re-analyses only that mod
+
+### Next in Milestone 2
+1. Game data (Lumina via Dalamud `IDataManager`): map equipment/accessory set + slot, hair/face ids, monster ids and emote animation names to real item / emote / mount / minion names → `affected_items`.
+2. Stage B: metadata dictionaries (mod name, tags, option names) to refine Tops/Bottoms into shirts/skirts/etc. and body frameworks (Bibo+, TBSE, YAB…).
+3. Manual corrections (user category overrides) that survive rescans; review queue for low-confidence results.
+4. Read-only migration report and Penumbra local data (`mod_data.db`: tags/notes).
+
+## 2026-12-01 (later) — Database and library index
+
+### Done
+- `Wardrobe.Database` (Microsoft.Data.Sqlite 10.0.15): WAL, versioned migrations in transactions, `VACUUM INTO` backup before upgrading an existing DB, FTS5 probe; optional FTS migration skipped (not failed) if FTS5 is missing.
+- Schema v2: `mods` (soft-removed via `removed_at`, never deleted), `scan_history`, `user_overrides` (user-owned; scans never write), `mods_fts` (external-content FTS5 kept in sync by triggers).
+- `ILibraryStore` / `SqliteLibraryStore`: full scan (upsert + mark missing removed), incremental updates, list, safe full-text search (user text is always quoted, never FTS syntax).
+- `LibraryIndexer`: engine list + metadata with bounded concurrency; mods with unreadable metadata are still indexed. An unavailable engine never writes (so Penumbra being unloaded can't mark the library removed).
+- `LibrarySyncService`: full scan when the engine first becomes ready; Penumbra events coalesced (750 ms debounce) into one refresh + incremental index update. Toggle on the Diagnostics tab.
+- UI: new **Diagnostics** tab — last scan stats, Rescan button, auto-update toggle, database path / SQLite version / FTS5 / schema version / backups.
+- Tests: 56 total (55 run, 1 opt-in skipped), all passing.
+
+### Not verified yet (needs the game)
+- [x] Native SQLite loads inside the game process (SQLite 3.53.3) (user, 2026-12-01)
+- [x] FTS5 available in game; schema v2, no skipped migrations
+- [x] Initial full scan on login: 407 discovered, 407 indexed, 0 without metadata, 0.1 s
+- [x] Adding/deleting a mod in Penumbra updates the list without pressing Refresh
+- [x] Renaming a mod in Penumbra updates the list (user, 2026-12-01) — failed first time: Penumbra.Api has no event for name/metadata edits (only `ModMoved` for folder renames). Fixed by a read-only `ModMetaWatcher` on `<mod root>/*/meta.json`; fix verified in game
+- [x] Redraw capability shows Supported
+- [ ] Unloading/reloading Penumbra flips health to Unavailable and back
+
+### Next
+1. ~~In-game verification~~ → **Milestone 1 complete (2026-12-01).** Only open item: Penumbra unload/reload health flip (not yet tried).
+2. Packaging: trim the non-Windows native SQLite runtimes from the plugin output (currently ships every platform).
+3. Virtualised list rendering (ImGui list clipper) ahead of 10k-mod libraries.
+4. Start Milestone 2: read-only resource analysis of mod files (game paths per option), first category rules.
+
+### Known limitations
+- Mod list is filtered on every frame without virtualisation (fine for ~400 mods).
+- A toggle during a refresh can be overwritten by the refresh result; refresh is cheap and re-reads the truth.
+- The All Mods search box still filters in memory; FTS search is wired in the store but not yet in the UI.
+- Mods are keyed by folder name; a rename in Penumbra is recorded as remove + add (Penumbra's GUID is stored for rename detection later).
