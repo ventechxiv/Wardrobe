@@ -208,6 +208,37 @@ public sealed class ReassignmentApplyTests : IDisposable
     }
 
     [Fact]
+    public async Task Wear_for_everyone_replaces_the_temporary_change_with_an_installed_copy()
+    {
+        var (engine, store, game, contents, sync, lib) = Setup();
+        using var _ = lib;
+        using var __ = sync;
+        engine.Caps = new EngineCapabilitySetBuilder().Supported(EngineCapability.TemporaryMods).Supported(EngineCapability.ResolvePath)
+            .Supported(EngineCapability.ImportPackage).Supported(EngineCapability.EnumerateMods).Build();
+        engine.InstalledMods[contents.Mod] = "Shirt";
+        engine.MetadataNames[contents.Mod] = "Shirt";
+        // Penumbra stand-in: installing a package adds a mod named like the package, a moment later.
+        engine.OnImport = path =>
+        {
+            Task.Delay(300).ContinueWith(t => engine.InstalledMods[new ModId("Shirt on Target Shirt")] = Path.GetFileNameWithoutExtension(path), TaskScheduler.Default);
+            return EngineResult.Ok();
+        };
+        using var service = Service(engine, store, game, sync);
+        await service.ApplyAsync(contents.Mod, "Shirt", ReassignmentTests.Source, ReassignmentTests.Target, false, TestContext.Current.CancellationToken);
+        Assert.Single(engine.TempMods);
+
+        var (newMod, message) = await service.PrepareForEveryoneAsync(contents.Mod, "Shirt", ReassignmentTests.Source, ReassignmentTests.Target,
+            TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.Equal(new ModId("Shirt on Target Shirt"), newMod);
+        Assert.Contains("Installed", message);
+        Assert.Empty(engine.TempMods);  // the client-only change no longer competes with the copy
+        Assert.Empty(store.Rows);
+        Assert.True(File.Exists(Assert.Single(engine.ImportCalls)));
+        Assert.Empty(engine.SetEnabledCalls); // turning it on is left to Smart Priority in the UI, after the user's click
+    }
+
+    [Fact]
     public void Package_refuses_files_outside_the_mod_folder()
     {
         Assert.Null(ReassignmentPackage.ModFilePath(ModFolder, "..\\other\\x.tex"));

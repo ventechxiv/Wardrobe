@@ -1,5 +1,18 @@
 # Progress
 
+## 2026-12-01 — "Wear for everyone" (changes visible through sync plugins)
+
+### Done
+- Finding (user report + LightlessClient source): sync plugins only upload files inside Penumbra's mod folder, so temporary changes
+  (edited files in Wardrobe's folder) look vanilla to others. Documented in ITEM_REASSIGNMENT.md.
+- `ReassignmentService.PrepareForEveryoneAsync` + window button "Wear for everyone" (Smart Priority Wear on the installed copy).
+  `SmartPriorityUi.DrawPopups` runs once per frame from either window, so its confirmation also shows with only Change item open.
+- Tests: 324 total (319 run, 5 opt-in skipped), all passing.
+
+### Not verified in game yet
+- [ ] The copy installs, turns on and is worn; another player sees it through LightlessSync / MareSempiterne.
+
+
 ## 2026-12-01 — Item reassignment step 4: permanent copy; inspector button fix
 
 ### Done

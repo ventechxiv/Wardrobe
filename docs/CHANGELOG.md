@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0 — unreleased
+- "Wear for everyone" in Change item: installs a permanent copy, turns it on with Smart Priority and puts the item on, so other players see it through sync plugins (a temporary change is only visible to you; the tooltip now says so).
 - "Change item" can save the change as a new mod (.pmp) to keep or share, and optionally import it into Penumbra (disabled). The package credits the original author; share it only where the author allows.
 - Fix: the inspector's buttons wrap to the next line instead of being cut off.
 - "Change item" can now apply: the mod shows on the chosen item in your current collection through a temporary mod (the mod and Penumbra's files are untouched), Wardrobe checks what Penumbra loads, re-applies it after Penumbra restarts, and removes it on request. "Change and Wear" also puts the item on with Glamourer and restores your previous look when removed.

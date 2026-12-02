@@ -22,6 +22,8 @@ with its own native engine. Product name is **Wardrobe** (not "Miqo's Mod Wardro
 - Contracts and Core never reference Dalamud, ImGui, Penumbra or Glamourer. Only `Engine.*`, `Integrations.*`, `UI` and `Plugin` may.
 - Never write to Penumbra's config folder or mod folder directly. Reads are allowed only from copies or with shared read access, and only where IPC lacks the data (see API_COMPATIBILITY.md "Gaps").
 - New mods are imported **disabled**. Never auto-enable, auto-delete, auto-overwrite.
+  Only exception (approved by the user 2026-12-01): "Wear for everyone" turns on the copy it just installed, through Smart Priority (with its
+  usual confirmation), because the user clicked that button for exactly that.
 - Penumbra and the native engine must never both redirect live resources (`EngineModeController` enforces this).
 - Penumbra's main repository has **no license** → do not copy its code. Penumbra.Api / Glamourer.Api are MIT and may be referenced. See `docs/LICENSE_NOTICES.md`.
 - No heavy work on the framework thread. Mutating engine calls are marshalled to it via `IGameThreadDispatcher`.

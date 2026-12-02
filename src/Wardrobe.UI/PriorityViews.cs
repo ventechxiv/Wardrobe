@@ -44,6 +44,7 @@ public sealed class SmartPriorityUi
     private int wearPick;
 
     private Task<PlanResult>? enablePlanning;
+    private int lastPopupFrame = -1;
     private PriorityPlan? confirm;
     private Task<ActivationResult>? applying;
 
@@ -180,6 +181,12 @@ public sealed class SmartPriorityUi
     /// <summary>Call once per frame from the main window (outside any child) so popups share one ID scope.</summary>
     public void DrawPopups()
     {
+        // Several windows call this (main window, Change item); only the first one drawn in a frame handles it.
+        var frame = ImGui.GetFrameCount();
+        if (frame == lastPopupFrame)
+            return;
+        lastPopupFrame = frame;
+
         if (enablePlanning is { IsCompleted: true } p)
         {
             enablePlanning = null;

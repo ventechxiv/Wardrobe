@@ -22,6 +22,9 @@ public sealed class ReassignmentWindow : Window
 
     private readonly ReassignmentService service;
     private readonly EquipmentService equipment;
+    private readonly SmartPriorityUi priority;
+    private Task<(ModId? NewMod, string Message)>? everyone;
+    private EquipmentModel? everyoneTarget;
 
     private ModId? mod;
     private string modName = string.Empty;
@@ -40,11 +43,12 @@ public sealed class ReassignmentWindow : Window
     private Task<(DerivedModPackage.Result? Result, string Message)>? saving;
     private (IReadOnlyList<ModOnModel> Mods, IReadOnlyList<EquipmentReservation> Reservations)? onTarget;
 
-    public ReassignmentWindow(ReassignmentService service, EquipmentService equipment)
+    public ReassignmentWindow(ReassignmentService service, EquipmentService equipment, SmartPriorityUi priority)
         : base("Change item###WardrobeReassign")
     {
         this.service = service;
         this.equipment = equipment;
+        this.priority = priority;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(520, 420), MaximumSize = new Vector2(3000, 3000) };
     }
 
@@ -69,6 +73,8 @@ public sealed class ReassignmentWindow : Window
 
     public override void Draw()
     {
+        priority.DrawPopups(); // Smart Priority's confirmation, also when the main window is closed
+        DrawEveryoneResult();
         DrawActive();
         if (mod is not { } id)
         {
@@ -247,9 +253,32 @@ public sealed class ReassignmentWindow : Window
         if (ImGui.Button("Change and Wear"))
             applying = service.ApplyAsync(plan.Request.Mod, modName, plan.Request.SourceItem, plan.Request.TargetItem, wear: true);
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip($"Apply, then put {plan.Request.TargetItem.Name} on with Glamourer (dyes kept). Removing it restores your previous look.");
+            ImGui.SetTooltip($"Apply, then put {plan.Request.TargetItem.Name} on with Glamourer (dyes kept). Removing it restores your previous look.\n"
+                             + "Only you see it: sync plugins (Mare, Lightless, …) only send files from Penumbra's mod folder. Use Wear for everyone for that.");
         if (disabled)
             ImGui.EndDisabled();
+        ImGui.SameLine();
+        var everyoneDisabled = busy || !plan.CanApply || everyone is not null || priority.IsBusy;
+        if (everyoneDisabled)
+            ImGui.BeginDisabled();
+        if (ImGui.Button("Wear for everyone"))
+        {
+            everyoneTarget = plan.Request.TargetItem;
+            result = null;
+            everyone = service.PrepareForEveryoneAsync(plan.Request.Mod, modName, plan.Request.SourceItem, plan.Request.TargetItem);
+        }
+
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip("So others see it through sync plugins: saves a permanent copy (see Save as new mod for its size), has Penumbra install it, "
+                             + "removes a temporary change of the same items, turns the copy on with Smart Priority (you confirm if anything else is affected) "
+                             + $"and puts {plan.Request.TargetItem.Name} on with Glamourer. The original mod is not changed.");
+        if (everyoneDisabled)
+            ImGui.EndDisabled();
+        if (everyone is not null)
+        {
+            ImGui.SameLine();
+            ImGui.TextColored(Dim, "Saving and installing… (large mods take a while)");
+        }
         if (busy)
         {
             ImGui.SameLine();
@@ -312,6 +341,30 @@ public sealed class ReassignmentWindow : Window
 
         if (busy)
             ImGui.TextColored(Dim, "Saving…");
+    }
+
+    /// <summary>Second half of "Wear for everyone": once Penumbra lists the copy, turn it on and wear the item (Smart Priority's Wear).</summary>
+    private void DrawEveryoneResult()
+    {
+        if (everyone is not { IsCompleted: true } done)
+            return;
+        everyone = null;
+        if (done.IsFaulted)
+        {
+            (result, resultIsError) = ($"Failed: {done.Exception?.GetBaseException().Message}", true);
+            return;
+        }
+
+        var (newMod, message) = done.Result;
+        if (newMod is not { } id || everyoneTarget is not { } target || Contracts.Outfits.GearSlots.FromCode(target.SlotCode) is not { } slot)
+        {
+            (result, resultIsError) = (message, true);
+            return;
+        }
+
+        priority.Wear(id, new SmartPriorityUi.WearItem(slot, target.ItemId, target.Name));
+        (result, resultIsError) = ($"{message} Turning it on with Smart Priority and putting {target.Name} on; confirm if Wardrobe asks. "
+                                   + "Others see it once your sync plugin uploads the new files.", false);
     }
 
     private void DrawActive()

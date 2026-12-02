@@ -134,6 +134,23 @@ To see in game (step 3 is not verified there yet):
 - [ ] Absolute paths into the mod folder and game-path swaps load.
 - [ ] After a Penumbra reload the change comes back; after unloading Wardrobe it is gone.
 
+## Sync plugins (found in game 2026-12-01)
+
+A temporary change shows on your own client but **not to others through Mare-based sync plugins** (user report, LightlessSync and
+MareSempiterne installed). LightlessClient source (master, read 2026-12-01 for behaviour only): it captures the player through
+Penumbra's `GetGameObjectResourcePaths` and `GetPlayerMetaManipulations`, and `FileCacheManager.CreateFileEntry` only accepts
+files under Penumbra's mod directory (or the client's own cache folder); other files are not indexed, so they cannot be uploaded.
+Wardrobe's edited models/materials live in Wardrobe's config folder (it never writes to Penumbra's mod folder), so receivers get the
+vanilla model of the target and the item looks vanilla. How these clients treat game-path swaps was not read.
+Consequence: the temporary change is **client-side only**; the permanent copy (step 4), installed by Penumbra into its mod folder,
+is the way to make a change visible through sync.
+
+"Wear for everyone" (2026-12-01, user approved turning the installed copy on): removes a temporary change of the same mod and items
+(temporary mods win over regular ones), saves and installs the copy (`PrepareForEveryoneAsync` waits up to 2 minutes for Penumbra to
+list it, matched by name, else the single new mod), then the UI calls Smart Priority's Wear: the copy is turned on with the usual
+plan and confirmation and the item is put on with Glamourer. The original mod is not changed. Not verified in game yet: that the sync
+plugin then shows it to others.
+
 ## Step 4 built (2026-12-01): permanent copy (derived mod package)
 
 - `DerivedModPackage.Write`: a .pmp (zip) with a FileVersion 4 `meta.json` (Name "<mod> on <target item>", the original author,

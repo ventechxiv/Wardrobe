@@ -146,11 +146,18 @@ public sealed class ReassignmentService : IDisposable
     public async Task<(DerivedModPackage.Result? Result, string Message)> SaveAsModAsync(ModId mod, string modName, EquipmentModel source, EquipmentModel target,
         bool import, CancellationToken ct = default)
     {
+        var (result, message, _) = await SaveCoreAsync(mod, modName, source, target, import, ct).ConfigureAwait(false);
+        return (result, message);
+    }
+
+    private async Task<(DerivedModPackage.Result? Result, string Message, bool Imported)> SaveCoreAsync(ModId mod, string modName, EquipmentModel source,
+        EquipmentModel target, bool import, CancellationToken ct)
+    {
         var prepared = await PrepareAsync(mod, source, target, null, ct).ConfigureAwait(false);
         if (prepared.Plan is not { } plan)
-            return (null, prepared.Error ?? "Could not plan.");
+            return (null, prepared.Error ?? "Could not plan.", false);
         if (!plan.CanApply)
-            return (null, plan.Blockers.FirstOrDefault() ?? "Nothing to save.");
+            return (null, plan.Blockers.FirstOrDefault() ?? "Nothing to save.", false);
 
         var meta = await engine.Mods.GetMetadataAsync(mod, ct).ConfigureAwait(false);
         var m = meta.IsSuccess ? meta.Value : null;
@@ -172,19 +179,69 @@ public sealed class ReassignmentService : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            return (null, $"Could not write the package: {ex.Message}");
+            return (null, $"Could not write the package: {ex.Message}", false);
         }
 
         var size = $"{result.Files} files, {result.Bytes / 1024.0 / 1024.0:0.0} MB";
         if (!import)
-            return (result, $"Saved \"{name}\" ({size}) to {result.Path}.");
+            return (result, $"Saved \"{name}\" ({size}) to {result.Path}.", false);
         if (!engine.Capabilities.Supports(EngineCapability.ImportPackage))
-            return (result, $"Saved ({size}) to {result.Path}, but Penumbra cannot import it from Wardrobe; drag it into Penumbra yourself.");
+            return (result, $"Saved ({size}) to {result.Path}, but Penumbra cannot import it from Wardrobe; drag it into Penumbra yourself.", false);
         var imported = await engine.Mods.ImportPackageAsync(result.Path, ct).ConfigureAwait(false);
         return imported.IsSuccess
-            ? (result, $"Saved \"{name}\" ({size}) and handed it to Penumbra. It arrives disabled; turn it on when you want it (and turn off the original or the temporary change, so they don't compete).")
-            : (result, $"Saved ({size}) to {result.Path}, but Penumbra did not import it: {imported.Message}");
+            ? (result, $"Saved \"{name}\" ({size}) and handed it to Penumbra. It arrives disabled; turn it on when you want it (and turn off the original or the temporary change, so they don't compete).", true)
+            : (result, $"Saved ({size}) to {result.Path}, but Penumbra did not import it: {imported.Message}", false);
     }
+
+    /// <summary>
+    /// "Wear for everyone", first half: sync plugins only send files inside Penumbra's mod folder, so a temporary change is visible
+    /// only on this client. This removes a temporary change of the same mod and items (it would win over the copy), saves the
+    /// permanent copy, has Penumbra install it, and waits until Penumbra lists the new mod. Turning it on (Smart Priority) and
+    /// wearing are left to the caller, as an explicit user action.
+    /// </summary>
+    public async Task<(ModId? NewMod, string Message)> PrepareForEveryoneAsync(ModId mod, string modName, EquipmentModel source, EquipmentModel target,
+        TimeSpan? timeout = null, CancellationToken ct = default)
+    {
+        if (!engine.Capabilities.Supports(EngineCapability.ImportPackage) || !engine.Capabilities.Supports(EngineCapability.EnumerateMods))
+            return (null, "Penumbra cannot import mods from Wardrobe here.");
+
+        List<long> temporary;
+        lock (statuses)
+            temporary = statuses.Values.Where(s => s.Saved.Mod == mod && s.Saved.Source.ItemId == source.ItemId && s.Saved.Target.ItemId == target.ItemId)
+                .Select(s => s.Saved.Id).ToList();
+        foreach (var id in temporary)
+            if (await RemoveAsync(id, ct).ConfigureAwait(false) is { } removeError)
+                return (null, $"Could not remove the temporary change first: {removeError}");
+
+        var before = await engine.Mods.GetModsAsync(ct).ConfigureAwait(false);
+        if (!before.IsSuccess || before.Value is null)
+            return (null, before.Message ?? "Could not read Penumbra's mod list.");
+        var known = before.Value.Select(m => m.Id).ToHashSet();
+
+        var (result, message, imported) = await SaveCoreAsync(mod, modName, source, target, import: true, ct).ConfigureAwait(false);
+        if (result is null || !imported)
+            return (null, message);
+
+        // Penumbra installs in the background; poll its mod list for the new mod (name match first, else the only new mod).
+        var expected = NameOf(result.Path);
+        var deadline = DateTimeOffset.Now + (timeout ?? TimeSpan.FromSeconds(120));
+        while (DateTimeOffset.Now < deadline)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(500), ct).ConfigureAwait(false);
+            var now = await engine.Mods.GetModsAsync(ct).ConfigureAwait(false);
+            if (!now.IsSuccess || now.Value is null)
+                continue;
+            var added = now.Value.Where(m => !known.Contains(m.Id)).ToList();
+            var match = added.FirstOrDefault(m => string.Equals(m.Name, expected, StringComparison.OrdinalIgnoreCase)) ?? (added.Count == 1 ? added[0] : null);
+            if (match is not null)
+                return (match.Id, $"Installed \"{match.Name}\" in Penumbra.");
+        }
+
+        return (null, $"Saved and handed to Penumbra, but it has not shown up in Penumbra's mod list yet. When it does, turn it on and wear {target.Name}.");
+    }
+
+    // The package is named after the derived mod ("<mod> on <item>.pmp"), which is also the mod's name in its meta.json.
+    private static string NameOf(string packagePath) => Path.GetFileNameWithoutExtension(packagePath);
 
     // ───────────── Apply / remove ─────────────
 
