@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.4.0 — 2026-12-05
 - The Outfits tab is now a picture gallery: every outfit is a card with its screenshot, name, and its own Wear This, Edit and Delete buttons. Cards rearrange as you resize the window; card size, Fit/Fill pictures, sorting and a list view are in the toolbar, along with search, category and favourite filters.
 - Wear This puts the outfit on with one click. It only stops to ask when something needs you (missing mods, a snapshot that would switch mods off, Glamourer not running…). Undo still reverts it.
 - An "Applied" badge shows on the outfit you're wearing, once Wardrobe has checked its mods and look are really in place.
