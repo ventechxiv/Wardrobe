@@ -58,9 +58,12 @@ public sealed class SmartPriorityUi
     private Task<UndoResult>? running;
     private string? message;
 
+    private readonly PenumbraLinks? penumbra;
+
     public SmartPriorityUi(SmartPriorityService service, ModLibraryService library, IUserNotifier notifier, IGlamourerBridge glamourer,
-        ProfileService profiles, CategoryIndex categories)
+        ProfileService profiles, CategoryIndex categories, PenumbraLinks? penumbra = null)
     {
+        this.penumbra = penumbra;
         this.service = service;
         this.library = library;
         this.notifier = notifier;
@@ -323,7 +326,7 @@ public sealed class SmartPriorityUi
     }
 
     /// <summary>Plan explanation shared by the confirmation and the inspector preview.</summary>
-    private static void DrawPlan(PriorityPlan plan, bool compact)
+    private void DrawPlan(PriorityPlan plan, bool compact)
     {
         var (text, colour) = plan.Outcome switch
         {
@@ -347,6 +350,11 @@ public sealed class SmartPriorityUi
                     + (c.Protections.Count > 0 ? $" [{string.Join(", ", c.Protections)}]" : ""));
                 if (ImGui.IsItemHovered())
                     ImGui.SetTooltip(string.Join("\n", c.SharedPaths.Take(20)) + (c.SharedPaths.Count > 20 ? $"\n… +{c.SharedPaths.Count - 20}" : ""));
+                if (penumbra is not null)
+                {
+                    ImGui.SameLine();
+                    penumbra.Button(c.Mod, c.Name, small: true, id: $"prio_{c.Mod.Directory}");
+                }
             }
 
             if (plan.Conflicts.Count > (compact ? 6 : 15))

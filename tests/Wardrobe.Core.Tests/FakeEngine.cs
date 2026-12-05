@@ -178,6 +178,18 @@ internal sealed class FakeEngine : IModEngine, IModCatalog, IModSettingsService,
             ? EngineResult<CollectionInfo>.Fail(EngineStatus.NotFound, "none")
             : EngineResult<CollectionInfo>.Ok(LocalCollection));
 
+    /// <summary>The character's loaded files (null = cannot be read).</summary>
+    public List<LoadedResource>? Loaded;
+
+    public Task<EngineResult<IReadOnlyList<LoadedResource>>> GetLocalPlayerResourcesAsync(CancellationToken ct = default)
+        => Task.FromResult(Loaded is null
+            ? EngineResult<IReadOnlyList<LoadedResource>>.Unsupported("fake")
+            : EngineResult<IReadOnlyList<LoadedResource>>.Ok(Loaded));
+
+    public IEngineUi? UiFacet;
+
+    IEngineUi? IModEngine.Ui => UiFacet;
+
     public Task<EngineResult<string>> ResolveAsync(CollectionId collection, string gamePath, CancellationToken ct = default)
         => Task.FromResult(EngineResult<string>.Ok(Resolve?.Invoke(gamePath) ?? gamePath));
 

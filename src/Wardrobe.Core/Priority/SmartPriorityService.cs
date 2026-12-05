@@ -118,6 +118,10 @@ public sealed class SmartPriorityService
     /// Game paths each mod redirects with its current options (or <paramref name="overrides"/>), from the stored analysis.
     /// Mods never analysed are absent.
     /// </summary>
+    /// <summary>The stored analysis (every option's files and metadata) of the given mods; mods not analysed yet are left out.</summary>
+    public Task<IReadOnlyDictionary<ModId, ModContents>> StoredContentsAsync(IReadOnlyCollection<ModId> mods, CancellationToken ct = default)
+        => store.GetStoredContentsAsync(mods, ct);
+
     public async Task<IReadOnlyDictionary<ModId, HashSet<string>>> ActivePathsAsync(IReadOnlyCollection<ModId> mods, IReadOnlyDictionary<ModId, ModSettings> settings,
         IReadOnlyDictionary<ModId, IReadOnlyDictionary<string, IReadOnlyList<string>>>? overrides = null, CancellationToken ct = default)
     {

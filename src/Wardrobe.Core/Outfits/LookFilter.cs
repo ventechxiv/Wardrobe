@@ -47,6 +47,52 @@ public static class LookFilter
         return root.ToJsonString();
     }
 
+    /// <summary>
+    /// Glamourer customization values (and advanced customization parameters) per appearance part, for recapturing one part of a saved look.
+    /// Names follow Glamourer's CustomizeIndex / CustomizeParameterFlag; a name a state does not have is simply skipped.
+    /// </summary>
+    private static readonly (AppearanceCategory Part, string[] Customize, string[] Parameters)[] CustomizeParts =
+    [
+        (AppearanceCategory.Hair, ["Hairstyle", "HairColor", "Highlights", "HighlightsColor"], ["HairDiffuse", "HairHighlight"]),
+        (AppearanceCategory.Face, ["Face", "Eyebrows", "Nose", "Jaw", "Mouth", "Lipstick", "LipColor", "FacePaint", "FacePaintReversed", "FacePaintColor",
+            "FacialFeature1", "FacialFeature2", "FacialFeature3", "FacialFeature4", "FacialFeature5", "FacialFeature6", "FacialFeature7"],
+            ["LipDiffuse", "LipOpacity", "FacePaintUvMultiplier", "FacePaintUvOffset"]),
+        (AppearanceCategory.Eyes, ["EyeShape", "EyeColorLeft", "EyeColorRight", "SmallIris"], ["LeftEye", "RightEye", "LeftLimbalIntensity", "RightLimbalIntensity", "FeatureColor"]),
+        (AppearanceCategory.Skin, ["SkinColor", "LegacyTattoo", "TattooColor"], ["SkinDiffuse", "SkinSpecular", "DecalColor"]),
+        (AppearanceCategory.Body, ["Race", "Gender", "Clan", "BodyType", "Height", "BustSize", "MuscleMass"], ["MuscleTone"]),
+        (AppearanceCategory.RacialFeatures, ["TailShape"], []),
+    ];
+
+    /// <summary>
+    /// The saved state with the customization values of <paramref name="parts"/> (hair, face, eyes, skin, body, racial features) taken from
+    /// <paramref name="currentJson"/>; equipment, dyes, advanced dyes and every other value keep their saved form.
+    /// </summary>
+    public static string MergeCustomize(string savedJson, string currentJson, AppearanceCategory parts)
+    {
+        if (JsonNode.Parse(savedJson) is not JsonObject saved || JsonNode.Parse(currentJson) is not JsonObject current)
+            throw new FormatException("A Glamourer look is not a JSON object.");
+        foreach (var (part, customize, parameters) in CustomizeParts)
+        {
+            if ((parts & part) == 0)
+                continue;
+            Copy(saved, current, "Customize", customize);
+            Copy(saved, current, "Parameters", parameters);
+        }
+
+        return saved.ToJsonString();
+    }
+
+    private static void Copy(JsonObject saved, JsonObject current, string section, string[] keys)
+    {
+        if (current[section] is not JsonObject from)
+            return;
+        if (saved[section] is not JsonObject to)
+            saved[section] = to = new JsonObject();
+        foreach (var key in keys)
+            if (from[key] is { } value)
+                to[key] = value.DeepClone();
+    }
+
     /// <summary>A short list of what a state holds, for the save dialog ("12 equipment slots, 3 advanced dyes…").</summary>
     public static (int Equipment, int Dyed, int Customize, int AdvancedDyes) Count(string stateJson)
     {

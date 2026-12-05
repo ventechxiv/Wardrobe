@@ -42,9 +42,12 @@ public sealed class ConflictsTab
 
     private readonly PanelLayout panels;
 
-    public ConflictsTab(SmartPriorityService service, SmartPriorityUi priority, ModLibraryService library, ModThumbnails thumbnails, PanelLayout panels)
+    private readonly PenumbraLinks penumbra;
+
+    public ConflictsTab(SmartPriorityService service, SmartPriorityUi priority, ModLibraryService library, ModThumbnails thumbnails, PanelLayout panels, PenumbraLinks penumbra)
     {
         this.panels = panels;
+        this.penumbra = penumbra;
         this.service = service;
         this.priority = priority;
         this.library = library;
@@ -241,6 +244,7 @@ public sealed class ConflictsTab
         if (s is not null)
             ImGui.TextColored(s.State == ModConflictState.FullyHidden ? Bad : Dim,
                 $"{s.ActivePaths} file(s): wins {s.Won}, loses {s.Lost}, undecided {s.Tied}" + (s.State == ModConflictState.FullyHidden ? " — changes nothing now" : ""));
+        penumbra.Button(id, name, small: true, id: $"conflict_{id.Directory}");
         ImGui.EndGroup();
         ImGui.PopID();
     }

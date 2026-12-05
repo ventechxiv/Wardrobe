@@ -1,5 +1,58 @@
 # Progress
 
+## 2026-12-05 — Open in Penumbra, complete appearance capture, Customize+ and Simple Heels
+
+### Done
+- Navigation: `IEngineUi.OpenModAsync` (optional engine facet, capability `OpenModInUi`; the native engine can leave it out) implemented by
+  PenumbraEngine with `OpenMainWindow(TabType.Mods, directory, name)`: by folder, then by name, else Penumbra's mod list and NotFound.
+  `ModNavigationService` (Core) and `PenumbraLinks` (UI) give one button/menu item used in the mod panel, tile and list context menus,
+  conflicts, Smart Priority results, Items and Equipment tabs, the outfit editor and missing mods in the Wear popup.
+- Detection: `AppearanceDetector` reads the local player's loaded files (`GetPlayerResourcePaths`, object 0 only; capability
+  `ReadLoadedResources`), attributes each file inside Penumbra's mod folder to its mod (Verified), adds enabled mods whose active files
+  the character loads as game files (likely swaps) or that change racial scaling (Rsp) as Inferred. Without the list: active files of
+  enabled mods (Inferred), gear-only mods only when Glamourer says they are worn. `AppearanceClassifier` maps game paths, metadata types
+  and nail/teeth names to `AppearanceCategory`; body/skeleton/common-texture/custom-path-only mods are shared foundations.
+- Snapshot: `OutfitSnapshot` gained Categories (null = legacy), BodyScale, Heels and Gaps; `OutfitMod` gained Appearance (parts,
+  evidence, winning file count, sample paths, version from meta.json). Schema v17 adds `outfit_mods.appearance_json`; the snapshot JSON
+  gained the new fields (older rows read as legacy).
+- Planner: a complete snapshot offers to switch off enabled mods that change the same files as the outfit in a captured part (by file
+  classification, not by name); other hair/body mods stay; foundations are never switched off and are named in a warning. Legacy
+  outfits keep the old clothing-scope behaviour.
+- Customize+ (`CustomizePlusBridge`, API 6.x, labels below): capture = active profile on object 0 → `Profile.GetByUniqueId` JSON
+  (templates merged) plus names; restore = `SetTemporaryProfileOnCharacter`, removed with `DeleteTemporaryProfileOnCharacter`. Simple
+  Heels (`SimpleHeelsBridge`, API 2.x): capture = `GetLocalPlayer`; restore = `RegisterPlayer(0, json)`, removed with
+  `UnregisterPlayer(0)`. `ExternalAppearanceService` (Core) applies after the last redraw (no fixed delays), replaces Wardrobe's previous
+  override instead of stacking, keeps "captured nothing" (applied as empty data) apart from "not captured" (left alone), remembers what
+  was applied for Undo, and removes its overrides on unload.
+- Apply: Undo records the external state; `UndoRecords.Merge` keeps the earliest per plugin (automation's "look from before");
+  `RestoreCoreAsync` is shared by Undo and the rollback when an apply throws part-way; settings are read back after applying and
+  mismatches reported.
+- UI: Save/Edit Outfit has "Appearance capture" (presets, per-part checkboxes, detection status), "Captured appearance" (grouped by part,
+  evidence badge, shared-framework note, include/exclude, add by hand, Open in Penumbra, Update from current, Recapture per part merging
+  Glamourer customization through `LookFilter.MergeCustomize`), "Body scaling & heels" (include, summary, Recapture, Open, saved-profile
+  status, gaps), a legacy banner with Upgrade Appearance Snapshot. Outfit cards: legacy marker and capture summary in the tooltip,
+  "Upgrade Appearance Snapshot…" in the picture menu; the Wear popup lists Customize+/Simple Heels effects. Diagnostics: Appearance
+  integrations. `/outfits` command; "NSFW" category.
+- Sync: `LibrarySyncService.WatchCollection` checks the local player's collection every 5 s (Penumbra has no assignment event) and
+  refreshes when it changed. Enabled state, priority, options, install/remove and renames were already followed through Penumbra's events.
+- Tests: Core 437 (434 run, 3 opt-in skipped) and Database 43 (41 run, 2 skipped), all passing. New: classifier, detector (verified,
+  foundations, per-preset filtering, fallback), planner (competing hair off, other hair and frameworks kept, legacy untouched),
+  Customize+/Heels apply-replace-undo without stacking, captured zero vs not captured, unavailable plugins, unload cleanup, merged undo,
+  JSON helpers, customization merge, navigation fallback, collection watch, store round-trip and legacy rows.
+
+### Not verified yet (needs the game)
+- Everything in this entry. In particular: what `GetPlayerResourcePaths` returns for a fully modded character (and in GPose, where the
+  player is not object 0 and detection falls back to inference); whether an empty Customize+ temporary profile (`{"Bones":{}}`) shows the
+  unscaled body or lets the user's own profile through; whether Simple Heels applies an assigned `{}` as no offset; timing of both after
+  Penumbra's redraw.
+
+### Limits
+- Penumbra's API cannot pick the collection its window shows; Open in Penumbra says which collection Wardrobe uses.
+- Customize+ returns a profile's templates merged; their separate order and priorities are not available. Temporary profiles do not
+  survive a Customize+ reload.
+- Simple Heels does not report whether the character config is switched off, nor offsets built into footwear models.
+- Customize+ and Simple Heels change events only refresh availability; Wardrobe does not re-apply on its own.
+
 ## 2026-12-05 — In-game screenshots for outfits
 
 ### Done

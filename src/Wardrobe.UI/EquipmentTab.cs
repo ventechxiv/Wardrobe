@@ -53,11 +53,13 @@ public sealed class EquipmentTab
 
     public event Action<ModId>? ShowMod;
 
+    private readonly PenumbraLinks penumbra;
     private readonly PanelLayout panels;
 
     public EquipmentTab(EquipmentService service, CategoryIndex categories, ModLibraryService library, ModThumbnails thumbnails, SmartPriorityUi priority,
-        ProfileService profiles, PanelLayout panels)
+        ProfileService profiles, PanelLayout panels, PenumbraLinks penumbra)
     {
+        this.penumbra = penumbra;
         this.panels = panels;
         this.service = service;
         this.library = library;
@@ -268,6 +270,8 @@ public sealed class EquipmentTab
             ImGui.SameLine();
             if (ImGui.SmallButton("Show in All Mods"))
                 ShowMod?.Invoke(m.Mod);
+            ImGui.SameLine();
+            penumbra.Button(m.Mod, m.Name, small: true, id: $"equip_{m.Mod.Directory}");
             ImGui.PopID();
         }
 

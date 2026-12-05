@@ -13,7 +13,7 @@ namespace Wardrobe.UI;
 /// Equipment tabs.
 /// </summary>
 public sealed class ItemsTab(CategoryIndex categories, ModLibraryService library, ModThumbnails thumbnails, SmartPriorityUi priority, EquipmentTab equipment,
-    PanelLayout panels)
+    PanelLayout panels, PenumbraLinks penumbra)
 {
     private static readonly Vector4 Good = new(0.45f, 0.85f, 0.45f, 1f);
     private static readonly Vector4 Warn = new(1f, 0.75f, 0.3f, 1f);
@@ -205,6 +205,8 @@ public sealed class ItemsTab(CategoryIndex categories, ModLibraryService library
             ImGui.TableNextColumn();
             if (ImGui.SmallButton("Show in All Mods"))
                 ShowMod?.Invoke(row.Id);
+            ImGui.SameLine();
+            penumbra.Button(row.Id, row.Name, small: true, id: $"item_{row.Id.Directory}");
             ImGui.PopID();
         }
 

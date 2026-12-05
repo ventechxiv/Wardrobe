@@ -37,6 +37,12 @@ public enum EngineCapability
     Redraw,
     ChangeNotifications,
 
+    /// <summary>The files the local player's character has loaded, with the mod each comes from.</summary>
+    ReadLoadedResources,
+
+    /// <summary>Open the backend's own window with a given mod selected.</summary>
+    OpenModInUi,
+
     /// <summary>In-memory mods for one collection (redirects + metadata), gone when the backend restarts.</summary>
     TemporaryMods,
 

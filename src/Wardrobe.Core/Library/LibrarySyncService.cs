@@ -63,6 +63,37 @@ public sealed class LibrarySyncService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Penumbra raises no event when a collection is assigned to the character, so the assignment is checked every <paramref name="interval"/>
+    /// (one IPC read; nothing is scanned unless it changed). A change refreshes the library view, which re-reads every mod's settings in
+    /// the new collection. Stops when the service is disposed.
+    /// </summary>
+    public void WatchCollection(TimeSpan interval)
+        => _ = Task.Run(async () =>
+        {
+            using var timer = new PeriodicTimer(interval);
+            try
+            {
+                while (await timer.WaitForNextTickAsync(lifetime.Token).ConfigureAwait(false))
+                    await CheckCollectionAsync(lifetime.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        });
+
+    /// <summary>Refreshes when the character's collection is no longer the one the library shows. Returns whether it changed.</summary>
+    public async Task<bool> CheckCollectionAsync(CancellationToken ct = default)
+    {
+        if (!fullScanDone || !AutoRefresh)
+            return false;
+        var local = await engine.Collections.GetLocalPlayerCollectionAsync(ct).ConfigureAwait(false);
+        if (!local.IsSuccess || local.Value is not { } now || library.Snapshot.Collection?.Id == now.Id)
+            return false;
+        OnChanged(new ModChange(ModChangeKind.EngineStateChanged, null, now.Id, "collection assignment changed"));
+        return true;
+    }
+
     private void OnHealthChanged(EngineHealth health)
     {
         if (!fullScanDone && health.State is EngineHealthState.Ready or EngineHealthState.Degraded)

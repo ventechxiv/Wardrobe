@@ -17,7 +17,7 @@ namespace Wardrobe.UI;
 /// which parts of the look are saved, personal notes, Cancel and Save Outfit. Saving stores the full Glamourer state and the mods'
 /// options and priorities; what is put back when the outfit is worn follows the ticked parts. Nothing in the game changes here.
 /// </summary>
-public sealed class SaveOutfitWindow : Window
+public sealed partial class SaveOutfitWindow : Window
 {
     private static readonly Vector4 Dim = new(0.6f, 0.6f, 0.6f, 1f);
     private static readonly Vector4 Warn = new(1f, 0.75f, 0.3f, 1f);
@@ -32,6 +32,7 @@ public sealed class SaveOutfitWindow : Window
     private readonly ProfileService profiles;
     private readonly ScreenshotEditorWindow editor;
     private readonly ScreenshotTaker screenshots;
+    private readonly PenumbraLinks penumbra;
     private readonly FileDialogManager files = new();
 
     private long id;
@@ -70,7 +71,8 @@ public sealed class SaveOutfitWindow : Window
     public Action<Outfit>? PreviewRequested { get; set; }
 
     public SaveOutfitWindow(OutfitService outfits, OutfitImages images, ITextureProvider textures, ModLibraryService library, CategoryIndex categories,
-        ProfileService profiles, ScreenshotEditorWindow editor, ScreenshotTaker screenshots)
+        ProfileService profiles, ScreenshotEditorWindow editor, ScreenshotTaker screenshots,
+        PenumbraLinks penumbra)
         : base("Save Outfit###WardrobeSaveOutfit")
     {
         this.outfits = outfits;
@@ -81,6 +83,7 @@ public sealed class SaveOutfitWindow : Window
         this.profiles = profiles;
         this.editor = editor;
         this.screenshots = screenshots;
+        this.penumbra = penumbra;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(700, 520), MaximumSize = new Vector2(3000, 3000) };
         Size = new Vector2(820, 640);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -112,6 +115,7 @@ public sealed class SaveOutfitWindow : Window
             edit = originalEdit = null;
             state = null;
             mods = [];
+            ResetAppearance(null);
             Capture(keepState: false);
             WindowName = "Save Outfit###WardrobeSaveOutfit";
         }
@@ -131,6 +135,7 @@ public sealed class SaveOutfitWindow : Window
             state = existing.Snapshot?.GlamourerState;
             stateProblem = state is null ? "This outfit has no saved Glamourer look yet. Use \"Capture my current look\" to add one." : null;
             mods = existing.Mods.Select(m => m.Mod).ToHashSet();
+            ResetAppearance(existing);
             WindowName = $"Edit Outfit: {existing.Name}###WardrobeSaveOutfit";
         }
 
@@ -146,12 +151,15 @@ public sealed class SaveOutfitWindow : Window
             DiscardImports();
     }
 
+    /// <summary>Reads the whole look again (a legacy outfit becomes a complete appearance one: the user asked for the current look).</summary>
     private void Capture(bool keepState)
     {
         capturing = true;
         modsRecaptured = true;
+        legacy = false;
         var m = mode;
-        outfits.CaptureAsync(m).ContinueWith(t =>
+        var cats = capture;
+        outfits.CaptureLookAsync(m, cats, false, false).ContinueWith(t => pending.Enqueue(() =>
         {
             capturing = false;
             if (!t.IsCompletedSuccessfully)
@@ -169,14 +177,15 @@ public sealed class SaveOutfitWindow : Window
                 stateProblem = c.GlamourerProblem;
             }
 
-            mods = c.Mods.Select(r => r.Id).ToHashSet();
-            fromWorn = c.FromWornItems;
-        }, TaskScheduler.Default);
+            ApplyCapture(c);
+        }), TaskScheduler.Default);
+        CaptureExternal();
     }
 
     public override void Draw()
     {
         Interlocked.Exchange(ref openEditor, null)?.Invoke();
+        RunPending();
         var scale = ImGuiHelpers.GlobalScale;
         var footer = ImGui.GetFrameHeightWithSpacing() * 2 + ImGui.GetStyle().ItemSpacing.Y * 2;
         var bodyHeight = Math.Max(200 * scale, ImGui.GetContentRegionAvail().Y - footer);
@@ -284,7 +293,7 @@ public sealed class SaveOutfitWindow : Window
             return;
         }
 
-        outfits.CaptureAsync(mode).ContinueWith(t =>
+        outfits.CaptureLookAsync(mode, capture, false, false).ContinueWith(t =>
         {
             if (t.IsCompletedSuccessfully && t.Result.GlamourerState is { } now && !OutfitGallery.SameLook(saved, now, compared))
                 lookChanged = new LookChange(file, t.Result);
@@ -332,9 +341,10 @@ public sealed class SaveOutfitWindow : Window
             ImGui.CloseCurrentPopup();
             state = current.GlamourerState;
             stateProblem = current.GlamourerProblem;
-            mods = current.Mods.Select(r => r.Id).ToHashSet();
-            fromWorn = current.FromWornItems;
+            ApplyCapture(current);
+            CaptureExternal();
             modsRecaptured = true;
+            legacy = false;
             AfterCapture(file);
         }
 
@@ -439,6 +449,8 @@ public sealed class SaveOutfitWindow : Window
                 {
                     mode = m;
                     parts = m == CaptureMode.AppearanceOnly ? LookParts.Glamourer : LookParts.All;
+                    if (id == 0)
+                        DefaultExternal();
                     Capture(keepState: id != 0 || state is not null);
                 }
 
@@ -474,7 +486,12 @@ public sealed class SaveOutfitWindow : Window
         ImGui.Separator();
         DrawParts();
         ImGui.Separator();
-        DrawMods(scale);
+        DrawLegacyBanner();
+        if (UsesAppearance)
+            DrawAppearance(scale);
+        else
+            DrawMods(scale);
+        DrawExternal();
         DrawSavedDetails();
 
         ImGui.Spacing();
@@ -668,9 +685,19 @@ public sealed class SaveOutfitWindow : Window
         saving = true;
         error = null;
         var appearanceOnly = mode == CaptureMode.AppearanceOnly;
+        var saveParts = (appearanceOnly ? parts & LookParts.Glamourer : parts & ~LookParts.External)
+                        | (includeBody && bodyScale is not null ? LookParts.BodyScale : LookParts.None)
+                        | (includeHeels && heels is not null ? LookParts.Heels : LookParts.None);
+        var complete = UsesAppearance;
         var request = new SaveLookRequest(id, name, category, tags.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries), mode,
-            appearanceOnly ? parts & LookParts.Glamourer : parts, appearanceOnly ? [] : mods.ToList(), state,
-            notes, image, profileId, RefreshModSettings: id == 0 || modsRecaptured, PictureEdit: image is null ? null : edit);
+            saveParts, appearanceOnly ? [] : mods.ToList(), state,
+            notes, image, profileId, RefreshModSettings: id == 0 || modsRecaptured, PictureEdit: image is null ? null : edit,
+            Categories: complete ? capture : null,
+            Appearance: complete ? appearance.Where(kv => mods.Contains(kv.Key)).ToDictionary() : null,
+            BodyScale: includeBody ? bodyScale : null,
+            Heels: includeHeels ? heels : null,
+            Gaps: gaps.Where(g => (includeBody && !g.Contains("Heels", StringComparison.Ordinal)) || (includeHeels && g.Contains("Heels", StringComparison.Ordinal))).ToList(),
+            Refresh: refresh);
         var keep = new HashSet<string>(new[] { image, image is null ? null : edit?.OriginalFile }.OfType<string>());
         var replaced = new[] { originalImage, originalEdit?.OriginalFile }.OfType<string>().Where(f => !keep.Contains(f)).ToList();
         var keptEdit = image is null ? null : edit;

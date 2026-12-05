@@ -27,6 +27,9 @@ public interface IModEngine : IDisposable
     /// <summary>Temporary mods; null for engines without them (check <see cref="EngineCapability.TemporaryMods"/>).</summary>
     ITemporaryModService? TemporaryMods => null;
 
+    /// <summary>The backend's own window, for "Open in Penumbra"; null for engines without one (check <see cref="EngineCapability.OpenModInUi"/>).</summary>
+    IEngineUi? Ui => null;
+
     /// <summary>Raised for mod/settings changes made anywhere (including directly in Penumbra).</summary>
     event Action<ModChange>? Changed;
 
@@ -96,6 +99,26 @@ public interface IResourceResolver
     /// <summary>Returns the resolved file path, or the game path itself when nothing overrides it.</summary>
     Task<EngineResult<string>> ResolveAsync(CollectionId collection, string gamePath, CancellationToken ct = default);
     Task<EngineResult<IReadOnlyDictionary<string, object?>>> GetChangedItemsAsync(ModId mod, CancellationToken ct = default);
+
+    /// <summary>
+    /// The files the local player's character has loaded right now: each actual file (a mod's file, or a game path for vanilla and
+    /// swapped files) with the game paths it serves and the mod it comes from, when it is a mod file. Read-only.
+    /// </summary>
+    Task<EngineResult<IReadOnlyList<LoadedResource>>> GetLocalPlayerResourcesAsync(CancellationToken ct = default)
+        => Task.FromResult(EngineResult<IReadOnlyList<LoadedResource>>.Unsupported("This engine cannot list the character's loaded files."));
+}
+
+/// <summary>A file the character has loaded. <see cref="Mod"/> is the mod whose file it is (null for game files and file swaps).</summary>
+public sealed record LoadedResource(string ActualPath, IReadOnlyList<string> GamePaths, ModId? Mod);
+
+/// <summary>The backend's own interface.</summary>
+public interface IEngineUi
+{
+    /// <summary>
+    /// Opens the backend's window with the mod selected: by its stable directory first, then by <paramref name="name"/> when the
+    /// directory is unknown. NotFound when neither exists (the window is then opened on its mod list).
+    /// </summary>
+    Task<EngineResult> OpenModAsync(ModId mod, string? name, CancellationToken ct = default);
 }
 
 /// <summary>

@@ -34,6 +34,7 @@ namespace Wardrobe.Plugin;
 public sealed class Plugin : IDalamudPlugin
 {
     private const string Command = "/wardrobe";
+    private const string OutfitsCommand = "/outfits";
 
     private readonly IDalamudPluginInterface pi;
     private readonly ICommandManager commands;
@@ -85,6 +86,8 @@ public sealed class Plugin : IDalamudPlugin
             .AddSingleton<CorrectionWindow>()
             .AddSingleton<ImportsTab>()
             .AddSingleton(textures)
+            .AddSingleton<ModNavigationService>()
+            .AddSingleton<PenumbraLinks>()
             .AddSingleton<ModThumbnails>()
             .AddSingleton<ModGridView>()
             .AddSingleton<IPriorityStore, SqlitePriorityStore>()
@@ -110,7 +113,15 @@ public sealed class Plugin : IDalamudPlugin
             .AddSingleton<ProfileService>()
             .AddSingleton(objectTable)
             .AddSingleton<IGlamourerBridge, GlamourerBridge>()
-            .AddSingleton<OutfitService>()
+            .AddSingleton(commands)
+            // Optional appearance integrations: each reports itself unavailable when its plugin is missing; Wardrobe works without them.
+            .AddSingleton<IBodyScaleBridge, CustomizePlusBridge>()
+            .AddSingleton<IHeelsBridge, SimpleHeelsBridge>()
+            .AddSingleton(sp => new ExternalAppearanceService(sp.GetRequiredService<IBodyScaleBridge>(), sp.GetRequiredService<IHeelsBridge>()))
+            .AddSingleton(sp => new AppearanceDetector(sp.GetRequiredService<IModEngine>(), sp.GetRequiredService<ModLibraryService>(), sp.GetRequiredService<SmartPriorityService>()))
+            .AddSingleton(sp => new OutfitService(sp.GetRequiredService<IModEngine>(), sp.GetRequiredService<ModLibraryService>(), sp.GetRequiredService<CategoryIndex>(),
+                sp.GetRequiredService<IOutfitStore>(), sp.GetRequiredService<IGlamourerBridge>(), sp.GetRequiredService<SmartPriorityService>(),
+                sp.GetRequiredService<ProfileService>(), sp.GetRequiredService<AppearanceDetector>(), sp.GetRequiredService<ExternalAppearanceService>()))
             .AddSingleton(_ => new OutfitImages(Path.Combine(pi.ConfigDirectory.FullName, "outfit-images")))
             .AddSingleton<SaveOutfitWindow>()
             .AddSingleton<ImportDesignsWindow>()
@@ -153,6 +164,10 @@ public sealed class Plugin : IDalamudPlugin
         {
             HelpMessage = "Open the Wardrobe window.",
         });
+        commands.AddHandler(OutfitsCommand, new CommandInfo((_, _) => mainWindow.ShowOutfits())
+        {
+            HelpMessage = "Open Wardrobe on the Outfits tab.",
+        });
 
         capture = services.GetRequiredService<ScreenshotCapture>();
         screenshots = services.GetRequiredService<ScreenshotTaker>();
@@ -165,6 +180,8 @@ public sealed class Plugin : IDalamudPlugin
 
         // Created before the engine starts so it sees the first HealthChanged and runs the initial scan.
         var sync = services.GetRequiredService<LibrarySyncService>();
+        // Penumbra has no event for collection assignments: checked every few seconds (one IPC read).
+        sync.WatchCollection(TimeSpan.FromSeconds(5));
         var categoryIndex = services.GetRequiredService<CategoryIndex>();
         // Re-applies saved item changes whenever Penumbra connects (temporary mods do not survive a Penumbra restart).
         services.GetRequiredService<ReassignmentService>();
@@ -245,6 +262,7 @@ public sealed class Plugin : IDalamudPlugin
         pi.UiBuilder.Draw -= DrawUi;
         pi.UiBuilder.OpenMainUi -= mainWindow.Toggle;
         commands.RemoveHandler(Command);
+        commands.RemoveHandler(OutfitsCommand);
         windows.RemoveAllWindows();
         services.Dispose(); // disposes engine (event unsubscription) and library service
     }

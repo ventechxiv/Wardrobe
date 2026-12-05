@@ -378,5 +378,10 @@ public static class Migrations
             -- image_file stays the picture shown in the gallery (made from the original with these settings).
             ALTER TABLE outfits ADD COLUMN picture_edit_json TEXT NULL;
             """),
+        new(17, "outfit_mod_appearance", """
+            -- Complete appearance capture: per outfit mod, what it contributes (JSON: appearance categories, evidence verified/inferred/manual,
+            -- winning file count, sample game paths, version). Null for mods saved before (legacy, clothing-only looks).
+            ALTER TABLE outfit_mods ADD COLUMN appearance_json TEXT NULL;
+            """),
     ];
 }

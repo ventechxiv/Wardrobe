@@ -211,6 +211,55 @@ public sealed class OutfitStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Complete_appearance_snapshot_round_trips_and_legacy_rows_stay_legacy()
+    {
+        using var db = new WardrobeDatabase(Path.Combine(dir.FullName, "a.db"));
+        db.Initialize();
+        var store = new SqliteOutfitStore(db);
+        var cats = Wardrobe.Contracts.Outfits.AppearanceCategory.Hair | Wardrobe.Contracts.Outfits.AppearanceCategory.Clothing;
+        var appearance = new Wardrobe.Contracts.Outfits.ModAppearance(Wardrobe.Contracts.Outfits.AppearanceCategory.Hair,
+            Wardrobe.Contracts.Outfits.ModEvidence.Verified, 3, ["chara/human/c1801/obj/hair/h0101/model/c1801h0101_hir.mdl"], "1.2");
+        var profile = Guid.NewGuid();
+        var body = new Wardrobe.Contracts.Outfits.BodyScaleSnapshot(Wardrobe.Contracts.Outfits.ExternalCapture.Complete, profile, "Tall",
+            [new Wardrobe.Contracts.Outfits.BodyScaleTemplate(Guid.NewGuid(), "Legs", true, 4)], """{"Bones":{"j_asi_a_l":{}}}""", 1, "abc", null, DateTimeOffset.Now);
+        var heels = new Wardrobe.Contracts.Outfits.HeelsSnapshot(Wardrobe.Contracts.Outfits.ExternalCapture.Complete, "{}", 0f, false, 0, null, DateTimeOffset.Now);
+        var parts = Wardrobe.Contracts.Outfits.LookParts.EnabledMods | Wardrobe.Contracts.Outfits.LookParts.External;
+        var outfit = new Wardrobe.Contracts.Outfits.Outfit(0, "Complete",
+            [new Wardrobe.Contracts.Outfits.OutfitMod(new ModId("Hair"), "Hair", new Dictionary<string, IReadOnlyList<string>>(), 5, appearance),
+             new Wardrobe.Contracts.Outfits.OutfitMod(new ModId("Old"), "Old", new Dictionary<string, IReadOnlyList<string>>())],
+            ["clothing"], null, null, null, DateTimeOffset.Now, DateTimeOffset.Now,
+            Snapshot: new Wardrobe.Contracts.Outfits.OutfitSnapshot(Wardrobe.Contracts.Outfits.CaptureMode.CompleteOutfit, parts, null, [], "Main",
+                cats, body, heels, ["Example gap"]));
+
+        await store.SaveAsync(outfit, Ct);
+        var loaded = Assert.Single(await store.GetAllAsync(Ct));
+        var hair = loaded.Mods.Single(m => m.Mod == new ModId("Hair")).Appearance!;
+        Assert.Equal((appearance.Categories, appearance.Evidence, 3, "1.2"), (hair.Categories, hair.Evidence, hair.WinningFiles, hair.Version));
+        Assert.Equal(appearance.SamplePaths, hair.SamplePaths);
+        Assert.Null(loaded.Mods.Single(m => m.Mod == new ModId("Old")).Appearance);
+
+        var s = loaded.Snapshot!;
+        Assert.Equal((cats, parts, false), (s.Categories, s.Parts, s.IsLegacy));
+        Assert.Equal((profile, "Tall", body.BonesJson, "abc"), (s.BodyScale!.ProfileId, s.BodyScale.ProfileName, s.BodyScale.BonesJson, s.BodyScale.Hash));
+        Assert.Equal("Legs", Assert.Single(s.BodyScale.Templates).Name);
+        // A captured zero heel offset stays a captured value, not "not captured".
+        Assert.Equal((Wardrobe.Contracts.Outfits.ExternalCapture.Complete, 0f, true), (s.Heels!.State, s.Heels.Offset, s.RestoresHeels));
+        Assert.Equal(["Example gap"], s.Gaps);
+
+        // A v13-style snapshot row without the new fields reads as a legacy snapshot with nothing external to restore.
+        using (var c = db.Open())
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = """UPDATE outfits SET snapshot_json = '{"Mode":"CompleteOutfit","Parts":"All","GlamourerState":null,"ChangedItems":[],"CollectionName":"Main"}';""";
+            cmd.ExecuteNonQuery();
+        }
+
+        var legacy = Assert.Single(await store.GetAllAsync(Ct)).Snapshot!;
+        Assert.True(legacy.IsLegacy);
+        Assert.False(legacy.RestoresBodyScale || legacy.RestoresHeels);
+    }
+
+    [Fact]
     public async Task Picture_edit_round_trips_and_is_optional()
     {
         using var db = new WardrobeDatabase(Path.Combine(dir.FullName, "p.db"));

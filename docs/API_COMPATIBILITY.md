@@ -73,6 +73,16 @@ JSON converter, an array of `{"Type", "Manipulation"}` objects (the converter mo
 Penumbra itself produces version 1 (binary) for its own exports. Still to see in game: temporary-mod precedence over regular mods
 (Wardrobe checks with `ResolvePath` after applying and reports what it finds). Details: `ITEM_REASSIGNMENT.md`.
 
+### Used by Open in Penumbra and appearance capture (Penumbra.Api 5.19.2, 2026-12-05)
+`OpenMainWindow(TabType tab, string modDirectory, string modName)` → `PenumbraApiEc` (ModMissing when neither matches); Wardrobe passes
+`TabType.Mods` with the folder first, then the name, then empty strings to just show the mod list. The API has no collection argument:
+Penumbra's settings panel keeps the collection selected in Penumbra. `GetPlayerResourcePaths()` →
+`Dictionary<ushort, Dictionary<string, HashSet<string>>>` (object index → actual path → game paths) for loaded player characters;
+Wardrobe uses object 0 only (the list includes other players). Paths inside the mod root are attributed to the first folder below it.
+Both compile against the referenced package; neither has been called in game yet. Capabilities `OpenModInUi`, `ReadLoadedResources`.
+No IPC event exists for collection **assignment** changes; Wardrobe polls `GetCollectionForObject(0)` (through
+`GetLocalPlayerCollectionAsync`) every 5 s.
+
 ### Gaps (not exposed by IPC)
 
 | Missing | Plan |
@@ -114,6 +124,35 @@ Job automation (2026-12-05):
 
 No preview-without-changing-live-state API exists. "Preview" in Wardrobe therefore means
 apply-then-revert, and the UI must say so.
+
+## Customize+ (installed 2.2.1.3, API 6.4) — optional
+
+No package: raw call gates (`GetIpcSubscriber`), labels and signatures read from Customize+'s `CustomizePlusIpc.*.cs` and checked against
+the installed DLL's strings (2026-12-05). Wardrobe requires breaking version 6.
+
+| Label | Signature | Use |
+|---|---|---|
+| `CustomizePlus.General.GetApiVersion` | `() → (int breaking, int feature)` | version check |
+| `CustomizePlus.General.IsValid` | `() → bool` | error state |
+| `CustomizePlus.Profile.GetActiveProfileIdOnCharacter` | `(ushort objectIndex) → (int ec, Guid?)` | capture |
+| `CustomizePlus.Profile.GetByUniqueId` | `(Guid) → (int ec, string? json)` | capture (templates merged), change detection |
+| `CustomizePlus.Profile.GetList` | `() → IList<(Guid, name, path, characters, priority, enabled)>` | profile name |
+| `CustomizePlus.Profile.GetTemplates` | `(Guid) → (int ec, List<(Guid, name, bones, enabled)>?)` | template names |
+| `CustomizePlus.Profile.SetTemporaryProfileOnCharacter` | `(ushort, string json) → (int ec, Guid?)` | restore |
+| `CustomizePlus.Profile.DeleteTemporaryProfileOnCharacter` | `(ushort) → int ec` | undo, unload |
+| `CustomizePlus.Profile.OnUpdate` | event `(ushort, Guid)` | change notice |
+
+Error codes used: 0 Success, 3 ProfileNotFound (a temporary profile set by another plugin also reads as not found by id). Profiles and
+templates are never created, edited or deleted; Customize+'s files are never read or written. `/customize` opens its window.
+
+## Simple Heels (installed 0.11.1.14, API 2.5) — optional
+
+Raw call gates, labels from Simple Heels' `ApiProvider.cs`, checked against the installed DLL (2026-12-05). Wardrobe requires major 2.
+`SimpleHeels.ApiVersion` → `(int, int)`; `SimpleHeels.GetLocalPlayer` → `string` (JSON character data: `DefaultOffset` omitted when 0,
+`TempOffset`, `EmoteConfigs`); `SimpleHeels.RegisterPlayer(int objectIndex, string json)` (action; assigned data replaces the previous
+assignment); `SimpleHeels.UnregisterPlayer(int)`; events `SimpleHeels.LocalChanged(string)` and `SimpleHeels.Ready()`. The user's
+configuration is never edited. Not reported: whether the character config is disabled, model-embedded offsets, sitting/sleeping
+offsets. `/heels` opens its window.
 
 ## Dalamud services we rely on
 `IDalamudPluginInterface` (IPC, config dir), `IFramework.RunOnFrameworkThread`, `IDataManager`

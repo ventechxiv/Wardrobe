@@ -26,7 +26,7 @@ namespace Wardrobe.UI;
 public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer, ProfileService profiles, SaveOutfitWindow saveWindow,
     ImportDesignsWindow importWindow, OutfitImages images, ITextureProvider textures, ISettingsStore settings, AutomationService automation,
     AutomateOutfitWindow automateWindow, AutomationWindow automationWindow, IJobCatalog jobCatalog,
-    ScreenshotEditorWindow screenshotEditor, ScreenshotTaker screenshots)
+    ScreenshotEditorWindow screenshotEditor, ScreenshotTaker screenshots, PenumbraLinks penumbra)
 {
     private static readonly Vector4 Bolt = new(1f, 0.85f, 0.35f, 1f);
 
@@ -597,6 +597,14 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
             lines.Add(string.Join("  ", t.Select(x => $"#{x}")));
         lines.Add(o.Snapshot is { } s ? $"{SaveOutfitWindow.ModeName(s.Mode)} · {o.Mods.Count} mods"
             : o.DesignName is { } d ? $"Glamourer design \"{d}\" · {o.Mods.Count} mods" : $"{o.Mods.Count} mods");
+        if (IsLegacy(o))
+            lines.Add("Legacy outfit: clothing and accessories only (right-click the picture to upgrade).");
+        else if (o.Snapshot is { Categories: { } cats })
+            lines.Add($"Captures: {string.Join(", ", Wardrobe.Core.Outfits.AppearanceClassifier.Names(cats & AppearanceCategory.Physical))}");
+        if (o.Snapshot is { } x && (x.RestoresBodyScale || x.RestoresHeels))
+            lines.Add(string.Join(" · ", new[] { x.RestoresBodyScale ? "Customize+ body scaling" : null, x.RestoresHeels ? "Simple Heels offset" : null }.OfType<string>()));
+        if (o.Snapshot?.Gaps is { Count: > 0 } gaps)
+            lines.Add($"Not captured: {string.Join("; ", gaps)}");
         return string.Join("\n", lines);
     }
 
@@ -701,6 +709,15 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
             PickPicture(o);
         if (ImGui.MenuItem(hasPicture ? "Retake Screenshot" : "Take Screenshot", false, !screenshots.Capture.IsActive))
             TakePicture(o);
+        if (IsLegacy(o))
+        {
+            ImGui.Separator();
+            if (ImGui.MenuItem("Upgrade Appearance Snapshot…"))
+                saveWindow.OpenUpgrade(o);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Opens the outfit with your current hair, body, face… mods added for review. Nothing is saved until you press Save Outfit.");
+        }
+
         ImGui.EndPopup();
     }
 
@@ -934,6 +951,33 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
 
     // ───────────── Popups ─────────────
 
+    /// <summary>Saved before complete appearance capture (clothing and accessory mods only). Glamourer-only and full-collection looks are not.</summary>
+    private static bool IsLegacy(Outfit o) => o.Snapshot is null ? o.Mods.Count > 0 : o.Snapshot is { Mode: CaptureMode.CompleteOutfit, IsLegacy: true };
+
+    /// <summary>What wearing does to Customize+ and Simple Heels (or that the outfit leaves them alone).</summary>
+    private void DrawExternalLines(Outfit o)
+    {
+        var ext = outfits.External;
+        var s = o.Snapshot;
+        if (s?.RestoresBodyScale == true)
+            ImGui.TextColored(ext?.BodyAvailable == true ? Dim : Warn, ext?.BodyAvailable == true
+                ? s.BodyScale!.State == ExternalCapture.Nothing
+                    ? "Customize+: no body scaling was active when saved; a temporary empty profile is applied (your profiles are not changed)."
+                    : $"Customize+: applies the saved body scaling (\"{s.BodyScale.ProfileName ?? "saved copy"}\") as a temporary profile; your profiles are not changed."
+                : "Customize+ is not available: the saved body scaling will be skipped.");
+        else if (ext?.AppliedBody is not null)
+            ImGui.TextColored(Dim, "Customize+: this outfit has no body scaling saved; the one Wardrobe applied earlier stays.");
+
+        if (s?.RestoresHeels == true)
+            ImGui.TextColored(ext?.HeelsAvailable == true ? Dim : Warn, ext?.HeelsAvailable == true
+                ? s.Heels!.Offset == 0 && !s.Heels.HasTemporaryOffset
+                    ? "Simple Heels: no offset (saved as zero)."
+                    : $"Simple Heels: offset {s.Heels.Offset.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} (your own heel configs are not changed)."
+                : "Simple Heels is not available: the saved offset will be skipped.");
+        else if (ext?.AppliedHeels is not null)
+            ImGui.TextColored(Dim, "Simple Heels: this outfit has no heels saved; the offset Wardrobe applied earlier stays.");
+    }
+
     private void DrawApplyPopup()
     {
         if (pendingPlan is not null && !ImGui.IsPopupOpen(ApplyPopup))
@@ -980,7 +1024,14 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
 
         ImGui.EndChild();
         foreach (var m in plan.Missing)
+        {
             ImGui.TextColored(Bad, $"Not installed, skipped: {m.Name}");
+            ImGui.SameLine();
+            penumbra.Button(m.Mod, m.Name, small: true, id: $"miss{m.Mod.Directory}");
+        }
+
+        penumbra.DrawLastProblem();
+        DrawExternalLines(plan.Outfit);
         if (plan.AppliesLook)
             ImGui.TextColored(glamourer.IsAvailable ? Dim : Warn, glamourer.IsAvailable
                 ? "Glamourer: puts back the saved look. Your current look is saved first, so Undo restores it exactly."

@@ -45,6 +45,8 @@ public sealed class MainWindow : Window
     private readonly OutfitsTab outfits;
     private readonly ConflictsTab conflicts;
     private readonly LibraryNavigator navigator;
+    private readonly PenumbraLinks penumbra;
+    private readonly Wardrobe.Core.Outfits.ExternalAppearanceService externalAppearance;
     private bool focusAllMods;
 
     private string filter = string.Empty;
@@ -55,7 +57,7 @@ public sealed class MainWindow : Window
         IStorageDiagnostics storage, CategoryIndex categories, GameDataHolder gameData,
         CorrectionWindow correctionWindow, ModCorrections corrections, LibraryReportService report,
         ImportsTab imports, ModGridView grid, ModInspector inspector, ItemsTab items, SmartPriorityUi priority, OutfitsTab outfits, ConflictsTab conflicts, EquipmentTab equipment,
-        LibraryNavigator navigator)
+        LibraryNavigator navigator, PenumbraLinks penumbra, Wardrobe.Core.Outfits.ExternalAppearanceService externalAppearance)
         : base("Wardrobe###WardrobeMain")
     {
         this.engine = engine;
@@ -76,6 +78,8 @@ public sealed class MainWindow : Window
         this.outfits = outfits;
         this.conflicts = conflicts;
         this.navigator = navigator;
+        this.penumbra = penumbra;
+        this.externalAppearance = externalAppearance;
         equipment.ShowMod += ShowInAllMods;
         items.ShowMod += ShowInAllMods;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(560, 360), MaximumSize = new Vector2(4000, 4000) };
@@ -89,6 +93,16 @@ public sealed class MainWindow : Window
         onlyEnabled = false;
         focusAllMods = true;
     }
+
+    /// <summary>/outfits: opens the window (or brings it forward) on the Outfits tab.</summary>
+    public void ShowOutfits()
+    {
+        focusOutfits = true;
+        IsOpen = true;
+        BringToFront();
+    }
+
+    private bool focusOutfits;
 
     public override void OnOpen()
     {
@@ -107,13 +121,15 @@ public sealed class MainWindow : Window
 
         var allModsFlags = focusAllMods ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
         focusAllMods = false;
+        var outfitsFlags = focusOutfits ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
+        focusOutfits = false;
         if (ImGui.BeginTabItem("All Mods", allModsFlags))
         {
             DrawModList();
             ImGui.EndTabItem();
         }
 
-        if (ImGui.BeginTabItem("Outfits"))
+        if (ImGui.BeginTabItem("Outfits", outfitsFlags))
         {
             outfits.Draw();
             ImGui.EndTabItem();
@@ -289,7 +305,7 @@ public sealed class MainWindow : Window
             if (ImGui.Selectable($"{row.Name}##name_{row.Id.Directory}", selectedMod == row.Id))
                 selectedMod = row.Id;
             if (ImGui.IsItemHovered() && !ImGui.IsPopupOpen($"##ctx_{row.Id.Directory}"))
-                ImGui.SetTooltip($"{row.Id.Directory}\nClick for details. Right-click to edit categories and tags.");
+                ImGui.SetTooltip($"{row.Id.Directory}\nClick for details. Right-click to open it in {engine.DisplayName} or edit categories and tags.");
             if (ImGui.IsItemClicked(ImGuiMouseButton.Left) && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left))
                 correctionWindow.Open(row.Id, row.Name);
             DrawRowMenu(row.Id, row.Name);
@@ -551,6 +567,7 @@ public sealed class MainWindow : Window
         if (!ImGui.BeginPopupContextItem($"##ctx_{mod.Directory}"))
             return;
 
+        penumbra.MenuItem(mod, name);
         var analysed = categories.IsAnalyzed(mod);
         if (ImGui.MenuItem("Edit categories & tags…", string.Empty, false, analysed))
             correctionWindow.Open(mod, name);
@@ -624,6 +641,8 @@ public sealed class MainWindow : Window
         else
             ImGui.TextColored(gameData.Error is null ? Dim : Bad, gameData.Error ?? "Loading…");
 
+        DrawIntegrations();
+
         ImGui.Spacing();
         ImGui.TextUnformatted("Storage");
         ImGui.Separator();
@@ -651,6 +670,45 @@ public sealed class MainWindow : Window
         }
 
         ImGui.EndTable();
+    }
+
+    /// <summary>Optional appearance plugins: connection, API version, what Wardrobe captures and restores, what it cannot, the last error.</summary>
+    private void DrawIntegrations()
+    {
+        ImGui.Spacing();
+        ImGui.TextUnformatted("Appearance integrations");
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Re-check##integrations"))
+            _ = externalAppearance.RefreshAsync();
+        ImGui.Separator();
+        var infos = new[] { externalAppearance.Body?.Info, externalAppearance.Heels?.Info }.OfType<Wardrobe.Contracts.Outfits.IntegrationInfo>().ToList();
+        if (infos.Count == 0)
+            ImGui.TextColored(Dim, "No appearance integrations are configured.");
+        foreach (var i in infos)
+        {
+            if (!ImGui.TreeNode($"{i.Name}: {(i.Available ? "connected" : "not available")}###int{i.Name}"))
+                continue;
+            ImGui.TextColored(i.Available ? Good : Warn, i.Status);
+            ImGui.TextUnformatted($"API version: {i.ApiVersion ?? "unknown"}");
+            List("Captures", i.Captures);
+            List("Restores", i.Restores);
+            List("Not supported", i.Unsupported);
+            if (i.LastError is { } e)
+                ImGui.TextColored(Bad, $"Last error: {e}");
+            ImGui.TreePop();
+        }
+
+        if (externalAppearance.AppliedFrom is { } from)
+            ImGui.TextColored(Dim, $"Active Wardrobe overrides from \"{from}\": "
+                                   + string.Join(", ", new[] { externalAppearance.AppliedBody is null ? null : "Customize+ temporary profile",
+                                       externalAppearance.AppliedHeels is null ? null : "Simple Heels assignment" }.OfType<string>().DefaultIfEmpty("none")));
+
+        static void List(string label, IReadOnlyList<string> items)
+        {
+            ImGui.TextUnformatted($"{label}:");
+            foreach (var x in items)
+                ImGui.BulletText(x);
+        }
     }
 
     private void DrawEngine()

@@ -34,7 +34,9 @@ public sealed record OutfitPlan(Outfit Outfit, CollectionInfo Collection, IReadO
 
 /// <summary>What one apply changed, so it can be undone.</summary>
 public sealed record UndoRecord(string OutfitName, CollectionInfo Collection, IReadOnlyList<(ModId Mod, bool WasEnabled, IReadOnlyDictionary<string, IReadOnlyList<string>> Options)> Before, string? GlamourerState, DateTimeOffset AppliedAt,
-    IReadOnlyList<long>? PriorityTransactions = null, IReadOnlyList<(ModId Mod, int Priority)>? PrioritiesBefore = null);
+    IReadOnlyList<long>? PriorityTransactions = null, IReadOnlyList<(ModId Mod, int Priority)>? PrioritiesBefore = null,
+    // Customize+ and Simple Heels overrides from before (null when the apply did not touch them).
+    ExternalBefore? External = null);
 
 /// <summary>What "Save outfit" in the save dialog sends. <see cref="Mods"/> are the mods ticked for the look (empty for Appearance only).</summary>
 public sealed record SaveLookRequest(
@@ -52,10 +54,20 @@ public sealed record SaveLookRequest(
     // False when editing without "Capture my current look": mods already in the outfit keep their saved options and priority.
     bool RefreshModSettings = true,
     // How ImageFile was cropped from the original screenshot; null = ImageFile is the screenshot itself.
-    PictureEdit? PictureEdit = null);
+    PictureEdit? PictureEdit = null,
+    // Complete appearance capture: the parts captured (null = the old clothing-only capture), what each mod contributes, the
+    // Customize+ and Simple Heels parts, and what could not be captured.
+    AppearanceCategory? Categories = null,
+    IReadOnlyDictionary<ModId, ModAppearance>? Appearance = null,
+    BodyScaleSnapshot? BodyScale = null,
+    HeelsSnapshot? Heels = null,
+    IReadOnlyList<string>? Gaps = null,
+    // Mods whose options and priority are taken from the collection now even when RefreshModSettings is false ("Update from current").
+    IReadOnlySet<ModId>? Refresh = null);
 
 /// <summary>The look as it is now, read when the save dialog opens or the capture mode changes.</summary>
-public sealed record LookCapture(CaptureMode Mode, string? GlamourerState, string? GlamourerProblem, IReadOnlyList<ModRow> Mods, bool FromWornItems);
+public sealed record LookCapture(CaptureMode Mode, string? GlamourerState, string? GlamourerProblem, IReadOnlyList<ModRow> Mods, bool FromWornItems,
+    AppearanceDetection? Detection = null, ExternalCaptureResult? External = null);
 
 public sealed record ApplyOutcome(int Applied, IReadOnlyList<string> Problems);
 
@@ -135,40 +147,68 @@ public static class OutfitPlanner
             return new OutfitPlan(outfit, collection, changes, missing);
         }
 
-        // Files the outfit needs. Body/skin and other shared files many mods rely on don't make a mod "conflict" with the outfit.
+        // A complete appearance snapshot replaces the hair, body, face… mods it captured, not only clothing. Which other mods compete is
+        // decided by their files: a mod that changes the same files as the outfit in a captured part is offered to be switched off; a mod
+        // changing other files (another hairstyle, a framework the outfit's clothing relies on) is left alone.
+        var complete = outfit.Snapshot?.Categories & AppearanceCategory.Physical;
+        var bodyCaptured = complete is { } cc && (cc & (AppearanceCategory.Body | AppearanceCategory.Skin)) != 0;
+
+        // Files the outfit needs. Body/skin and other shared files many mods rely on don't make a mod "conflict" with the outfit, unless
+        // the outfit captured its own body.
         var outfitFiles = activePaths is null
             ? null
             : outfit.Mods.Where(m => byId.ContainsKey(m.Mod)).SelectMany(m => activePaths.GetValueOrDefault(m.Mod) ?? [])
-                .Where(p => !Priority.ActiveResources.IsSharedDependency(p)).ToHashSet(StringComparer.Ordinal);
+                .Where(p => bodyCaptured || !Priority.ActiveResources.IsSharedDependency(p)).ToHashSet(StringComparer.Ordinal);
         var notChecked = new List<string>();
+        var foundations = new List<string>();
         foreach (var row in rows.Where(r => r.Enabled && !inOutfit.Contains(r.Id)).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
         {
-            if (!InScope(primaryCategories(row.Id), outfit.Scope.Count > 0 ? outfit.Scope : DefaultScope))
+            var paths = activePaths?.GetValueOrDefault(row.Id);
+            if (complete is { } captured && paths is not null)
+            {
+                if ((AppearanceClassifier.ForPaths(paths) & captured) == 0)
+                    continue;
+            }
+            else if (!InScope(primaryCategories(row.Id), outfit.Scope.Count > 0 ? outfit.Scope : DefaultScope))
+            {
                 continue;
+            }
+
             if (outfitFiles is null)
             {
                 changes.Add(new PlannedChange(row.Id, row.Name, ChangeKind.Disable, "switch off (not part of this outfit)", true));
                 continue;
             }
 
-            if (activePaths!.GetValueOrDefault(row.Id) is not { } paths)
+            if (paths is null)
             {
                 notChecked.Add(row.Name);
                 continue;
             }
 
-            var shared = paths.Count(outfitFiles.Contains);
-            if (shared > 0)
-                changes.Add(new PlannedChange(row.Id, row.Name, ChangeKind.Disable,
-                    $"switch off (changes {shared} of the same file{(shared == 1 ? "" : "s")} as this outfit)", true));
+            var shared = paths.Where(outfitFiles.Contains).ToList();
+            if (shared.Count == 0)
+                continue;
+            // Shared foundations (body frameworks, skin sets) are never switched off to make room: other looks rely on them.
+            if (AppearanceClassifier.IsFoundation(paths) || shared.All(Priority.ActiveResources.IsSharedDependency))
+            {
+                foundations.Add(row.Name);
+                continue;
+            }
+
+            changes.Add(new PlannedChange(row.Id, row.Name, ChangeKind.Disable,
+                $"switch off (changes {shared.Count} of the same file{(shared.Count == 1 ? "" : "s")} as this outfit)", true));
         }
 
-        var warnings = notChecked.Count == 0 ? null : new List<string>
-        {
-            $"Not checked for conflicts (not analysed yet), left on: {string.Join(", ", notChecked.Take(6))}{(notChecked.Count > 6 ? $" and {notChecked.Count - 6} more" : "")}.",
-        };
-        return new OutfitPlan(outfit, collection, changes, missing, warnings);
+        var warnings = new List<string>();
+        if (notChecked.Count > 0)
+            warnings.Add($"Not checked for conflicts (not analysed yet), left on: {Few(notChecked)}.");
+        if (foundations.Count > 0)
+            warnings.Add($"Shared body foundations change the same body files and stay on (priorities decide which shows): {Few(foundations)}.");
+        return new OutfitPlan(outfit, collection, changes, missing, warnings.Count == 0 ? null : warnings);
     }
+
+    private static string Few(List<string> names) => $"{string.Join(", ", names.Take(6))}{(names.Count > 6 ? $" and {names.Count - 6} more" : "")}";
 }
 
 /// <summary>
@@ -176,7 +216,7 @@ public static class OutfitPlanner
 /// confirmed the plan; the previous mod states and the full previous Glamourer look are kept for one undo.
 /// </summary>
 public sealed class OutfitService(IModEngine engine, ModLibraryService library, CategoryIndex categories, IOutfitStore store, IGlamourerBridge? glamourer,
-    SmartPriorityService? priority = null, ProfileService? profiles = null)
+    SmartPriorityService? priority = null, ProfileService? profiles = null, AppearanceDetector? detector = null, ExternalAppearanceService? external = null)
 {
     private volatile IReadOnlyList<Outfit> outfits = [];
 
@@ -280,6 +320,37 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
         }
     }
 
+    public ExternalAppearanceService? External => external;
+
+    public AppearanceDetector? Detector => detector;
+
+    /// <summary>
+    /// Complete appearance capture for the save dialog: Glamourer's state, every mod behind the current look (by what the character has
+    /// loaded; see <see cref="AppearanceDetector"/>) limited to <paramref name="parts"/>, and Customize+ / Simple Heels when asked. Falls back
+    /// to the clothing-only capture when no detector is configured. Never changes anything.
+    /// </summary>
+    public async Task<LookCapture> CaptureLookAsync(CaptureMode mode, AppearanceCategory parts, bool captureBody, bool captureHeels, CancellationToken ct = default)
+    {
+        var basic = await CaptureAsync(mode == CaptureMode.CompleteOutfit && detector is not null ? CaptureMode.AppearanceOnly : mode, ct).ConfigureAwait(false);
+        ExternalCaptureResult? ext = null;
+        if (external is not null && (captureBody || captureHeels))
+            ext = await external.CaptureAsync(captureBody, captureHeels, ct).ConfigureAwait(false);
+        if (mode != CaptureMode.CompleteOutfit || detector is null)
+            return basic with { Mode = mode, External = ext };
+
+        var detection = await detector.DetectAsync(WornClothingAsync, ct).ConfigureAwait(false);
+        var rows = library.Snapshot.Mods.ToDictionary(r => r.Id);
+        var mods = detection.For(parts).Select(d => rows.GetValueOrDefault(d.Mod)).OfType<ModRow>().ToList();
+        return basic with { Mode = mode, Mods = mods, FromWornItems = detection.FromCharacter, Detection = detection, External = ext };
+    }
+
+    /// <summary>Clothing mods that change what is worn now (Glamourer), or null when that cannot be told.</summary>
+    private async Task<IReadOnlySet<ModId>?> WornClothingAsync(CancellationToken ct)
+    {
+        var (mods, fromWorn) = await CurrentLookAsync(ct).ConfigureAwait(false);
+        return fromWorn ? mods.Select(m => m.Id).ToHashSet() : null;
+    }
+
     /// <summary>Names of the game items the given mods change (for "Changed items" in a snapshot).</summary>
     public IReadOnlyList<string> ChangedItemsOf(IEnumerable<ModId> mods)
         => mods.SelectMany(categories.AffectedFor).Where(i => i.Kind == Contracts.GameData.GameEntityKind.Item)
@@ -305,20 +376,28 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
         var names = snap.Mods.ToDictionary(r => r.Id, r => r.Name);
         var existing = outfits.FirstOrDefault(o => o.Id == request.Id);
         var kept = request.RefreshModSettings ? new Dictionary<ModId, OutfitMod>() : (existing?.Mods ?? []).ToDictionary(m => m.Mod);
+        var appearance = request.Appearance ?? new Dictionary<ModId, ModAppearance>();
+        var versions = await VersionsAsync(request.Mods.Where(m => appearance.ContainsKey(m)), ct).ConfigureAwait(false);
         var mods = request.Mods.Distinct().Select(m =>
         {
-            if (kept.TryGetValue(m, out var saved))
-                return saved;
+            var look = appearance.TryGetValue(m, out var a) ? a with { Version = a.Version ?? versions.GetValueOrDefault(m) } : null;
+            if (kept.TryGetValue(m, out var saved) && request.Refresh?.Contains(m) != true)
+                return saved with { Appearance = look ?? saved.Appearance };
             var s = settings.GetValueOrDefault(m);
             return new OutfitMod(m, names.GetValueOrDefault(m, m.Directory),
-                s?.SelectedOptions ?? new Dictionary<string, IReadOnlyList<string>>(), s?.Priority);
+                s?.SelectedOptions ?? new Dictionary<string, IReadOnlyList<string>>(), s?.Priority, look);
         }).ToList();
 
         var parts = request.Parts;
         if (request.GlamourerState is null)
             parts &= ~LookParts.Glamourer;
+        if (request.BodyScale is null)
+            parts &= ~LookParts.BodyScale;
+        if (request.Heels is null)
+            parts &= ~LookParts.Heels;
         var changed = (parts & LookParts.ChangedItems) != 0 ? ChangedItemsOf(request.Mods) : [];
-        var snapshot = new OutfitSnapshot(request.Mode, parts, request.GlamourerState, changed, snap.Collection?.Name);
+        var snapshot = new OutfitSnapshot(request.Mode, parts, request.GlamourerState, changed, snap.Collection?.Name,
+            request.Categories, request.BodyScale, request.Heels, request.Gaps is { Count: > 0 } g ? g : null);
 
         var tags = request.Tags.Select(t => t.Trim()).Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var outfit = new Outfit(request.Id, request.Name.Trim(), mods, existing?.Scope ?? OutfitPlanner.DefaultScope,
@@ -332,9 +411,25 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
         return id;
     }
 
+    /// <summary>The mods' own version numbers (meta.json), so a snapshot can tell when a mod was updated since. Missing ones are skipped.</summary>
+    private async Task<Dictionary<ModId, string>> VersionsAsync(IEnumerable<ModId> mods, CancellationToken ct)
+    {
+        var result = new Dictionary<ModId, string>();
+        if (!engine.Capabilities.Supports(EngineCapability.ReadModMetadata))
+            return result;
+        foreach (var m in mods.Distinct())
+        {
+            var r = await engine.Mods.GetMetadataAsync(m, ct).ConfigureAwait(false);
+            if (r.IsSuccess && r.Value?.Version is { Length: > 0 } v)
+                result[m] = v;
+        }
+
+        return result;
+    }
+
     /// <summary>Categories used by saved outfits plus the usual ones, for the save dialog's list.</summary>
     public IReadOnlyList<string> Categories()
-        => new[] { "Casual", "Formal", "Battle", "Sleepwear", "Swimwear", "Seasonal", "Roleplay", "Photography" }
+        => new[] { "Casual", "Formal", "Battle", "Sleepwear", "Swimwear", "Seasonal", "Roleplay", "Photography", "NSFW" }
             .Concat(outfits.Select(o => o.Category).OfType<string>())
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
 
@@ -433,6 +528,16 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
     private List<string> Warnings(Outfit outfit)
     {
         var list = new List<string>();
+        if (outfit.Snapshot is { } s)
+        {
+            if (s.RestoresBodyScale && external is not { BodyAvailable: true })
+                list.Add($"Body scaling (Customize+) cannot be restored now: {external?.Body?.Info.Status ?? "Customize+ integration is not available"}.");
+            if (s.RestoresHeels && external is not { HeelsAvailable: true })
+                list.Add($"Heel offsets (Simple Heels) cannot be restored now: {external?.Heels?.Info.Status ?? "Simple Heels integration is not available"}.");
+            foreach (var gap in s.Gaps ?? [])
+                list.Add($"Not part of this snapshot: {gap}");
+        }
+
         if (profiles is null)
             return list;
         if (profiles.CollectionWarning() is { } w)
@@ -450,6 +555,7 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
     {
         IsBusy = true;
         LastError = null;
+        var recorded = false;
         var problems = new List<string>();
         try
         {
@@ -476,7 +582,9 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
 
             var prioritiesBefore = changes.Where(c => c.Kind == ChangeKind.SetPriority).Select(c => c.Mod).Distinct()
                 .Select(m => (m, all.IsSuccess && all.Value!.TryGetValue(m, out var v) ? v.Priority : 0)).ToList();
-            LastApply = new UndoRecord(plan.Outfit.Name, collection, before, glamourerState, DateTimeOffset.Now, PrioritiesBefore: prioritiesBefore);
+            LastApply = new UndoRecord(plan.Outfit.Name, collection, before, glamourerState, DateTimeOffset.Now, PrioritiesBefore: prioritiesBefore,
+                External: external?.Remember(plan.Outfit.Snapshot));
+            recorded = true;
 
             var applied = 0;
             // Switch off first, then on, so two outfits never overlap mid-way.
@@ -526,6 +634,12 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
             }
 
             await RedrawAsync(problems, ct).ConfigureAwait(false);
+
+            // Customize+ and Simple Heels last: their overrides are bound to the character, not to the draw object the redraw replaced.
+            if (external is not null)
+                await external.ApplyAsync(plan.Outfit, problems, ct).ConfigureAwait(false);
+
+            await VerifyAsync(plan, changes, problems, ct).ConfigureAwait(false);
             _ = library.RefreshAsync(ct);
             return new ApplyOutcome(applied, problems);
         }
@@ -533,12 +647,59 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
         {
             LastError = e.Message;
             problems.Add(e.Message);
+            // Half applied: put back what was there before, so body, clothes and offsets never stay mismatched.
+            if (recorded && LastApply is { } undo)
+            {
+                try
+                {
+                    var back = await RestoreCoreAsync(undo, CancellationToken.None).ConfigureAwait(false);
+                    problems.Add(back.Problems.Count == 0
+                        ? "Wardrobe put your previous look back."
+                        : $"Wardrobe tried to put your previous look back; not restored: {string.Join("; ", back.Problems)}");
+                    LastApply = null;
+                }
+                catch (Exception re)
+                {
+                    problems.Add($"Putting the previous look back failed too: {re.Message}");
+                }
+            }
+
             return new ApplyOutcome(0, problems);
         }
         finally
         {
             IsBusy = false;
         }
+    }
+
+    /// <summary>
+    /// Reads the collection again and reports every outfit mod whose state, options or priority is not what was asked (another plugin or a
+    /// failed call). Read-only.
+    /// </summary>
+    private async Task VerifyAsync(OutfitPlan plan, IReadOnlyList<PlannedChange> changes, List<string> problems, CancellationToken ct)
+    {
+        if (changes.Count == 0)
+            return;
+        var now = await engine.Settings.GetAllAsync(plan.Collection.Id, ct: ct).ConfigureAwait(false);
+        if (!now.IsSuccess || now.Value is null)
+            return;
+        var wrong = new List<string>();
+        foreach (var c in changes)
+        {
+            var s = now.Value.GetValueOrDefault(c.Mod);
+            var ok = c.Kind switch
+            {
+                ChangeKind.Enable => s?.Enabled == true,
+                ChangeKind.Disable => s?.Enabled != true,
+                ChangeKind.SetPriority => s?.Priority == c.Priority,
+                _ => s is not null && s.SelectedOptions.TryGetValue(c.Group!, out var o) && o.ToHashSet(StringComparer.Ordinal).SetEquals(c.Options!),
+            };
+            if (!ok)
+                wrong.Add($"{c.Name} ({c.Detail})");
+        }
+
+        if (wrong.Count > 0)
+            problems.Add($"Not as planned after applying: {string.Join(", ", wrong.Distinct().Take(8))}{(wrong.Count > 8 ? " …" : "")}.");
     }
 
     /// <summary>
@@ -599,9 +760,20 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
     public async Task<ApplyOutcome> RestoreAsync(UndoRecord undo, CancellationToken ct = default)
     {
         IsBusy = true;
+        try
+        {
+            return await RestoreCoreAsync(undo, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task<ApplyOutcome> RestoreCoreAsync(UndoRecord undo, CancellationToken ct)
+    {
         var problems = new List<string>();
         var restored = 0;
-        try
         {
             // Priorities first: their undo checks that the settings are still what Wardrobe set.
             if (priority is not null)
@@ -643,12 +815,10 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
             }
 
             await RedrawAsync(problems, ct).ConfigureAwait(false);
+            if (undo.External is { } ext && external is not null)
+                await external.RestoreAsync(ext, problems, ct).ConfigureAwait(false);
             _ = library.RefreshAsync(ct);
             return new ApplyOutcome(restored, problems);
-        }
-        finally
-        {
-            IsBusy = false;
         }
     }
 
@@ -683,6 +853,17 @@ public static class UndoRecords
             GlamourerState = earlier.GlamourerState ?? later.GlamourerState,
             PriorityTransactions = [.. earlier.PriorityTransactions ?? [], .. later.PriorityTransactions ?? []],
             PrioritiesBefore = priorities,
+            External = MergeExternal(earlier.External, later.External),
         };
+    }
+
+    /// <summary>Per plugin the earlier "before" wins; a part only the later apply touched takes the later one.</summary>
+    private static ExternalBefore? MergeExternal(ExternalBefore? earlier, ExternalBefore? later)
+    {
+        if (earlier is null || later is null)
+            return earlier ?? later;
+        var (bodyTouched, body) = earlier.BodyTouched ? (true, earlier.Body) : (later.BodyTouched, later.Body);
+        var (heelsTouched, heels) = earlier.HeelsTouched ? (true, earlier.Heels) : (later.HeelsTouched, later.Heels);
+        return new ExternalBefore(bodyTouched, body, heelsTouched, heels);
     }
 }

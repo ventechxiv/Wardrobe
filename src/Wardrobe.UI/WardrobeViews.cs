@@ -37,7 +37,7 @@ public static class Favourites
 /// Thumbnail grid of mods. Only the visible rows are drawn, so 400+ mods scroll smoothly and only visible mods
 /// load pictures.
 /// </summary>
-public sealed class ModGridView(ModThumbnails thumbnails, CategoryIndex categories, ModCorrections corrections)
+public sealed class ModGridView(ModThumbnails thumbnails, CategoryIndex categories, ModCorrections corrections, PenumbraLinks penumbra)
 {
     private static readonly Vector4 Selected = new(0.95f, 0.75f, 0.3f, 1f);
     private static readonly Vector4 Dim = new(0.6f, 0.6f, 0.6f, 1f);
@@ -99,8 +99,16 @@ public sealed class ModGridView(ModThumbnails thumbnails, CategoryIndex categori
             selected = row.Id;
         if (ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left))
             openEditor(row.Id, row.Name);
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip($"{row.Name}\n{string.Join(", ", categories.MostSpecificPrimary(row.Id).Select(c => categories.NameOf(c.CategoryKey)))}");
+        if (ImGui.IsItemHovered() && !ImGui.IsPopupOpen("##tilectx"))
+            ImGui.SetTooltip($"{row.Name}\n{string.Join(", ", categories.MostSpecificPrimary(row.Id).Select(c => categories.NameOf(c.CategoryKey)))}\nRight-click for more.");
+        if (ImGui.BeginPopupContextItem("##tilectx"))
+        {
+            penumbra.MenuItem(row.Id, row.Name);
+            if (ImGui.MenuItem("Edit categories & tags…"))
+                openEditor(row.Id, row.Name);
+            ImGui.EndPopup();
+        }
+
         if (selected == row.Id)
             ImGui.GetWindowDrawList().AddRect(start - new Vector2(2), start + new Vector2(tile + 2), ImGui.GetColorU32(Selected), 5f, ImDrawFlags.None, 2f);
 
@@ -132,7 +140,8 @@ public sealed class ModGridView(ModThumbnails thumbnails, CategoryIndex categori
 }
 
 /// <summary>Details of the selected mod: its pictures, text, categories, tags and what it changes in game.</summary>
-public sealed class ModInspector(IModEngine engine, ModThumbnails thumbnails, CategoryIndex categories, ModCorrections corrections, CorrectionWindow correctionWindow, SmartPriorityUi priority, ReassignmentWindow reassign)
+public sealed class ModInspector(IModEngine engine, ModThumbnails thumbnails, CategoryIndex categories, ModCorrections corrections, CorrectionWindow correctionWindow, SmartPriorityUi priority, ReassignmentWindow reassign,
+    PenumbraLinks penumbra)
 {
     private static readonly Vector4 Dim = new(0.6f, 0.6f, 0.6f, 1f);
     private static readonly Vector4 User = new(0.55f, 0.75f, 1f, 1f);
@@ -187,6 +196,9 @@ public sealed class ModInspector(IModEngine engine, ModThumbnails thumbnails, Ca
         SameLineIfFits("Edit categories & tags");
         if (ImGui.SmallButton("Edit categories & tags"))
             correctionWindow.Open(row.Id, row.Name);
+        SameLineIfFits($"Open in {penumbra.Navigation.EngineName}");
+        penumbra.Button(row.Id, row.Name, small: true, id: "inspector");
+        penumbra.DrawLastProblem();
         if (categories.AffectedFor(row.Id).Any(a => Contracts.Equipment.ModelKey.Parse(a.Via) is not null))
         {
             SameLineIfFits("Change item...");

@@ -213,6 +213,8 @@ public sealed partial class PenumbraEngine
             .When(EngineCapability.ReadChangedItems, Has(GetChangedItems.Label), old)
             .When(EngineCapability.Redraw, Has(RedrawObject.Label), old)
             .When(EngineCapability.TemporaryMods, Has(AddTemporaryMod.Label) && Has(RemoveTemporaryMod.Label), old)
+            .When(EngineCapability.OpenModInUi, Has(OpenMainWindow.Label), old)
+            .When(EngineCapability.ReadLoadedResources, Has(GetPlayerResourcePaths.Label), old)
             .Supported(EngineCapability.ChangeNotifications)
             .Degraded(EngineCapability.LiveResourceRedirection, "Performed by Penumbra, not by Wardrobe.")
             .Apply(b => hasRoot

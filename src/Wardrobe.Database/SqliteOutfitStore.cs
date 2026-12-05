@@ -1,11 +1,12 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Wardrobe.Contracts.Engine;
 using Wardrobe.Contracts.Outfits;
 
 namespace Wardrobe.Database;
 
-/// <summary>Outfits (schema v8, profile link v10, gallery and snapshots v13). User data: written only by explicit user actions.</summary>
+/// <summary>Outfits (schema v8, profile link v10, gallery and snapshots v13, mod appearance v17). User data: written only by explicit user actions.</summary>
 public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
 {
     public Task<IReadOnlyList<Outfit>> GetAllAsync(CancellationToken ct = default)
@@ -15,7 +16,7 @@ public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
             var mods = new Dictionary<long, List<OutfitMod>>();
             using (var cmd = c.CreateCommand())
             {
-                cmd.CommandText = "SELECT outfit_id, mod_dir, mod_name, options_json, priority FROM outfit_mods ORDER BY outfit_id, position;";
+                cmd.CommandText = "SELECT outfit_id, mod_dir, mod_name, options_json, priority, appearance_json FROM outfit_mods ORDER BY outfit_id, position;";
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
@@ -23,7 +24,8 @@ public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
                         mods[r.GetInt64(0)] = list = [];
                     var options = JsonSerializer.Deserialize<Dictionary<string, List<string>>>(r.GetString(3)) ?? [];
                     list.Add(new OutfitMod(new ModId(r.GetString(1)), r.GetString(2),
-                        options.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<string>)kv.Value), r.IsDBNull(4) ? null : r.GetInt32(4)));
+                        options.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<string>)kv.Value), r.IsDBNull(4) ? null : r.GetInt32(4),
+                        r.IsDBNull(5) ? null : ReadAppearance(r.GetString(5))));
                 }
             }
 
@@ -103,13 +105,14 @@ public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
             {
                 using var ins = c.CreateCommand();
                 ins.Transaction = tx;
-                ins.CommandText = "INSERT INTO outfit_mods (outfit_id, mod_dir, mod_name, options_json, position, priority) VALUES ($id, $dir, $name, $opt, $pos, $prio);";
+                ins.CommandText = "INSERT INTO outfit_mods (outfit_id, mod_dir, mod_name, options_json, position, priority, appearance_json) VALUES ($id, $dir, $name, $opt, $pos, $prio, $app);";
                 ins.Parameters.AddWithValue("$id", id);
                 ins.Parameters.AddWithValue("$dir", m.Mod.Directory);
                 ins.Parameters.AddWithValue("$name", m.Name);
                 ins.Parameters.AddWithValue("$opt", JsonSerializer.Serialize(m.Options));
                 ins.Parameters.AddWithValue("$pos", position++);
                 ins.Parameters.AddWithValue("$prio", (object?)m.Priority ?? DBNull.Value);
+                ins.Parameters.AddWithValue("$app", m.Appearance is null ? DBNull.Value : JsonSerializer.Serialize(m.Appearance, Json));
                 ins.ExecuteNonQuery();
             }
 
@@ -135,20 +138,41 @@ public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
         }, ct);
 
     /// <summary>Stored shape of <see cref="OutfitSnapshot"/>; enums by name so the column stays readable.</summary>
-    private sealed record SnapshotRow(string Mode, string Parts, string? GlamourerState, List<string>? ChangedItems, string? CollectionName);
+    // Categories, BodyScale, Heels and Gaps were added with complete appearance capture; older rows read them as null (a legacy snapshot).
+    private sealed record SnapshotRow(string Mode, string Parts, string? GlamourerState, List<string>? ChangedItems, string? CollectionName,
+        string? Categories = null, BodyScaleSnapshot? BodyScale = null, HeelsSnapshot? Heels = null, List<string>? Gaps = null);
+
+    // Enums by name, so the stored JSON stays readable and survives reordered enum values.
+    private static readonly JsonSerializerOptions Json = new() { Converters = { new JsonStringEnumConverter() } };
 
     private static string WriteSnapshot(OutfitSnapshot s)
-        => JsonSerializer.Serialize(new SnapshotRow(s.Mode.ToString(), s.Parts.ToString(), s.GlamourerState, s.ChangedItems.ToList(), s.CollectionName));
+        => JsonSerializer.Serialize(new SnapshotRow(s.Mode.ToString(), s.Parts.ToString(), s.GlamourerState, s.ChangedItems.ToList(), s.CollectionName,
+            s.Categories?.ToString(), s.BodyScale, s.Heels, s.Gaps?.ToList()), Json);
+
+    // An unreadable appearance entry is dropped: the mod stays in the outfit, it just shows as a legacy (unclassified) entry.
+    private static ModAppearance? ReadAppearance(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<ModAppearance>(json, Json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     private static OutfitSnapshot? ReadSnapshot(string json)
     {
-        var row = JsonSerializer.Deserialize<SnapshotRow>(json);
+        var row = JsonSerializer.Deserialize<SnapshotRow>(json, Json);
         if (row is null)
             return null;
         return new OutfitSnapshot(
             Enum.TryParse<CaptureMode>(row.Mode, out var mode) ? mode : CaptureMode.CompleteOutfit,
             Enum.TryParse<LookParts>(row.Parts, out var parts) ? parts : LookParts.All,
-            row.GlamourerState, row.ChangedItems ?? [], row.CollectionName);
+            row.GlamourerState, row.ChangedItems ?? [], row.CollectionName,
+            row.Categories is not null && Enum.TryParse<AppearanceCategory>(row.Categories, out var cats) ? cats : null,
+            row.BodyScale, row.Heels, row.Gaps);
     }
 
     // An unreadable crop is dropped (the picture itself still shows; it just re-opens uncropped).

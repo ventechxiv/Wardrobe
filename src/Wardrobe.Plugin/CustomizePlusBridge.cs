@@ -1,0 +1,272 @@
+using System.Numerics;
+using Dalamud.Plugin;
+using Dalamud.Plugin.Ipc;
+using Dalamud.Plugin.Services;
+using Wardrobe.Contracts.Engine;
+using Wardrobe.Contracts.Outfits;
+using Wardrobe.Core.Outfits;
+
+namespace Wardrobe.Plugin;
+
+/// <summary>
+/// Customize+ over its IPC (labels and signatures from Customize+ 2.2.1.3, API 6.4: CustomizePlus/Api/CustomizePlusIpc.*.cs, verified
+/// against the installed DLL). Local player only (object index 0).
+/// Capture: Profile.GetActiveProfileIdOnCharacter → Profile.GetByUniqueId (the profile's enabled templates merged into one bone set, as
+/// JSON) plus Profile.GetList / Profile.GetTemplates for names. Restore: Profile.SetTemporaryProfileOnCharacter with the saved JSON (a
+/// temporary profile: the user's profiles and templates are never edited, nothing is written to disk); remove with
+/// Profile.DeleteTemporaryProfileOnCharacter. Every call runs on the framework thread and never throws to the caller.
+/// </summary>
+public sealed class CustomizePlusBridge : IBodyScaleBridge, IDisposable
+{
+    private const int RequiredBreaking = 6;
+    private const ushort LocalPlayer = 0;
+
+    // Customize+ ErrorCode values.
+    private const int Success = 0;
+    private const int ProfileNotFound = 3;
+
+    private const string Prefix = "CustomizePlus.";
+
+    private readonly IGameThreadDispatcher game;
+    private readonly IPluginLog log;
+    private readonly ICommandManager commands;
+    private readonly ICallGateSubscriber<(int, int)> apiVersion;
+    private readonly ICallGateSubscriber<bool> isValid;
+    private readonly ICallGateSubscriber<ushort, (int, Guid?)> activeProfile;
+    private readonly ICallGateSubscriber<Guid, (int, string?)> profileById;
+    private readonly ICallGateSubscriber<IList<(Guid, string, string, List<(string, ushort, byte, ushort)>, int, bool)>> profileList;
+    private readonly ICallGateSubscriber<Guid, (int, List<(Guid, string, List<(string, Vector3, Vector3, Vector3, bool, bool, bool, Vector3, bool)>, bool)>?)> templates;
+    private readonly ICallGateSubscriber<ushort, string, (int, Guid?)> setTemporary;
+    private readonly ICallGateSubscriber<ushort, int> deleteTemporary;
+    private readonly ICallGateSubscriber<ushort, Guid, object> onUpdate;
+
+    private string status = "Not checked yet.";
+    private string? version;
+    private string? lastError;
+
+    public CustomizePlusBridge(IDalamudPluginInterface pi, IGameThreadDispatcher game, IPluginLog log, ICommandManager commands)
+    {
+        this.game = game;
+        this.log = log;
+        this.commands = commands;
+        apiVersion = pi.GetIpcSubscriber<(int, int)>(Prefix + "General.GetApiVersion");
+        isValid = pi.GetIpcSubscriber<bool>(Prefix + "General.IsValid");
+        activeProfile = pi.GetIpcSubscriber<ushort, (int, Guid?)>(Prefix + "Profile.GetActiveProfileIdOnCharacter");
+        profileById = pi.GetIpcSubscriber<Guid, (int, string?)>(Prefix + "Profile.GetByUniqueId");
+        profileList = pi.GetIpcSubscriber<IList<(Guid, string, string, List<(string, ushort, byte, ushort)>, int, bool)>>(Prefix + "Profile.GetList");
+        templates = pi.GetIpcSubscriber<Guid, (int, List<(Guid, string, List<(string, Vector3, Vector3, Vector3, bool, bool, bool, Vector3, bool)>, bool)>?)>(
+            Prefix + "Profile.GetTemplates");
+        setTemporary = pi.GetIpcSubscriber<ushort, string, (int, Guid?)>(Prefix + "Profile.SetTemporaryProfileOnCharacter");
+        deleteTemporary = pi.GetIpcSubscriber<ushort, int>(Prefix + "Profile.DeleteTemporaryProfileOnCharacter");
+        onUpdate = pi.GetIpcSubscriber<ushort, Guid, object>(Prefix + "Profile.OnUpdate");
+        onUpdate.Subscribe(OnProfileUpdate);
+        _ = RefreshAsync();
+    }
+
+    public bool IsAvailable { get; private set; }
+
+    public event Action? Changed;
+
+    public IntegrationInfo Info => new("Customize+", IsAvailable, status, version,
+        ["Active profile on your character", "Its enabled templates merged into one bone set (scale, position, rotation, child scaling of every bone)",
+            "Profile and template names (for display)", "Whether the saved profile was renamed, edited or deleted since"],
+        ["The saved bone set as a temporary profile on your character (your own profiles and templates are not changed)",
+            "Removing it again (your own profile applies)"],
+        ["Templates are saved merged, as Customize+'s IPC returns them; their separate priorities and order are not available",
+            "Character assignments of your profiles are shown, not changed",
+            "Temporary profiles do not survive a Customize+ reload; wear the outfit again afterwards",
+            "Default/other-character profiles are not captured (local player only)"],
+        lastError);
+
+    private void OnProfileUpdate(ushort objectIndex, Guid profile)
+    {
+        if (objectIndex == LocalPlayer)
+            Changed?.Invoke();
+    }
+
+    public async Task RefreshAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            (IsAvailable, status, version) = await game.RunAsync(() =>
+            {
+                if (!apiVersion.HasFunction)
+                    return (false, "Customize+ is not loaded.", (string?)null);
+                var (breaking, feature) = apiVersion.InvokeFunc();
+                var v = $"{breaking}.{feature}";
+                if (breaking != RequiredBreaking)
+                    return (false, $"Customize+ API {v} is not supported (Wardrobe needs {RequiredBreaking}.x).", v);
+                if (!activeProfile.HasFunction || !profileById.HasFunction || !setTemporary.HasFunction || !deleteTemporary.HasFunction)
+                    return (false, "This Customize+ version lacks the profile functions Wardrobe needs.", v);
+                if (isValid.HasFunction && !isValid.InvokeFunc())
+                    return (false, "Customize+ reports an error state (see its own window).", v);
+                return (true, $"Connected (API {v})", v);
+            }).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            log.Warning(e, "Customize+ probe failed.");
+            (IsAvailable, status) = (false, $"Customize+ check failed: {e.Message}");
+        }
+    }
+
+    public async Task<(BridgeResult Result, BodyScaleSnapshot? Snapshot)> CaptureAsync(CancellationToken ct = default)
+    {
+        if (!IsAvailable)
+            return (BridgeResult.Fail(status), null);
+        try
+        {
+            return await game.RunAsync(() =>
+            {
+                var now = DateTimeOffset.Now;
+                var (code, id) = activeProfile.InvokeFunc(LocalPlayer);
+                if (code == ProfileNotFound || id is null)
+                    return (BridgeResult.Success, new BodyScaleSnapshot(ExternalCapture.Nothing, null, null, [], null, 0, null, null, now));
+                if (code != Success)
+                    return (Fail($"Customize+ could not read your character (code {code})."), (BodyScaleSnapshot?)null);
+
+                var (jsonCode, json) = profileById.InvokeFunc(id.Value);
+                if (jsonCode != Success || string.IsNullOrWhiteSpace(json))
+                    // The active profile is a temporary one (another plugin's) or vanished: there is no copy to save.
+                    return (Fail(jsonCode == ProfileNotFound
+                        ? "The active Customize+ profile is a temporary one set by another plugin; it cannot be read."
+                        : $"Customize+ could not export the profile (code {jsonCode})."), null);
+
+                var problems = new List<string>();
+                var name = TryName(id.Value, problems);
+                var list = TryTemplates(id.Value, problems);
+                var bones = ExternalAppearanceService.BoneCount(json);
+                return (BridgeResult.Success, new BodyScaleSnapshot(problems.Count > 0 ? ExternalCapture.Partial : ExternalCapture.Complete,
+                    id, name, list, json, bones, ExternalAppearanceService.Hash(json), problems.Count > 0 ? string.Join(" ", problems) : null, now));
+            }).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            log.Warning(e, "Customize+ capture failed.");
+            return (Fail($"Customize+ capture failed: {e.Message}"), null);
+        }
+    }
+
+    private string? TryName(Guid id, List<string> problems)
+    {
+        try
+        {
+            return profileList.HasFunction ? profileList.InvokeFunc().FirstOrDefault(p => p.Item1 == id).Item2 : null;
+        }
+        catch (Exception e)
+        {
+            problems.Add($"Profile name unavailable ({e.Message}).");
+            return null;
+        }
+    }
+
+    private IReadOnlyList<BodyScaleTemplate> TryTemplates(Guid id, List<string> problems)
+    {
+        try
+        {
+            if (!templates.HasFunction)
+                return [];
+            var (code, list) = templates.InvokeFunc(id);
+            return code == Success && list is not null
+                ? list.Select(t => new BodyScaleTemplate(t.Item1, t.Item2, t.Item4, t.Item3?.Count ?? 0)).ToList()
+                : [];
+        }
+        catch (Exception e)
+        {
+            problems.Add($"Template list unavailable ({e.Message}).");
+            return [];
+        }
+    }
+
+    public async Task<BridgeResult> ApplyAsync(string bonesJson, CancellationToken ct = default)
+    {
+        if (!IsAvailable)
+            return BridgeResult.Fail(status);
+        try
+        {
+            return await game.RunAsync(() =>
+            {
+                var (code, _) = setTemporary.InvokeFunc(LocalPlayer, bonesJson);
+                return code == Success ? BridgeResult.Success : Fail($"Customize+ refused the saved body scaling (code {code}).");
+            }).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            log.Warning(e, "Customize+ apply failed.");
+            return Fail($"Customize+ apply failed: {e.Message}");
+        }
+    }
+
+    public async Task<BridgeResult> ClearAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            return await game.RunAsync(ClearNow).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            return Fail($"Customize+ clear failed: {e.Message}");
+        }
+    }
+
+    public BridgeResult ClearNow()
+    {
+        try
+        {
+            if (!deleteTemporary.HasFunction)
+                return BridgeResult.Fail("Customize+ is not loaded.");
+            var code = deleteTemporary.InvokeFunc(LocalPlayer);
+            // Nothing to remove counts as done.
+            return code is Success or ProfileNotFound ? BridgeResult.Success : Fail($"Customize+ could not remove the temporary profile (code {code}).");
+        }
+        catch (Exception e)
+        {
+            return Fail($"Customize+ clear failed: {e.Message}");
+        }
+    }
+
+    public async Task<SavedProfileStatus> CompareAsync(BodyScaleSnapshot saved, CancellationToken ct = default)
+    {
+        if (!IsAvailable || saved.ProfileId is not { } id)
+            return SavedProfileStatus.Unknown;
+        try
+        {
+            return await game.RunAsync(() =>
+            {
+                var (code, json) = profileById.InvokeFunc(id);
+                if (code == ProfileNotFound)
+                    return SavedProfileStatus.Missing;
+                if (code != Success || json is null)
+                    return SavedProfileStatus.Unknown;
+                if (saved.Hash is { } h && ExternalAppearanceService.Hash(json) != h)
+                    return SavedProfileStatus.Modified;
+                var name = TryName(id, []);
+                return name is not null && saved.ProfileName is not null && name != saved.ProfileName ? SavedProfileStatus.Renamed : SavedProfileStatus.Same;
+            }).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            return SavedProfileStatus.Unknown;
+        }
+    }
+
+    public void Open()
+    {
+        try
+        {
+            commands.ProcessCommand("/customize");
+        }
+        catch (Exception e)
+        {
+            lastError = $"Could not open Customize+: {e.Message}";
+        }
+    }
+
+    private BridgeResult Fail(string error)
+    {
+        lastError = error;
+        return BridgeResult.Fail(error);
+    }
+
+    public void Dispose() => onUpdate.Unsubscribe(OnProfileUpdate);
+}

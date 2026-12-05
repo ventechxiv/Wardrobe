@@ -1,0 +1,360 @@
+using System.Text.Json.Nodes;
+using Wardrobe.Contracts.Engine;
+using Wardrobe.Contracts.Outfits;
+using Wardrobe.Core.Library;
+using Wardrobe.Core.Outfits;
+
+namespace Wardrobe.Core.Tests;
+
+/// <summary>Complete appearance capture: classification, detection, planning, Customize+/Simple Heels restore and undo, navigation.</summary>
+public sealed class AppearanceCaptureTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private const string HairFile = "chara/human/c1801/obj/hair/h0101/model/c1801h0101_hir.mdl";
+    private const string OtherHairFile = "chara/human/c1801/obj/hair/h0102/model/c1801h0102_hir.mdl";
+    private const string TopFile = "chara/equipment/e0100/model/c0201e0100_top.mdl";
+    private const string BodyFile = "chara/human/c1801/obj/body/b0001/model/c1801b0001_top.mdl";
+    private const string FaceFile = "chara/human/c1801/obj/face/f0001/model/c1801f0001_fac.mdl";
+    private const string TailFile = "chara/human/c1801/obj/tail/t0001/model/c1801t0001_til.mdl";
+    private const string EarringFile = "chara/accessory/a0001/model/c0201a0001_ear.mdl";
+
+    // ───────────── classifier ─────────────
+
+    [Theory]
+    [InlineData(HairFile, AppearanceCategory.Hair)]
+    [InlineData(TopFile, AppearanceCategory.Clothing)]
+    [InlineData(BodyFile, AppearanceCategory.Body)]
+    [InlineData(FaceFile, AppearanceCategory.Face)]
+    [InlineData(TailFile, AppearanceCategory.RacialFeatures)]
+    [InlineData(EarringFile, AppearanceCategory.Accessories)]
+    public void Files_are_classified_by_what_they_change(string path, AppearanceCategory expected)
+        => Assert.Equal(expected, AppearanceClassifier.Classify(path) & expected);
+
+    [Fact]
+    public void Names_and_metadata_add_what_files_cannot_show()
+    {
+        Assert.Equal(AppearanceCategory.NailsTeeth, AppearanceClassifier.FromName("Pointy Nails & Fangs"));
+        Assert.Equal(AppearanceCategory.None, AppearanceClassifier.FromName("Summer Dress"));
+        Assert.Equal(AppearanceCategory.BodyScaling | AppearanceCategory.Clothing, AppearanceClassifier.FromManipulations(["Rsp", "Eqdp"]));
+        Assert.True(AppearanceClassifier.IsFoundation([BodyFile]));
+        Assert.False(AppearanceClassifier.IsFoundation([BodyFile, TopFile]));
+        Assert.Equal(AppearanceCategory.Hair, AppearanceClassifier.PrimaryGroup(AppearanceCategory.Hair | AppearanceCategory.Dependencies));
+    }
+
+    // ───────────── detector ─────────────
+
+    private static async Task<(FakeEngine Engine, ModLibraryService Library)> Rig(params string[] enabled)
+    {
+        var engine = new FakeEngine
+        {
+            Caps = new EngineCapabilitySetBuilder()
+                .Supported(EngineCapability.EnumerateMods).Supported(EngineCapability.ReadModSettings)
+                .Supported(EngineCapability.ReadCollectionAssignments).Supported(EngineCapability.ReadLoadedResources).Build(),
+        };
+        foreach (var m in new[] { "Hair", "Top", "Body", "Tail", "Unused" })
+            engine.InstalledMods[new ModId(m)] = m;
+        foreach (var m in enabled)
+            await engine.SetEnabledAsync(engine.LocalCollection!.Id, new ModId(m), true, Ct);
+        var lib = new ModLibraryService(engine);
+        await lib.RefreshAsync(Ct);
+        return (engine, lib);
+    }
+
+    [Fact]
+    public async Task Mods_whose_files_the_character_loaded_are_verified_with_their_parts()
+    {
+        var (engine, lib) = await Rig("Hair", "Top", "Body", "Tail", "Unused");
+        engine.Loaded =
+        [
+            new LoadedResource("x/hair.mdl", [HairFile], new ModId("Hair")),
+            new LoadedResource("x/top.mdl", [TopFile], new ModId("Top")),
+            new LoadedResource("x/body.mdl", [BodyFile], new ModId("Body")),
+            new LoadedResource("x/tail.mdl", [TailFile], new ModId("Tail")),
+            new LoadedResource("game", [FaceFile], null),
+        ];
+
+        var d = await new AppearanceDetector(engine, lib, null).DetectAsync(ct: Ct);
+
+        Assert.True(d.FromCharacter);
+        Assert.Equal((5, 1), (d.LoadedFiles, d.UnattributedFiles));
+        Assert.DoesNotContain(d.Mods, m => m.Mod == new ModId("Unused")); // enabled but not on the character
+        Assert.All(d.Mods, m => Assert.Equal(ModEvidence.Verified, m.Evidence));
+        var body = d.Mods.Single(m => m.Mod == new ModId("Body"));
+        Assert.True(body.Foundation);
+        Assert.True((body.Categories & AppearanceCategory.Dependencies) != 0);
+
+        // Clothing Only leaves hair, body and tail out; Appearance Only leaves the top out.
+        Assert.Equal(["Top"], d.For(AppearanceCategory.Clothing).Select(m => m.Name));
+        Assert.DoesNotContain(d.For(AppearanceCategory.AppearanceOnly), m => m.Name == "Top");
+        Assert.Contains(d.For(AppearanceCategory.Hair | AppearanceCategory.Dependencies), m => m.Name == "Body");
+    }
+
+    [Fact]
+    public async Task Without_the_character_list_detection_says_so()
+    {
+        var (engine, lib) = await Rig("Hair");
+        engine.Loaded = null;
+        var d = await new AppearanceDetector(engine, lib, null).DetectAsync(ct: Ct);
+        Assert.False(d.FromCharacter);
+        Assert.NotNull(d.Problem);
+    }
+
+    // ───────────── planner ─────────────
+
+    private static readonly CollectionInfo Coll = new(new CollectionId(Guid.NewGuid()), "Self");
+
+    [Fact]
+    public void Complete_snapshot_switches_off_the_competing_hair_but_keeps_other_hair_mods_and_foundations()
+    {
+        ModRow Row(string id, bool on) => new(new ModId(id), id, on, 0, false, true);
+        var rows = new[] { Row("OutfitHair", false), Row("OutfitTop", true), Row("RivalHair", true), Row("SpareHair", true), Row("Framework", true), Row("Dance", true) };
+        var paths = new Dictionary<ModId, HashSet<string>>
+        {
+            [new ModId("OutfitHair")] = [HairFile],
+            [new ModId("OutfitTop")] = [TopFile, BodyFile],
+            [new ModId("RivalHair")] = [HairFile],
+            [new ModId("SpareHair")] = [OtherHairFile],
+            [new ModId("Framework")] = [BodyFile],
+            [new ModId("Dance")] = ["chara/action/emote/dance.tmb"],
+        };
+        var outfit = new Outfit(1, "Look",
+            [new OutfitMod(new ModId("OutfitHair"), "OutfitHair", new Dictionary<string, IReadOnlyList<string>>()),
+             new OutfitMod(new ModId("OutfitTop"), "OutfitTop", new Dictionary<string, IReadOnlyList<string>>())],
+            OutfitPlanner.DefaultScope, null, null, null, DateTimeOffset.Now, DateTimeOffset.Now,
+            Snapshot: new OutfitSnapshot(CaptureMode.CompleteOutfit, LookParts.EnabledMods, null, [], "Self", AppearanceCategory.CompleteAppearance));
+
+        var plan = OutfitPlanner.Plan(outfit, Coll, rows, new Dictionary<ModId, ModSettings>(), _ => ["appearance"], paths);
+
+        var off = plan.Changes.Where(c => c.Kind == ChangeKind.Disable).Select(c => c.Name).ToList();
+        Assert.Equal(["RivalHair"], off);
+        Assert.Contains(plan.Changes, c => c.Name == "OutfitHair" && c.Kind == ChangeKind.Enable);
+        Assert.Contains(plan.Warnings ?? [], w => w.Contains("Framework", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Legacy_snapshot_never_touches_hair()
+    {
+        ModRow Row(string id, bool on) => new(new ModId(id), id, on, 0, false, true);
+        var rows = new[] { Row("OutfitTop", false), Row("RivalHair", true) };
+        var paths = new Dictionary<ModId, HashSet<string>> { [new ModId("OutfitTop")] = [TopFile], [new ModId("RivalHair")] = [HairFile] };
+        var outfit = new Outfit(1, "Old", [new OutfitMod(new ModId("OutfitTop"), "OutfitTop", new Dictionary<string, IReadOnlyList<string>>())],
+            OutfitPlanner.DefaultScope, null, null, null, DateTimeOffset.Now, DateTimeOffset.Now,
+            Snapshot: new OutfitSnapshot(CaptureMode.CompleteOutfit, LookParts.EnabledMods, null, [], "Self"));
+
+        var plan = OutfitPlanner.Plan(outfit, Coll, rows, new Dictionary<ModId, ModSettings>(),
+            id => id == new ModId("RivalHair") ? ["appearance/hair"] : ["clothing"], paths);
+
+        Assert.DoesNotContain(plan.Changes, c => c.Name == "RivalHair");
+    }
+
+    // ───────────── Customize+ / Simple Heels ─────────────
+
+    private sealed class FakeBody : IBodyScaleBridge
+    {
+        public List<string> Applied { get; } = [];
+        public int Clears;
+        public string? Current;
+        public BodyScaleSnapshot? Capture { get; set; }
+        public IntegrationInfo Info => new("Customize+", IsAvailable, "ok", "6.4", [], [], [], null);
+        public bool IsAvailable { get; set; } = true;
+        public event Action? Changed { add { } remove { } }
+        public Task RefreshAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task<(BridgeResult Result, BodyScaleSnapshot? Snapshot)> CaptureAsync(CancellationToken ct = default) => Task.FromResult((BridgeResult.Success, Capture));
+
+        public Task<BridgeResult> ApplyAsync(string bonesJson, CancellationToken ct = default)
+        {
+            Assert.Null(Current); // never stacked: the previous temporary profile is removed first
+            Applied.Add(bonesJson);
+            Current = bonesJson;
+            return Task.FromResult(BridgeResult.Success);
+        }
+
+        public Task<BridgeResult> ClearAsync(CancellationToken ct = default) => Task.FromResult(ClearNow());
+
+        public BridgeResult ClearNow()
+        {
+            Clears++;
+            Current = null;
+            return BridgeResult.Success;
+        }
+
+        public Task<SavedProfileStatus> CompareAsync(BodyScaleSnapshot saved, CancellationToken ct = default) => Task.FromResult(SavedProfileStatus.Same);
+        public void Open() { }
+    }
+
+    private sealed class FakeHeels : IHeelsBridge
+    {
+        public string? Current;
+        public HeelsSnapshot? Capture { get; set; }
+        public IntegrationInfo Info => new("Simple Heels", IsAvailable, "ok", "2.5", [], [], [], null);
+        public bool IsAvailable { get; set; } = true;
+        public event Action? Changed { add { } remove { } }
+        public Task RefreshAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task<(BridgeResult Result, HeelsSnapshot? Snapshot)> CaptureAsync(CancellationToken ct = default) => Task.FromResult((BridgeResult.Success, Capture));
+
+        public Task<BridgeResult> ApplyAsync(string json, CancellationToken ct = default)
+        {
+            Current = json;
+            return Task.FromResult(BridgeResult.Success);
+        }
+
+        public Task<BridgeResult> ClearAsync(CancellationToken ct = default) => Task.FromResult(ClearNow());
+
+        public BridgeResult ClearNow()
+        {
+            Current = null;
+            return BridgeResult.Success;
+        }
+
+        public void Open() { }
+    }
+
+    private static Outfit WithExternal(string name, BodyScaleSnapshot? body, HeelsSnapshot? heels)
+        => new(1, name, [], OutfitPlanner.DefaultScope, null, null, null, DateTimeOffset.Now, DateTimeOffset.Now,
+            Snapshot: new OutfitSnapshot(CaptureMode.CompleteOutfit,
+                (body is null ? LookParts.None : LookParts.BodyScale) | (heels is null ? LookParts.None : LookParts.Heels), null, [], "Self",
+                AppearanceCategory.CompleteAppearance, body, heels));
+
+    private const string Bones = """{"Bones":{"j_kosi":{"Scaling":{"X":1.1}}}}""";
+
+    [Fact]
+    public async Task Body_scaling_and_heels_apply_replace_and_undo_without_stacking()
+    {
+        var body = new FakeBody();
+        var heels = new FakeHeels();
+        using var ext = new ExternalAppearanceService(body, heels);
+        var problems = new List<string>();
+
+        var tall = WithExternal("Tall", ExternalAppearanceService.BodyFromJson(Bones, "Tall", DateTimeOffset.Now),
+            ExternalAppearanceService.HeelsFromJson("""{"DefaultOffset":0.05}""", DateTimeOffset.Now));
+        var before = ext.Remember(tall.Snapshot);
+        await ext.ApplyAsync(tall, problems, Ct);
+        Assert.Equal(Bones, body.Current);
+        Assert.Contains("0.05", heels.Current);
+
+        // A second outfit replaces the first; its saved zero offset is applied as "no offset", not skipped.
+        var flat = WithExternal("Flat", ExternalAppearanceService.BodyFromJson(ExternalAppearanceService.NoBones, null, DateTimeOffset.Now),
+            ExternalAppearanceService.HeelsFromJson("{}", DateTimeOffset.Now));
+        // Captured "nothing" is still captured: it is restored, unlike an outfit that did not save heels at all.
+        Assert.Equal((0f, ExternalCapture.Nothing, true), (flat.Snapshot!.Heels!.Offset, flat.Snapshot.Heels.State, flat.Snapshot.RestoresHeels));
+        await ext.ApplyAsync(flat, problems, Ct);
+        Assert.Equal(ExternalAppearanceService.NoBones, body.Current);
+        Assert.Equal("{}", heels.Current);
+
+        // An outfit that saved neither leaves both as they are.
+        await ext.ApplyAsync(WithExternal("Plain", null, null), problems, Ct);
+        Assert.Equal(ExternalAppearanceService.NoBones, body.Current);
+
+        // Undo of the first apply: nothing was applied before, so Wardrobe's overrides are removed.
+        await ext.RestoreAsync(before, problems, Ct);
+        Assert.Null(body.Current);
+        Assert.Null(heels.Current);
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public async Task Unavailable_plugins_are_reported_not_thrown_and_capture_lists_the_gap()
+    {
+        var body = new FakeBody { IsAvailable = false };
+        using var ext = new ExternalAppearanceService(body, null);
+        var problems = new List<string>();
+        await ext.ApplyAsync(WithExternal("Tall", ExternalAppearanceService.BodyFromJson(Bones, "Tall", DateTimeOffset.Now), null), problems, Ct);
+        Assert.Single(problems);
+        Assert.Empty(body.Applied);
+
+        var c = await ext.CaptureAsync(true, true, Ct);
+        Assert.Null(c.BodyScale);
+        Assert.Null(c.Heels);
+        Assert.Equal(2, c.Gaps.Count);
+    }
+
+    [Fact]
+    public async Task Unloading_removes_wardrobes_overrides()
+    {
+        var body = new FakeBody();
+        var ext = new ExternalAppearanceService(body, null);
+        await ext.ApplyAsync(WithExternal("Tall", ExternalAppearanceService.BodyFromJson(Bones, "Tall", DateTimeOffset.Now), null), [], Ct);
+        ext.Dispose();
+        Assert.Null(body.Current);
+    }
+
+    [Fact]
+    public void Merged_undo_keeps_the_earliest_external_state_per_plugin()
+    {
+        var c = new CollectionInfo(new CollectionId(Guid.NewGuid()), "Self");
+        var first = new UndoRecord("a", c, [], null, DateTimeOffset.Now, External: new ExternalBefore(true, null, false, null));
+        var second = new UndoRecord("b", c, [], null, DateTimeOffset.Now, External: new ExternalBefore(true, Bones, true, "{}"));
+        var merged = UndoRecords.Merge(first, second).External!;
+        Assert.Equal((true, (string?)null, true, (string?)"{}"), (merged.BodyTouched, merged.Body, merged.HeelsTouched, merged.Heels));
+    }
+
+    [Fact]
+    public void Json_helpers_read_bones_and_heels()
+    {
+        Assert.Equal(1, ExternalAppearanceService.BoneCount(Bones));
+        Assert.Equal(0, ExternalAppearanceService.BoneCount("not json"));
+        Assert.Equal(ExternalCapture.Nothing, ExternalAppearanceService.BodyFromJson(ExternalAppearanceService.NoBones, null, DateTimeOffset.Now).State);
+        var h = ExternalAppearanceService.HeelsFromJson("""{"DefaultOffset":0.1,"TempOffset":{"X":0},"EmoteConfigs":[{},{}]}""", DateTimeOffset.Now);
+        Assert.Equal((0.1f, true, 2), (h.Offset, h.HasTemporaryOffset, h.EmoteOffsets));
+        Assert.Equal(ExternalAppearanceService.Hash(Bones), ExternalAppearanceService.Hash(Bones));
+    }
+
+    // ───────────── Glamourer customization merge ─────────────
+
+    [Fact]
+    public void Recapturing_hair_takes_only_the_hair_values()
+    {
+        const string saved = """{"Equipment":{"Body":{"ItemId":5}},"Customize":{"Hairstyle":{"Value":1},"Face":{"Value":2}},"Parameters":{"HairDiffuse":{"Red":0.1}}}""";
+        const string now = """{"Equipment":{"Body":{"ItemId":9}},"Customize":{"Hairstyle":{"Value":7},"Face":{"Value":8}},"Parameters":{"HairDiffuse":{"Red":0.9}}}""";
+        var j = Assert.IsType<JsonObject>(JsonNode.Parse(LookFilter.MergeCustomize(saved, now, AppearanceCategory.Hair)));
+        Assert.Equal(7, (int)j["Customize"]!["Hairstyle"]!["Value"]!);
+        Assert.Equal(2, (int)j["Customize"]!["Face"]!["Value"]!);
+        Assert.Equal(0.9, (double)j["Parameters"]!["HairDiffuse"]!["Red"]!, 3);
+        Assert.Equal(5, (int)j["Equipment"]!["Body"]!["ItemId"]!);
+    }
+
+    // ───────────── Open in Penumbra ─────────────
+
+    private sealed class FakeUi(EngineResult result) : IEngineUi
+    {
+        public List<(ModId, string?)> Opened { get; } = [];
+
+        public Task<EngineResult> OpenModAsync(ModId mod, string? name, CancellationToken ct = default)
+        {
+            Opened.Add((mod, name));
+            return Task.FromResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task Navigation_is_unavailable_without_a_window_and_reports_fallbacks()
+    {
+        var (engine, lib) = await Rig();
+        var nav = new ModNavigationService(engine, lib);
+        Assert.False(nav.IsAvailable);
+        Assert.False(await nav.OpenAsync(new ModId("Hair"), "Hair", Ct));
+        Assert.True(nav.LastFailed);
+
+        var ui = new FakeUi(EngineResult.Fail(EngineStatus.NotFound, "Not found."));
+        engine.UiFacet = ui;
+        engine.Caps = new EngineCapabilitySetBuilder().Supported(EngineCapability.EnumerateMods).Supported(EngineCapability.OpenModInUi).Build();
+        Assert.True(nav.IsAvailable);
+        Assert.False(await nav.OpenAsync(new ModId("Hair"), "Old name", Ct));
+        Assert.Equal((new ModId("Hair"), (string?)"Hair"), ui.Opened.Single()); // the current library name wins over the saved one
+        Assert.Contains("mod list", nav.LastMessage, StringComparison.Ordinal);
+    }
+
+    // ───────────── collection assignment watch ─────────────
+
+    [Fact]
+    public async Task A_changed_collection_assignment_is_noticed()
+    {
+        var (engine, lib) = await Rig("Hair");
+        using var sync = new LibrarySyncService(engine, lib, new LibraryIndexer(engine, new RecordingStore()), TimeSpan.FromMilliseconds(1));
+        await sync.FullSyncAsync(Ct);
+        Assert.False(await sync.CheckCollectionAsync(Ct));
+        engine.LocalCollection = new CollectionInfo(new CollectionId(Guid.NewGuid()), "Other");
+        Assert.True(await sync.CheckCollectionAsync(Ct));
+    }
+}

@@ -6,7 +6,9 @@ namespace Wardrobe.Contracts.Outfits;
 /// A mod in an outfit and the options chosen for it (group → selected options) when the outfit was saved.
 /// <see cref="Priority"/> is the mod's Penumbra priority at that time (null for outfits saved before snapshots).
 /// </summary>
-public sealed record OutfitMod(ModId Mod, string Name, IReadOnlyDictionary<string, IReadOnlyList<string>> Options, int? Priority = null);
+public sealed record OutfitMod(ModId Mod, string Name, IReadOnlyDictionary<string, IReadOnlyList<string>> Options, int? Priority = null,
+    // What the mod contributes to a complete appearance snapshot; null for mods saved before those (clothing-only looks).
+    ModAppearance? Appearance = null);
 
 /// <summary>What a saved look was captured as.</summary>
 public enum CaptureMode
@@ -34,9 +36,16 @@ public enum LookParts
     ModPriorities = 32,
     ModOptions = 64,
     ChangedItems = 128,
+
+    /// <summary>Customize+ body scaling (skeleton transforms).</summary>
+    BodyScale = 256,
+
+    /// <summary>Simple Heels offsets.</summary>
+    Heels = 512,
     Glamourer = Equipment | Customization | Dyes | AdvancedDyes,
     Mods = EnabledMods | ModPriorities | ModOptions | ChangedItems,
-    All = Glamourer | Mods,
+    External = BodyScale | Heels,
+    All = Glamourer | Mods | External,
 }
 
 /// <summary>
@@ -44,9 +53,22 @@ public enum LookParts
 /// for the local player (unfiltered; <see cref="Parts"/> decides what is applied). <see cref="ChangedItems"/> are the game items the
 /// outfit's mods change, kept for display and search.
 /// </summary>
-public sealed record OutfitSnapshot(CaptureMode Mode, LookParts Parts, string? GlamourerState, IReadOnlyList<string> ChangedItems, string? CollectionName)
+public sealed record OutfitSnapshot(CaptureMode Mode, LookParts Parts, string? GlamourerState, IReadOnlyList<string> ChangedItems, string? CollectionName,
+    // The appearance parts this snapshot captured; null = a snapshot from before complete appearance capture (clothing and accessories only).
+    AppearanceCategory? Categories = null,
+    BodyScaleSnapshot? BodyScale = null,
+    HeelsSnapshot? Heels = null,
+    // What could not be captured (e.g. "Customize+ not available"), shown on the outfit so it never claims to be complete.
+    IReadOnlyList<string>? Gaps = null)
 {
     public bool HasGlamourer => GlamourerState is not null && (Parts & LookParts.Glamourer) != 0;
+
+    /// <summary>Saved before complete appearance capture: only the clothing and accessory mods were picked.</summary>
+    public bool IsLegacy => Categories is null;
+
+    public bool RestoresBodyScale => BodyScale is not null && (Parts & LookParts.BodyScale) != 0;
+
+    public bool RestoresHeels => Heels is not null && (Parts & LookParts.Heels) != 0;
 }
 
 /// <summary>
