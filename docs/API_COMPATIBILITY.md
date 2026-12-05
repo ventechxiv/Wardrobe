@@ -108,6 +108,10 @@ Dalamud `FileDialogManager.OpenFileDialog(title, filters, Action<bool, List<stri
 
 Dalamud `IPlayerState` (`IsLoaded`, `ContentId`, `CharacterName`, `HomeWorld.ValueNullable?.Name`; Dalamud.xml, API 15) identifies the logged-in character for profiles, read on the framework thread.
 
+Job automation (2026-12-05):
+- `StateFinalized` (label `Glamourer.StateFinalized`, `StateFinalized.Subscriber(pi, Action<nint, StateFinalizationType>)`, 2.8.2 package): Wardrobe only listens for `ReapplyAutomation` / `RevertAutomation` on the local player's address (`IObjectTable.LocalPlayer.Address`) to say that Glamourer's automation changed the look after Wardrobe's. It never reacts by re-applying.
+- Glamourer's automation sets are **not** available over IPC. Wardrobe reads `pluginConfigs/Glamourer/automation.json` read-only (shared read, cached by write time) to warn about overlapping job sets; it never writes or changes Glamourer's automation. Shape checked on the user's file: `{Version, Data:[{Name, Enabled, Priority, Identifier{Type, PlayerName, HomeWorld}, Designs[{Design, Type, Conditions{JobGroup}}]}]}`; `JobGroup` is a ClassJobCategory row (a design without it counts as row 1, all classes). Rows are mapped to jobs through `ClassJobCategory`'s per-job bool columns (named after the job abbreviations in Lumina).
+
 No preview-without-changing-live-state API exists. "Preview" in Wardrobe therefore means
 apply-then-revert, and the UI must say so.
 
@@ -116,6 +120,8 @@ apply-then-revert, and the UI must say so.
 (`GetFile(string)` → `FileResource.Data` and `FileExists(string)` for the game's own files, both in Dalamud.xml of 15.0.4.1, used by item reassignment)
 (Lumina sheets), `ITextureProvider`, `IObjectTable`, `IClientState`, `IPluginLog`,
 `ICommandManager`, `INotificationManager`, `IGameInteropProvider` + `ISigScanner` (native engine research only).
+
+Job automation (Dalamud.xml, API 15, checked 2026-12-05): `IClientState.ClassJobChanged` (`Action<uint>`), `Login`, `TerritoryChanged` (`Action<uint>`), `IsLoggedIn`, `IsGPosing`; `ICondition[ConditionFlag]` with `InCombat`, `BetweenAreas`, `BetweenAreas51`, `OccupiedInCutSceneEvent`, `WatchingCutscene`, `WatchingCutscene78`, `LoggingOut`; `IPlayerState.IsLoaded`, `ClassJob` (RowRef), `CharacterName`, `HomeWorld`; `IObjectTable.LocalPlayer`; `IFramework.Update` (state is read there and cached; automation runs off the framework thread). Job icons: `ITextureProvider.GetFromGameIcon(new GameIconLookup(62100 + ClassJob id))` (icons checked to exist in the game files). ClassJob sheet members used: `Abbreviation`, `Name`, `Role` (1 tank, 2 melee, 3 ranged, 4 healer), `ClassJobCategory` (30 DoW, 31 DoM, 32 DoL, 33 DoH), `JobIndex` (0 = base class), `IsLimitedJob`, `UIPriority`.
 
 ## Game data (Lumina, bundled with Dalamud) — verified 2026-12-01
 

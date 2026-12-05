@@ -13,7 +13,7 @@ namespace Wardrobe.Integrations.Glamourer;
 /// Glamourer over its IPC (Glamourer.Api 2.8.2, MIT; signatures in docs/API_COMPATIBILITY.md). Local player only
 /// (object index 0), no lock key. Every call runs on the framework thread and never throws to the caller.
 /// </summary>
-public sealed class GlamourerBridge : IGlamourerBridge
+public sealed class GlamourerBridge : IGlamourerBridge, IDisposable
 {
     /// <summary>Once | Equipment | Customization: apply without forcing automation and without locking the state.</summary>
     private const ApplyFlag NoLock = ApplyFlag.Once | ApplyFlag.Equipment | ApplyFlag.Customization;
@@ -29,8 +29,10 @@ public sealed class GlamourerBridge : IGlamourerBridge
     private readonly SetItem setItem;
     private readonly GetDesignJObject getDesignJson;
     private readonly GetState getStateJson;
+    private readonly IObjectTable objects;
+    private readonly IDisposable finalized;
 
-    public GlamourerBridge(IDalamudPluginInterface pi, IGameThreadDispatcher game, IPluginLog log)
+    public GlamourerBridge(IDalamudPluginInterface pi, IGameThreadDispatcher game, IPluginLog log, IObjectTable objects)
     {
         this.pi = pi;
         this.game = game;
@@ -43,10 +45,33 @@ public sealed class GlamourerBridge : IGlamourerBridge
         setItem = new SetItem(pi);
         getDesignJson = new GetDesignJObject(pi);
         getStateJson = new GetState(pi);
+        this.objects = objects;
+        // Glamourer.Api 2.8.2: StateFinalized.Subscriber(pi, Action<nint, StateFinalizationType>) → EventSubscriber (disposable).
+        finalized = StateFinalized.Subscriber(pi, OnStateFinalized);
     }
 
     public bool IsAvailable { get; private set; }
     public string Status { get; private set; } = "Not checked yet.";
+
+    public event Action? AutomationReapplied;
+
+    /// <summary>Raised on the framework thread by Glamourer. Only its automation re-applying or reverting the local player counts.</summary>
+    private void OnStateFinalized(nint address, StateFinalizationType type)
+    {
+        if (type is not (StateFinalizationType.ReapplyAutomation or StateFinalizationType.RevertAutomation))
+            return;
+        try
+        {
+            if (address != nint.Zero && objects.LocalPlayer is { } me && me.Address == address)
+                AutomationReapplied?.Invoke();
+        }
+        catch (Exception e)
+        {
+            log.Warning(e, "Handling Glamourer's StateFinalized failed.");
+        }
+    }
+
+    public void Dispose() => finalized.Dispose();
 
     public async Task RefreshAsync(CancellationToken ct = default)
     {

@@ -10,6 +10,8 @@ using Wardrobe.Contracts.Engine;
 using Wardrobe.Contracts.Imports;
 using Wardrobe.Contracts.Outfits;
 using Wardrobe.Contracts.Profiles;
+using Wardrobe.Contracts.Automation;
+using Wardrobe.Core.Automation;
 using Wardrobe.Core.Outfits;
 using Wardrobe.Core.Profiles;
 
@@ -17,13 +19,16 @@ namespace Wardrobe.UI;
 
 /// <summary>
 /// Outfits as a visual lookbook: every saved outfit of the current profile is a card with its screenshot, name, and its own
-/// Wear This / Edit / Delete buttons, in a grid that reflows with the window. Details live in the editor (Save Outfit window),
+/// Wear This / Automate / Edit / Delete buttons, in a grid that reflows with the window. Details live in the editor (Save Outfit window),
 /// Glamourer designs in the Import Glamourer Designs window. Wear This applies at once unless something needs the user's
 /// attention (missing mods, profile/body warnings, a snapshot that switches mods off, Glamourer missing); Undo reverts the last one.
 /// </summary>
 public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer, ProfileService profiles, SaveOutfitWindow saveWindow,
-    ImportDesignsWindow importWindow, OutfitImages images, ITextureProvider textures, ISettingsStore settings)
+    ImportDesignsWindow importWindow, OutfitImages images, ITextureProvider textures, ISettingsStore settings, AutomationService automation,
+    AutomateOutfitWindow automateWindow, AutomationWindow automationWindow, IJobCatalog jobCatalog)
 {
+    private static readonly Vector4 Bolt = new(1f, 0.85f, 0.35f, 1f);
+
     public const string SettingsKey = "ui.outfits";
     private const string ProfilePopup = "Character profile###wardrobeProfile";
     private const string ApplyPopup = "Wear outfit###wardrobeApplyOutfit";
@@ -63,6 +68,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
     private string? message;
     private bool messageIsError;
     private bool loaded;
+    private bool pillHovered;
 
     private IReadOnlySet<long> applied = new HashSet<long>();
     private Task<IReadOnlySet<long>>? appliedCheck;
@@ -181,6 +187,8 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         ImGui.SameLine();
         if (ImGui.Button("Import Glamourer Designs…"))
             importWindow.Open();
+        ImGui.SameLine();
+        DrawAutomationButton();
         if (outfits.LastApply is { } undo)
         {
             ImGui.SameLine();
@@ -257,6 +265,55 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
             ImGui.TextColored(Warn, $"Glamourer: {glamourer.Status}");
         if (!outfits.CanApply)
             ImGui.TextColored(Warn, "Penumbra is not available: outfits can be viewed but not worn.");
+    }
+
+    private void DrawAutomationButton()
+    {
+        var s = automation.Settings;
+        var state = !s.Enabled ? "off" : s.Paused ? "paused" : automation.ManualOutfitId is not null ? "manual" : "on";
+        ImGui.PushStyleColor(ImGuiCol.Text, state == "on" && automation.Rules.Any(r => r.Enabled) ? Bolt : Dim);
+        ImGui.PushFont(UiBuilder.IconFont);
+        var clicked = ImGui.Button(FontAwesomeIcon.Bolt.ToIconString() + "##automation");
+        ImGui.PopFont();
+        ImGui.PopStyleColor();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip(state switch
+            {
+                "off" => "Outfit automation is off. Click to manage job assignments.",
+                "paused" => "Outfit automation is paused. Click to manage job assignments.",
+                _ => "Outfit automation: which outfit each job puts on.",
+            });
+        if (clicked)
+            automationWindow.Open();
+
+        if (state is "paused" or "manual")
+        {
+            ImGui.SameLine();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(Warn, state == "paused" ? "Automation paused" : "Manual outfit");
+            if (state == "manual" && ImGui.IsItemHovered())
+                ImGui.SetTooltip("You wore an outfit by hand. Automation leaves it until your next job change.");
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Resume"))
+                Run(ResumeAutomationAsync(), "Automation resumed");
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Wear the outfit assigned to your current job now and let automation continue.");
+        }
+
+        if (automation.Status is { IsError: true } st && DateTimeOffset.Now - st.At < TimeSpan.FromMinutes(2))
+        {
+            ImGui.SameLine();
+            ImGui.TextColored(Bad, "Automation problem");
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip(st.Text);
+        }
+    }
+
+    private async Task ResumeAutomationAsync()
+    {
+        if (automation.Settings.Paused)
+            await automation.SaveSettingsAsync(automation.Settings with { Paused = false }).ConfigureAwait(false);
+        automation.Resume();
     }
 
     private static string SortName(OutfitSort s) => s switch
@@ -366,11 +423,15 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
             ImGui.SetTooltip(o.Favourite ? "Favourite (click to remove)" : "Add to favourites");
         if (ImGui.IsItemClicked())
             Run(outfits.SetFavouriteAsync(o.Id, !o.Favourite), null);
+        pillHovered = false;
+        var badgeTop = pad;
+        if (automation.RulesFor(o.Id) is { Count: > 0 } rules)
+            badgeTop = DrawAutomationPill(draw, rules, imageMin, width, pad, rounding);
         if (isApplied)
         {
             const string label = "Applied";
             var ls = ImGui.CalcTextSize(label);
-            var max = imageMin + new Vector2(width - pad, pad + ls.Y + pad * 0.6f);
+            var max = imageMin + new Vector2(width - pad, badgeTop + ls.Y + pad * 0.6f);
             var min = max - new Vector2(ls.X + pad * 2, ls.Y + pad * 0.6f);
             draw.AddRectFilled(min, max, ImGui.GetColorU32(new Vector4(0.12f, 0.35f, 0.2f, 0.9f)), rounding);
             draw.AddText(min + new Vector2(pad, pad * 0.3f), ImGui.GetColorU32(new Vector4(0.75f, 1f, 0.8f, 1f)), label);
@@ -397,8 +458,11 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         ImGui.PopStyleColor(2);
         if (busy)
             ImGui.EndDisabled();
-        var half = (inner - ImGui.GetStyle().ItemSpacing.X) / 2;
         ImGui.SetCursorScreenPos(new Vector2(pos.X + pad, ImGui.GetCursorScreenPos().Y));
+        var boltWidth = ImGui.GetFrameHeight() * 1.4f;
+        AutomateButton(o, boltWidth);
+        ImGui.SameLine();
+        var half = (inner - boltWidth - ImGui.GetStyle().ItemSpacing.X * 2) / 2;
         if (ImGui.Button("Edit", new Vector2(half, 0)))
             saveWindow.Open(o);
         ImGui.SameLine();
@@ -406,11 +470,65 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
             pendingDelete = o.Id;
 
         // Hover on the picture (not on a button or the star): a short summary; details are in Edit.
-        if (!ImGui.IsAnyItemHovered() && ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(imageMin, imageMin + imageSize))
+        if (!pillHovered && !ImGui.IsAnyItemHovered() && ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(imageMin, imageMin + imageSize))
             ImGui.SetTooltip(Summary(o, isApplied));
 
         ImGui.PopID();
     }
+
+    /// <summary>The lightning-bolt Automate button; lit when the outfit has an enabled job rule.</summary>
+    private void AutomateButton(Outfit o, float width)
+    {
+        var rules = automation.RulesFor(o.Id);
+        var lit = rules.Any(r => r.Enabled);
+        ImGui.PushStyleColor(ImGuiCol.Text, lit ? Bolt : new Vector4(1, 1, 1, 1));
+        ImGui.PushFont(UiBuilder.IconFont);
+        var clicked = ImGui.Button(FontAwesomeIcon.Bolt.ToIconString() + "##automate", new Vector2(width, 0));
+        ImGui.PopFont();
+        ImGui.PopStyleColor();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip(rules.Count == 0 ? "Automate: wear this outfit when you switch to chosen jobs" : $"Automate ({AutomationText(rules)})");
+        if (clicked)
+            automateWindow.Open(o);
+    }
+
+    /// <summary>"⚡ BLM" in the picture's top-right corner; dimmed when every rule is off. Returns where the next badge goes.</summary>
+    private float DrawAutomationPill(ImDrawListPtr draw, IReadOnlyList<AutomationRule> rules, Vector2 imageMin, float width, float pad, float rounding)
+    {
+        var on = rules.Any(r => r.Enabled);
+        var jobsText = Jobs.Describe(rules.Where(r => r.Enabled || !on).SelectMany(r => r.JobIds), jobCatalog.Jobs, 2);
+        ImGui.PushFont(UiBuilder.IconFont);
+        var bolt = FontAwesomeIcon.Bolt.ToIconString();
+        var bs = ImGui.CalcTextSize(bolt);
+        ImGui.PopFont();
+        var text = Fit(jobsText, MathF.Max(20, width * 0.6f));
+        var ts = ImGui.CalcTextSize(text);
+        var h = MathF.Max(bs.Y, ts.Y) + pad * 0.6f;
+        var max = imageMin + new Vector2(width - pad, pad + h);
+        var min = max - new Vector2(bs.X + ts.X + pad * 2.5f, h);
+        draw.AddRectFilled(min, max, ImGui.GetColorU32(on ? new Vector4(0.35f, 0.28f, 0.05f, 0.9f) : new Vector4(0.15f, 0.15f, 0.15f, 0.85f)), rounding);
+        var fg = ImGui.GetColorU32(on ? Bolt : Dim);
+        ImGui.PushFont(UiBuilder.IconFont);
+        draw.AddText(min + new Vector2(pad, (h - bs.Y) / 2), fg, bolt);
+        ImGui.PopFont();
+        draw.AddText(min + new Vector2(pad * 1.5f + bs.X, (h - ts.Y) / 2), fg, text);
+        if (ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(min, max))
+        {
+            pillHovered = true;
+            ImGui.SetTooltip(AutomationTooltip(rules));
+        }
+        return pad + h + pad * 0.5f;
+    }
+
+    private string AutomationText(IReadOnlyList<AutomationRule> rules) => Jobs.Describe(rules.SelectMany(r => r.JobIds), jobCatalog.Jobs, 3);
+
+    private string AutomationTooltip(IReadOnlyList<AutomationRule> rules)
+        => string.Join("\n", rules.Select(r =>
+        {
+            var who = r.ProfileId is { } id ? profiles.Profiles.FirstOrDefault(p => p.Id == id)?.Name ?? "(deleted profile)" : "Every character";
+            var names = r.JobIds.Select(automation.JobName);
+            return $"{(r.Enabled ? "Automation" : "Automation (off)")} for {who}:\n  {string.Join(", ", names)}";
+        }));
 
     /// <summary>Draws a picture in the box keeping its shape: Fit shows all of it (letterboxed), Fill covers the box (centre crop).</summary>
     private static void DrawPicture(ImDrawListPtr draw, IDalamudTextureWrap tex, Vector2 min, Vector2 box, bool fill, float rounding)
@@ -521,11 +639,21 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
             if (busy)
                 ImGui.EndDisabled();
             ImGui.SameLine();
+            AutomateButton(o, ImGui.GetFrameHeight() * 1.4f);
+            ImGui.SameLine();
             if (ImGui.Button("Edit"))
                 saveWindow.Open(o);
             ImGui.SameLine();
             if (ImGui.Button("Delete"))
                 pendingDelete = o.Id;
+            if (automation.RulesFor(o.Id) is { Count: > 0 } rules)
+            {
+                ImGui.SetCursorPosX(ImGui.GetCursorPosX() + thumb.X + ImGui.GetStyle().ItemSpacing.X);
+                ImGui.TextColored(rules.Any(r => r.Enabled) ? Bolt : Dim, $"Automation: {AutomationText(rules)}{(rules.Any(r => r.Enabled) ? "" : " (off)")}");
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip(AutomationTooltip(rules));
+            }
+
             ImGui.Separator();
             ImGui.PopID();
         }
@@ -568,6 +696,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
             }
 
             var outcome = await outfits.ApplyAsync(plan, new HashSet<ModId>()).ConfigureAwait(false);
+            automation.NoteManualWear(o.Id);
             Report(outcome, $"Wearing \"{o.Name}\"");
         }
         catch (Exception ex)
@@ -771,7 +900,8 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         {
             var keep = keepEnabled.ToHashSet();
             var name = plan.Outfit.Name;
-            Run(outfits.ApplyAsync(plan, keep).ContinueWith(t => { Report(t.Result, $"Wearing \"{name}\""); RecheckApplied(); },
+            var id = plan.Outfit.Id;
+            Run(outfits.ApplyAsync(plan, keep).ContinueWith(t => { automation.NoteManualWear(id); Report(t.Result, $"Wearing \"{name}\""); RecheckApplied(); },
                 TaskContinuationOptions.OnlyOnRanToCompletion), null);
             pendingPlan = null;
             ImGui.CloseCurrentPopup();
@@ -797,14 +927,13 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         ImGui.TextUnformatted($"Delete the outfit \"{o?.Name}\"?");
         ImGui.TextColored(Dim, "Only the outfit (and Wardrobe's copy of its picture) is deleted.");
         ImGui.TextColored(Dim, "No mod is uninstalled, no Glamourer design is deleted, and your current appearance does not change.");
+        if (o is not null && automation.RulesFor(o.Id) is { Count: > 0 } rules)
+            ImGui.TextColored(Warn, $"Its automation ({AutomationText(rules)}) is removed too; those jobs will no longer change your outfit.");
+        if (automation.Settings.DefaultOutfitId == o?.Id && o is not null)
+            ImGui.TextColored(Warn, "It is the default outfit for jobs without an assignment; that setting goes back to \"Keep what I am wearing\".");
         if (ImGui.Button("Delete") && o is not null)
         {
-            var picture = o.ImageFile;
-            Run(outfits.DeleteAsync(o.Id).ContinueWith(_ =>
-            {
-                if (picture is not null && outfits.Outfits.All(x => x.ImageFile != picture))
-                    images.Delete(picture);
-            }), "Outfit deleted");
+            Run(DeleteOutfitAsync(o.Id, o.ImageFile), "Outfit deleted");
             pendingDelete = null;
             ImGui.CloseCurrentPopup();
         }
@@ -817,6 +946,15 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         }
 
         ImGui.EndPopup();
+    }
+
+    /// <summary>Removes the outfit's automation first (so no rule points at a missing outfit), then the outfit and its unused picture.</summary>
+    private async Task DeleteOutfitAsync(long id, string? picture)
+    {
+        await automation.RemoveForOutfitAsync(id).ConfigureAwait(false);
+        await outfits.DeleteAsync(id).ConfigureAwait(false);
+        if (picture is not null && outfits.Outfits.All(x => x.ImageFile != picture))
+            images.Delete(picture);
     }
 
     private void Report(ApplyOutcome r, string what)

@@ -1,5 +1,46 @@
 # Progress
 
+## 2026-12-05 — Job-based outfit automation
+
+### Done
+- Rules (`AutomationRule`, schema v15 `outfit_automation`): outfit id (stable across renames), profile (or every character), trigger
+  (only `Job` for now; the enum leaves room for zones, gearsets and others), job ids, enabled, apply on login, defer in combat, respect manual
+  outfits, priority (stored, not used yet). Global settings (`automation.settings`): on/off, paused, fallback (keep current — default —,
+  default outfit, restore the look from before automation) and the default outfit.
+- Jobs come from the game's ClassJob sheet (`DalamudJobCatalog`), grouped by `JobGroups.Classify` into tanks, healers, melee, physical
+  and magical ranged, limited, crafters, gatherers and base classes, with the game's job icons.
+- Detection (`DalamudGameState`): `ClassJobChanged`, `Login`, `TerritoryChanged` events; logged in / loading / zoning / cutscene / gpose /
+  combat read from Dalamud each frame and cached; events only on change. No per-frame applying: a request is made on a job change, login,
+  Resume or (for rules that don't respect manual outfits) a zone change, and retried on state changes and about once a second while waiting.
+- `AutomationService` (Core): one waiting request, newest wins; the same job reported twice is ignored; a request whose job is no longer
+  current is dropped. It waits while not logged in, loading, zoning, in a cutscene, in combat (if the rule says so), while Penumbra is
+  unavailable or another outfit is being applied, and up to 30 s for Glamourer after login. Wearing goes through `OutfitService` exactly like
+  Wear This (plan, Smart Priority, Glamourer look, Undo). Outfits that need attention (missing mods, warnings, a snapshot that switches mods
+  off) are not applied; the reason is shown and notified. Real gear and gearsets are never touched.
+- Conflicts: a job has one enabled rule per profile. Saving asks "<Job> is currently assigned to <outfit>. Replace with <outfit>?"
+  (Replace Assignment / Cancel); replacing takes only those jobs from the other rule (removing it when empty). Profile rules win over
+  rules for every character; rules for another profile never fire.
+- Manual Wear This (card, list or confirmation) wins until the next job change; Resume Automation and a global Pause are in the toolbar
+  and the Automation Rules window.
+- Glamourer overlap: enabled sets in Glamourer's automation.json (read only) for this character that cover the chosen jobs are listed in
+  both windows. Glamourer re-applying its automation after Wardrobe's outfit (`StateFinalized`) is reported once and never fought.
+- UI: bolt button on every card (Wear This, then bolt / Edit / Delete), job pill in the picture's top-right corner (dimmed when the rule is
+  off, full list on hover), the Outfit Automation window (picture, enable, profile, job chips with icons per group, Select all / Clear all,
+  the three behaviour options, assigned jobs, Glamourer warnings, Save / Remove / Cancel) and the Automation Rules window (global on/off,
+  pause, Resume, fallback, status, profile and role filters, table of job icon, job, outfit picture and name, profile, on, Edit, Remove).
+  Deleting an outfit warns and removes its rules first.
+- Tests: 382 total (377 run, 5 opt-in skipped), all passing. New: job switch, several jobs per rule, unassigned job, duplicate job event,
+  rapid switching while loading (newest wins), combat deferral, login with/without apply-on-login, missing mods (not applied, error shown),
+  manual outfit and zone changes, Resume and pause, conflicts and replace, profile isolation, disabled rules, both fallbacks, deleting an
+  outfit, settings reload, Glamourer overlap and no fighting, job grouping and descriptions, the automation.json reader, the store round trip.
+
+### Not verified in game yet
+- [ ] Switching jobs (and gearsets) wears the outfit; `ClassJobChanged` fires once per change.
+- [ ] Login: the outfit for the login job is worn once the character has loaded and Glamourer is up.
+- [ ] Combat deferral, zoning and cutscenes hold the change until they end.
+- [ ] Job icons, chips and the job pill at different UI scales; both automation windows.
+- [ ] The warning when the user's Glamourer job automation re-applies its design after Wardrobe's outfit.
+
 ## 2026-12-05 — Outfit gallery replaces the outfit list
 
 ### Done

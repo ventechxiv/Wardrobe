@@ -48,6 +48,7 @@ v12 `item_reassignments` (mod folder + name, the mod definition's fingerprint, s
 
 v13 `outfit_snapshots`: `outfits.category`, `outfits.tags_json` (JSON array), `outfits.image_file` (file name in `<config>/outfit-images`), `outfits.snapshot_json` (capture mode and included parts by name, Glamourer state JSON, changed item names, collection name), `outfit_mods.priority` (nullable). All nullable, so outfits from before v13 load unchanged. User data: written only by Save Outfit / Edit.
 v14 `outfit_favourites`: `outfits.favourite` (0/1, default 0), the star on a gallery card.
+v15 `outfit_automation` (id, outfit_id, profile_id NULL = every character, trigger 0 = job, jobs_json = sorted ClassJob ids, enabled, apply_on_login, defer_combat, respect_manual, priority (kept for later conditional rules), created_at, updated_at) + index on outfit_id. User data: written only by the Automate window and the Automation Rules window; rules point at outfits by id, and deleting an outfit removes its rules first.
 
 Indexes: `mod_files(game_path)`, `affected_items(item_kind, item_id)`, `mod_categories(category_id)`,
 `mods(content_hash)`.

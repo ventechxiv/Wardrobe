@@ -145,6 +145,9 @@ public interface IGlamourerBridge
     /// <summary>Human-readable status, e.g. "Connected (API 1.7)" or why it is unavailable.</summary>
     string Status { get; }
 
+    /// <summary>Glamourer's own automation re-applied or reverted the local player's look (Glamourer's StateFinalized event).</summary>
+    event Action? AutomationReapplied;
+
     Task RefreshAsync(CancellationToken ct = default);
 
     Task<IReadOnlyList<GlamourerDesign>> GetDesignsAsync(CancellationToken ct = default);

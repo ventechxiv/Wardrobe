@@ -65,6 +65,9 @@ public sealed class OutfitTests
             return Task.FromResult(BridgeResult.Success);
         }
 
+        public event Action? AutomationReapplied;
+        public void RaiseAutomation() => AutomationReapplied?.Invoke();
+
         public string StateJson = """{"FileVersion":1,"Equipment":{"Body":{"ItemId":5,"Stain":1,"Stain2":0,"Apply":true,"ApplyStain":true}},"Customize":{"Race":{"Value":1,"Apply":true}}}""";
 
         public Task<(BridgeResult Result, string? Json)> GetPlayerStateJsonAsync(CancellationToken ct = default)

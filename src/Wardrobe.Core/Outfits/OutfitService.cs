@@ -574,6 +574,18 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
     {
         if (LastApply is not { } undo)
             return new ApplyOutcome(0, ["Nothing to undo."]);
+        var outcome = await RestoreAsync(undo, ct).ConfigureAwait(false);
+        if (ReferenceEquals(LastApply, undo))
+            LastApply = null;
+        return outcome;
+    }
+
+    /// <summary>
+    /// Puts back what a record says was there before (mods, options, priorities, Smart Priority changes, Glamourer look). Used by Undo
+    /// and by automation's "restore the look from before automation" fallback.
+    /// </summary>
+    public async Task<ApplyOutcome> RestoreAsync(UndoRecord undo, CancellationToken ct = default)
+    {
         IsBusy = true;
         var problems = new List<string>();
         var restored = 0;
@@ -619,7 +631,6 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
             }
 
             await RedrawAsync(problems, ct).ConfigureAwait(false);
-            LastApply = null;
             _ = library.RefreshAsync(ct);
             return new ApplyOutcome(restored, problems);
         }
@@ -639,4 +650,27 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
     }
 
     private IEnumerable<string> Primary(ModId mod) => categories.PrimaryFor(mod).Select(c => c.CategoryKey);
+}
+
+public static class UndoRecords
+{
+    /// <summary>
+    /// One record that restores what was there before both: for each mod the earlier saved state wins, the earlier Glamourer look wins,
+    /// and Smart Priority changes are kept in order. Used to remember the look from before automation started changing it.
+    /// </summary>
+    public static UndoRecord Merge(UndoRecord earlier, UndoRecord later)
+    {
+        var before = earlier.Before.ToList();
+        before.AddRange(later.Before.Where(b => before.All(e => e.Mod != b.Mod)));
+        var priorities = (earlier.PrioritiesBefore ?? []).ToList();
+        priorities.AddRange((later.PrioritiesBefore ?? []).Where(p => priorities.All(e => e.Mod != p.Mod)));
+        return earlier with
+        {
+            OutfitName = "the look from before automation",
+            Before = before,
+            GlamourerState = earlier.GlamourerState ?? later.GlamourerState,
+            PriorityTransactions = [.. earlier.PriorityTransactions ?? [], .. later.PriorityTransactions ?? []],
+            PrioritiesBefore = priorities,
+        };
+    }
 }

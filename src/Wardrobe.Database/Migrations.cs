@@ -354,5 +354,24 @@ public static class Migrations
             -- Gallery favourites (the star on an outfit card).
             ALTER TABLE outfits ADD COLUMN favourite INTEGER NOT NULL DEFAULT 0;
             """),
+        new(15, "outfit_automation", """
+            -- Outfit automation rules: wear an outfit when switching to one of the listed jobs. outfit_id points at outfits.id (renaming is safe);
+            -- profile_id null = every character. trigger: 0 = job (others later). jobs_json: JSON array of ClassJob ids.
+            CREATE TABLE outfit_automation (
+                id             INTEGER PRIMARY KEY,
+                outfit_id      INTEGER NOT NULL,
+                profile_id     INTEGER NULL,
+                trigger        INTEGER NOT NULL DEFAULT 0,
+                jobs_json      TEXT NOT NULL,
+                enabled        INTEGER NOT NULL DEFAULT 1,
+                apply_on_login INTEGER NOT NULL DEFAULT 1,
+                defer_combat   INTEGER NOT NULL DEFAULT 1,
+                respect_manual INTEGER NOT NULL DEFAULT 1,
+                priority       INTEGER NOT NULL DEFAULT 0,
+                created_at     TEXT NOT NULL,
+                updated_at     TEXT NOT NULL
+            );
+            CREATE INDEX ix_outfit_automation_outfit ON outfit_automation(outfit_id);
+            """),
     ];
 }

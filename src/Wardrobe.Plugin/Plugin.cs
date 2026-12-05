@@ -23,6 +23,8 @@ using Wardrobe.Core.Reassignment;
 using Wardrobe.Contracts.Reassignment;
 using Wardrobe.Contracts.Priority;
 using Wardrobe.Contracts.Imports;
+using Wardrobe.Contracts.Automation;
+using Wardrobe.Core.Automation;
 using Wardrobe.Database;
 using Wardrobe.Engine.Penumbra;
 using Wardrobe.UI;
@@ -39,7 +41,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly WindowSystem windows = new("Wardrobe");
     private readonly MainWindow mainWindow;
 
-    public Plugin(IDalamudPluginInterface pi, ICommandManager commands, IFramework framework, IDataManager dataManager, INotificationManager notifications, ITextureProvider textures, IPlayerState playerState, IPluginLog log)
+    public Plugin(IDalamudPluginInterface pi, ICommandManager commands, IFramework framework, IDataManager dataManager, INotificationManager notifications, ITextureProvider textures, IPlayerState playerState, IPluginLog log,
+        IClientState clientState, ICondition condition, IObjectTable objectTable)
     {
         this.pi = pi;
         this.commands = commands;
@@ -102,11 +105,24 @@ public sealed class Plugin : IDalamudPlugin
             .AddSingleton<IProfileStore, SqliteProfileStore>()
             .AddSingleton<ICurrentCharacterSource>(sp => new DalamudCurrentCharacter(playerState, sp.GetRequiredService<IGameThreadDispatcher>()))
             .AddSingleton<ProfileService>()
+            .AddSingleton(objectTable)
             .AddSingleton<IGlamourerBridge, GlamourerBridge>()
             .AddSingleton<OutfitService>()
             .AddSingleton(_ => new OutfitImages(Path.Combine(pi.ConfigDirectory.FullName, "outfit-images")))
             .AddSingleton<SaveOutfitWindow>()
             .AddSingleton<ImportDesignsWindow>()
+            .AddSingleton<IAutomationStore, SqliteAutomationStore>()
+            .AddSingleton<IJobCatalog>(_ => new DalamudJobCatalog(dataManager))
+            .AddSingleton<IGameStateSource>(_ => new DalamudGameState(clientState, condition, playerState, objectTable, framework))
+            .AddSingleton<IGlamourerAutomationSource>(_ => new GlamourerAutomationFile(pi))
+            .AddSingleton(sp => new AutomationService(sp.GetRequiredService<IAutomationStore>(), sp.GetRequiredService<ISettingsStore>(),
+                sp.GetRequiredService<OutfitService>(), sp.GetRequiredService<ProfileService>(), sp.GetRequiredService<IGameStateSource>(),
+                sp.GetRequiredService<IJobCatalog>(), sp.GetRequiredService<IGlamourerBridge>(), sp.GetRequiredService<IGlamourerAutomationSource>(),
+                sp.GetRequiredService<IUserNotifier>()))
+            .AddSingleton(sp => new AutomationPump(framework, sp.GetRequiredService<AutomationService>()))
+            .AddSingleton<OutfitPictures>()
+            .AddSingleton<AutomateOutfitWindow>()
+            .AddSingleton<AutomationWindow>()
             .AddSingleton<OutfitsTab>()
             .AddSingleton<LibraryNavigator>()
             .AddSingleton<PanelLayout>()
@@ -119,6 +135,9 @@ public sealed class Plugin : IDalamudPlugin
         windows.AddWindow(services.GetRequiredService<ReassignmentWindow>());
         windows.AddWindow(services.GetRequiredService<SaveOutfitWindow>());
         windows.AddWindow(services.GetRequiredService<ImportDesignsWindow>());
+        windows.AddWindow(services.GetRequiredService<AutomateOutfitWindow>());
+        windows.AddWindow(services.GetRequiredService<AutomationWindow>());
+        services.GetRequiredService<AutomationPump>();
 
         commands.AddHandler(Command, new CommandInfo((_, _) => mainWindow.Toggle())
         {
@@ -153,6 +172,7 @@ public sealed class Plugin : IDalamudPlugin
                     await services.GetRequiredService<ImportQueue>().StartAsync().ConfigureAwait(false);
                     await services.GetRequiredService<SmartPriorityService>().LoadSettingsAsync().ConfigureAwait(false);
                     await services.GetRequiredService<ProfileService>().ReloadAsync().ConfigureAwait(false);
+                    await services.GetRequiredService<AutomationService>().LoadAsync().ConfigureAwait(false);
                 }
                 catch (Exception ex) { log.Warning(ex, "Could not start the download watcher."); }
             }

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+- **Job-based outfit automation.** The lightning bolt on an outfit card opens "Outfit Automation": pick the jobs (grouped like the game: tanks, healers, melee, physical and magical ranged, limited jobs, crafters, gatherers, base classes, with their icons and Select all) and the outfit is worn when you switch to one of them. Options: apply on login, wait until combat ends, and respect outfits you wear by hand until your next job change. Rules belong to a character profile or to every character, and can be turned off without deleting them.
+- Cards show which jobs wear the outfit ("BLM", "PLD, DRK", "All crafters"); hover for the full list.
+- A job belongs to one outfit per profile. Giving it to another outfit asks first ("Black Mage is currently assigned to … Replace with …?").
+- The bolt in the Outfits toolbar opens the Automation Rules window: every job assignment with its outfit and profile, filters by profile and role, Edit and Remove, a global on/off and pause, Resume, and what happens on jobs without an outfit (keep what you're wearing, wear a default outfit, or restore your look from before automation).
+- Automation uses the same steps as Wear This (and Undo still works). It waits while you're loading, zoning, in a cutscene or (if chosen) in combat, and never changes your real gear or gearsets. Outfits that would need a look first (missing mods and similar) are not applied; you're told why.
+- If Glamourer's own automation covers the same jobs, Wardrobe says so. It never changes Glamourer's automation and never fights it.
+- Deleting an outfit warns that its automation goes with it.
+
 ## 0.1.4.0 — 2026-12-05
 - The Outfits tab is now a picture gallery: every outfit is a card with its screenshot, name, and its own Wear This, Edit and Delete buttons. Cards rearrange as you resize the window; card size, Fit/Fill pictures, sorting and a list view are in the toolbar, along with search, category and favourite filters.
 - Wear This puts the outfit on with one click. It only stops to ask when something needs you (missing mods, a snapshot that would switch mods off, Glamourer not running…). Undo still reverts it.

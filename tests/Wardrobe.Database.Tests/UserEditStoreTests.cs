@@ -439,3 +439,39 @@ public sealed class ReservationStoreTests : IDisposable
         try { dir.Delete(recursive: true); } catch (IOException) { }
     }
 }
+
+public sealed class AutomationStoreTests : IDisposable
+{
+    private readonly DirectoryInfo dir = Directory.CreateTempSubdirectory("wardrobe-automation-");
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Automation_rules_round_trip_update_and_delete()
+    {
+        using var db = new WardrobeDatabase(Path.Combine(dir.FullName, "a.db"));
+        db.Initialize();
+        var store = new SqliteAutomationStore(db);
+        var created = new DateTimeOffset(2026, 12, 5, 10, 0, 0, TimeSpan.Zero);
+        var rule = new Wardrobe.Contracts.Automation.AutomationRule(0, 7, 3, Wardrobe.Contracts.Automation.AutomationTrigger.Job, [25u, 19u], true, false, true, false,
+            2, created, created);
+
+        var id = await store.SaveAsync(rule, Ct);
+        var loaded = Assert.Single(await store.GetAllAsync(Ct));
+        Assert.Equal(rule with { Id = id }, loaded with { JobIds = rule.JobIds, CreatedAt = created, UpdatedAt = created }); // the store stamps times
+        Assert.Equal([19u, 25u], loaded.JobIds); // stored sorted
+
+        await store.SaveAsync(loaded with { ProfileId = null, Enabled = false, JobIds = [8u] }, Ct);
+        var updated = Assert.Single(await store.GetAllAsync(Ct));
+        Assert.Equal((id, (long?)null, false), (updated.Id, updated.ProfileId, updated.Enabled));
+        Assert.Equal([8u], updated.JobIds);
+
+        await store.DeleteAsync(id, Ct);
+        Assert.Empty(await store.GetAllAsync(Ct));
+    }
+
+    public void Dispose()
+    {
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        dir.Delete(true);
+    }
+}
