@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.8.0 — 2026-12-05
 - **Open in Penumbra** everywhere a mod is shown: the selected mod panel, right-click on mod tiles and list rows, conflicts, Smart Priority results, changed items, missing mods when wearing an outfit, and the outfit editor. Penumbra opens with the mod selected (found by folder, then by name; if it cannot be found, Penumbra's mod list opens and Wardrobe says so). Penumbra shows the settings of the collection selected in its own window; its API cannot choose that. Greyed out with the reason when Penumbra is not available.
 - **Complete appearance capture.** Save Outfit now finds every mod behind your current look, not only clothing: hair, body and frameworks, face, skin, eyes, ears/tails/horns, nails and teeth, racial scaling and required dependencies. Mods are found from the files your character has loaded (marked "on character"); mods that may apply without showing there (file swaps, racial scaling) are marked "inferred"; you can add any mod by hand. If Penumbra cannot list your character's files, the mods are inferred from what is enabled and the dialog says so.
 - New "Appearance capture" section with presets (Complete Appearance — the default, Appearance Only, Clothing Only, Select All, Custom) and a checkbox per part. Animations, poses and audio are off by default.
