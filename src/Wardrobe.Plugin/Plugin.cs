@@ -106,6 +106,7 @@ public sealed class Plugin : IDalamudPlugin
             .AddSingleton<OutfitService>()
             .AddSingleton(_ => new OutfitImages(Path.Combine(pi.ConfigDirectory.FullName, "outfit-images")))
             .AddSingleton<SaveOutfitWindow>()
+            .AddSingleton<ImportDesignsWindow>()
             .AddSingleton<OutfitsTab>()
             .AddSingleton<LibraryNavigator>()
             .AddSingleton<PanelLayout>()
@@ -117,6 +118,7 @@ public sealed class Plugin : IDalamudPlugin
         windows.AddWindow(services.GetRequiredService<CorrectionWindow>());
         windows.AddWindow(services.GetRequiredService<ReassignmentWindow>());
         windows.AddWindow(services.GetRequiredService<SaveOutfitWindow>());
+        windows.AddWindow(services.GetRequiredService<ImportDesignsWindow>());
 
         commands.AddHandler(Command, new CommandInfo((_, _) => mainWindow.Toggle())
         {

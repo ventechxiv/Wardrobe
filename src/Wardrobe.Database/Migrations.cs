@@ -350,5 +350,9 @@ public static class Migrations
             ALTER TABLE outfits ADD COLUMN snapshot_json TEXT NULL;
             ALTER TABLE outfit_mods ADD COLUMN priority INTEGER NULL;
             """),
+        new(14, "outfit_favourites", """
+            -- Gallery favourites (the star on an outfit card).
+            ALTER TABLE outfits ADD COLUMN favourite INTEGER NOT NULL DEFAULT 0;
+            """),
     ];
 }

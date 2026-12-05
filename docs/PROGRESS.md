@@ -1,5 +1,36 @@
 # Progress
 
+## 2026-12-05 — Outfit gallery replaces the outfit list
+
+### Done
+- The Outfits tab is a visual lookbook: every outfit of the current profile is a card (screenshot on top, name centred under it,
+  **Wear This**, Edit, Delete; star for favourites; a green "Applied" badge and outline only when verified). Cards reflow with the
+  window (`GalleryLayout.Columns`), 160–400 px wide (default 240, follows UI scale), portrait 3:4 picture boxes, Fit (default, never
+  crops) or Fill (centre crop); no picture → placeholder with "Add Screenshot". Rows outside the view are not drawn.
+- Toolbar: profile, Save Current Look…, Import Glamourer Designs…, Undo, search (name, tags, category, notes, mods, design, changed items),
+  category filter, favourites, sort (name, newest, recently edited, category), card size, Fit/Fill, gallery/list view (gallery default).
+  View, size, Fit/Fill and sort are remembered (settings key `ui.outfits`).
+- Wear This applies at once (same pipeline: mods, options, priorities, Smart Priority, Glamourer look/design, one-step Undo). It stops and
+  shows the changes only when something needs attention: mods not installed, profile/body warnings, a full collection snapshot that would
+  switch mods off, or Glamourer missing (`OutfitService.AttentionFor`).
+- "Applied" (`OutfitGallery.IsApplied`): the outfit's mods on with the saved options/priorities (when those are restored) and the saved
+  gear, dyes and customization equal Glamourer's current state. Checked with one settings read and one Glamourer read, every 10 s and right
+  after wearing, undoing or saving. Design-linked outfits are never marked (the design itself cannot be checked); advanced dyes are not compared.
+- Glamourer designs moved to the **Import Glamourer Designs** window (search, linked mods, Wear This, Import as outfit). Imported designs stay
+  design-linked outfits, distinct from complete snapshots.
+- The editor (Edit) shows the saved details (each mod's saved priority and options, the saved look's contents, changed items) and
+  "Preview changes…". Editing no longer re-reads mod options/priorities unless "Capture my current look" was used; favourites and the
+  saved look are kept.
+- Pictures: Dalamud's shared texture cache (async load, released when unused); a replaced picture gets a new file name, so nothing stale is shown.
+- Schema v14 (`outfits.favourite`).
+- Tests: 352 total (347 run, 5 opt-in skipped), all passing — includes a six-outfit fixture (portrait, landscape, missing file, no picture,
+  favourite, design) for search/filter/sort, column counts, Fit/Fill maths, the Applied check, one-click attention and edit-keeps-settings.
+
+### Not verified in game yet (the gallery cannot be drawn outside the game)
+- [ ] Cards, spacing and buttons at different window sizes and UI scales; Fit/Fill with real screenshots.
+- [ ] Applied badge after Wear This and after Undo.
+- [ ] Preview changes from the editor and Wear This from the import window open the confirmation over the gallery.
+
 ## 2026-12-05 — Outfit gallery, phase 1: Save Outfit dialog and complete appearance snapshots
 
 ### Done

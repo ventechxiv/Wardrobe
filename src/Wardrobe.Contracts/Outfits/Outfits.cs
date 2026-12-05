@@ -70,7 +70,8 @@ public sealed record Outfit(
     IReadOnlyList<string>? Tags = null,
     // File name of the outfit's picture inside Wardrobe's outfit-images folder.
     string? ImageFile = null,
-    OutfitSnapshot? Snapshot = null);
+    OutfitSnapshot? Snapshot = null,
+    bool Favourite = false);
 
 /// <summary>User-owned outfits. Only explicit user actions write here.</summary>
 public interface IOutfitStore

@@ -51,9 +51,14 @@ public sealed class SaveOutfitWindow : Window
     private readonly List<string> importedThisTime = [];
     private string? error;
     private bool saving;
+    private Outfit? editing;
+    private bool modsRecaptured;
 
     /// <summary>Called with the outfit's id after it was saved.</summary>
     public Action<long>? Saved { get; set; }
+
+    /// <summary>Shows what wearing the outfit being edited would change (set by the Outfits tab).</summary>
+    public Action<Outfit>? PreviewRequested { get; set; }
 
     public SaveOutfitWindow(OutfitService outfits, OutfitImages images, ITextureProvider textures, ModLibraryService library, CategoryIndex categories,
         ProfileService profiles)
@@ -77,6 +82,8 @@ public sealed class SaveOutfitWindow : Window
         error = null;
         saving = false;
         modSearch = string.Empty;
+        editing = existing;
+        modsRecaptured = false;
         if (existing is null)
         {
             id = 0;
@@ -123,6 +130,7 @@ public sealed class SaveOutfitWindow : Window
     private void Capture(bool keepState)
     {
         capturing = true;
+        modsRecaptured = true;
         var m = mode;
         outfits.CaptureAsync(m).ContinueWith(t =>
         {
@@ -217,7 +225,7 @@ public sealed class SaveOutfitWindow : Window
         }, TaskScheduler.Default);
 
     /// <summary>The game's screenshot folder (Documents\My Games\FINAL FANTASY XIV - A Realm Reborn\screenshots) when it exists.</summary>
-    private static string? ScreenshotFolder()
+    public static string? ScreenshotFolder()
     {
         var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "My Games", "FINAL FANTASY XIV - A Realm Reborn", "screenshots");
         return Directory.Exists(path) ? path : null;
@@ -296,6 +304,7 @@ public sealed class SaveOutfitWindow : Window
         DrawParts();
         ImGui.Separator();
         DrawMods(scale);
+        DrawSavedDetails();
 
         ImGui.Spacing();
         ImGui.TextUnformatted("Personal notes");
@@ -399,6 +408,64 @@ public sealed class SaveOutfitWindow : Window
         ImGui.EndChild();
     }
 
+    /// <summary>
+    /// What the saved outfit holds now (before any change in this window): each mod's saved options and priority, the changed
+    /// items, and a preview of what wearing it would change.
+    /// </summary>
+    private void DrawSavedDetails()
+    {
+        if (editing is not { } o)
+            return;
+        if (!ImGui.CollapsingHeader($"Saved details###saveddetails"))
+            return;
+
+        ImGui.TextColored(Dim, $"Saved {o.CreatedAt.LocalDateTime:g}, last changed {o.UpdatedAt.LocalDateTime:g}."
+                               + (o.Snapshot?.CollectionName is { } c ? $" Collection \"{c}\"." : "")
+                               + (o.DesignName is { } d ? $" Glamourer design \"{d}\"." : ""));
+        if (o.Snapshot is { GlamourerState: { } look })
+        {
+            var (equipment, dyed, customize, advanced) = SafeCount(look);
+            ImGui.TextColored(Dim, $"Saved look: {equipment} equipment slots, {dyed} dyed, {customize} customization values, {advanced} advanced dyes.");
+        }
+
+        if (o.Mods.Count > 0 && ImGui.BeginTable("##savedmods", 3, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.SizingStretchProp))
+        {
+            ImGui.TableSetupColumn("Mod", ImGuiTableColumnFlags.WidthStretch, 2f);
+            ImGui.TableSetupColumn("Priority", ImGuiTableColumnFlags.WidthFixed, 60 * ImGuiHelpers.GlobalScale);
+            ImGui.TableSetupColumn("Options", ImGuiTableColumnFlags.WidthStretch, 3f);
+            ImGui.TableHeadersRow();
+            var installed = library.Snapshot.Mods.Select(r => r.Id).ToHashSet();
+            foreach (var m in o.Mods)
+            {
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn();
+                if (installed.Contains(m.Mod))
+                    ImGui.TextUnformatted(m.Name);
+                else
+                    ImGui.TextColored(Bad, $"{m.Name} (not installed)");
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(m.Priority?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "-");
+                ImGui.TableNextColumn();
+                ImGui.TextWrapped(m.Options.Count == 0 ? "-" : string.Join(" · ", m.Options.Select(kv => $"{kv.Key}: {(kv.Value.Count == 0 ? "none" : string.Join(", ", kv.Value))}")));
+            }
+
+            ImGui.EndTable();
+        }
+
+        if (o.Snapshot is { ChangedItems.Count: > 0 } s)
+        {
+            ImGui.TextUnformatted($"Changed items ({s.ChangedItems.Count})");
+            ImGui.TextColored(Dim, string.Join(" · ", s.ChangedItems));
+        }
+
+        if (PreviewRequested is { } preview && ImGui.Button("Preview changes…"))
+            preview(o);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Shows what wearing the saved outfit would change now. Nothing changes until you press Wear This there.");
+        if (!modsRecaptured)
+            ImGui.TextColored(Dim, "Saving keeps these mods' saved options and priorities; use \"Capture my current look\" to take the current ones.");
+    }
+
     private void DrawFooter(float scale)
     {
         ImGui.Separator();
@@ -432,7 +499,7 @@ public sealed class SaveOutfitWindow : Window
         var appearanceOnly = mode == CaptureMode.AppearanceOnly;
         var request = new SaveLookRequest(id, name, category, tags.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries), mode,
             appearanceOnly ? parts & LookParts.Glamourer : parts, appearanceOnly ? [] : mods.ToList(), state,
-            notes, image, profileId);
+            notes, image, profileId, RefreshModSettings: id == 0 || modsRecaptured);
         var keep = image;
         var replaced = originalImage;
         outfits.SaveLookAsync(request).ContinueWith(t =>

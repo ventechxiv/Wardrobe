@@ -194,11 +194,11 @@ public sealed class OutfitStoreTests : IDisposable
         var outfit = new Wardrobe.Contracts.Outfits.Outfit(0, "Winter",
             [new Wardrobe.Contracts.Outfits.OutfitMod(new ModId("Sweater"), "Sweater", new Dictionary<string, IReadOnlyList<string>>(), 42)],
             ["clothing"], null, null, null, DateTimeOffset.Now, DateTimeOffset.Now, null, "Casual", ["cozy", "winter"], "abc.png",
-            new Wardrobe.Contracts.Outfits.OutfitSnapshot(Wardrobe.Contracts.Outfits.CaptureMode.FullCollection, parts, look, ["Sweater of Warmth"], "Main"));
+            new Wardrobe.Contracts.Outfits.OutfitSnapshot(Wardrobe.Contracts.Outfits.CaptureMode.FullCollection, parts, look, ["Sweater of Warmth"], "Main"), true);
 
         await store.SaveAsync(outfit, Ct);
         var loaded = Assert.Single(await store.GetAllAsync(Ct));
-        Assert.Equal(("Casual", "abc.png", 42), (loaded.Category, loaded.ImageFile, Assert.Single(loaded.Mods).Priority));
+        Assert.Equal(("Casual", "abc.png", 42, true), (loaded.Category, loaded.ImageFile, Assert.Single(loaded.Mods).Priority, loaded.Favourite));
         Assert.Equal(["cozy", "winter"], loaded.Tags);
         var s = Assert.IsType<Wardrobe.Contracts.Outfits.OutfitSnapshot>(loaded.Snapshot);
         Assert.Equal((Wardrobe.Contracts.Outfits.CaptureMode.FullCollection, parts, look, "Main"), (s.Mode, s.Parts, s.GlamourerState, s.CollectionName));

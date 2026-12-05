@@ -1,0 +1,125 @@
+using System.Text.Json;
+using Wardrobe.Contracts.Engine;
+using Wardrobe.Contracts.Outfits;
+
+namespace Wardrobe.Core.Outfits;
+
+public enum OutfitSort
+{
+    Name = 0,
+    Newest = 1,
+    RecentlyChanged = 2,
+    Category = 3,
+}
+
+/// <summary>What the gallery toolbar asks for. <see cref="Category"/> null = every category, "" = outfits without one.</summary>
+public sealed record GalleryQuery(string Search = "", string? Category = null, bool FavouritesOnly = false, OutfitSort Sort = OutfitSort.Name);
+
+/// <summary>Search, filter and sort for the outfit gallery, and the check behind its "Applied" badge.</summary>
+public static class OutfitGallery
+{
+    public static IReadOnlyList<Outfit> Apply(IEnumerable<Outfit> outfits, GalleryQuery q)
+    {
+        var words = q.Search.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var list = outfits.Where(o => (!q.FavouritesOnly || o.Favourite)
+                                      && (q.Category is null || string.Equals(o.Category ?? string.Empty, q.Category, StringComparison.OrdinalIgnoreCase))
+                                      && words.All(w => Matches(o, w)));
+        return (q.Sort switch
+        {
+            OutfitSort.Newest => list.OrderByDescending(o => o.CreatedAt),
+            OutfitSort.RecentlyChanged => list.OrderByDescending(o => o.UpdatedAt),
+            OutfitSort.Category => list.OrderBy(o => o.Category is null ? 1 : 0).ThenBy(o => o.Category, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(o => o.Name, StringComparer.OrdinalIgnoreCase),
+            _ => list.OrderBy(o => o.Name, StringComparer.OrdinalIgnoreCase),
+        }).ThenBy(o => o.Id).ToList();
+    }
+
+    /// <summary>Searches name, category, tags, notes, mod names, the linked design and changed items.</summary>
+    private static bool Matches(Outfit o, string word)
+    {
+        bool Has(string? text) => text?.Contains(word, StringComparison.OrdinalIgnoreCase) == true;
+        return Has(o.Name) || Has(o.Category) || Has(o.Note) || Has(o.DesignName)
+               || (o.Tags ?? []).Any(Has) || o.Mods.Any(m => Has(m.Name)) || (o.Snapshot?.ChangedItems ?? []).Any(Has);
+    }
+
+    /// <summary>
+    /// True only when everything the outfit restores can be seen to be in place now: its mods on (with the saved options and
+    /// priorities, when those are part of it) and, for a snapshot look, the saved gear, dyes and customization in Glamourer's
+    /// current state. A linked Glamourer design cannot be checked, so such outfits are never reported as applied; nor is an outfit
+    /// with nothing to check. Advanced dyes are not compared.
+    /// </summary>
+    /// <param name="settings">Current settings of the collection's mods.</param>
+    /// <param name="currentState">Glamourer's current state JSON, or null when it could not be read.</param>
+    public static bool IsApplied(Outfit outfit, IReadOnlyDictionary<ModId, ModSettings> settings, string? currentState)
+    {
+        if (outfit.DesignId is not null && outfit.Snapshot is not { HasGlamourer: true })
+            return false;
+
+        var parts = outfit.Snapshot?.Parts ?? LookParts.EnabledMods | LookParts.ModOptions;
+        var checkedSomething = false;
+        if ((parts & LookParts.EnabledMods) != 0)
+            foreach (var m in outfit.Mods)
+            {
+                if (!settings.TryGetValue(m.Mod, out var s) || !s.Enabled)
+                    return false;
+                if ((parts & LookParts.ModOptions) != 0)
+                    foreach (var (group, wanted) in m.Options)
+                        if (!(s.SelectedOptions.TryGetValue(group, out var now) ? now : []).ToHashSet(StringComparer.Ordinal).SetEquals(wanted))
+                            return false;
+                if ((parts & LookParts.ModPriorities) != 0 && m.Priority is { } p && s.Priority != p)
+                    return false;
+                checkedSomething = true;
+            }
+
+        if (outfit.Snapshot is { HasGlamourer: true, GlamourerState: { } saved } snapshot
+            && (snapshot.Parts & (LookParts.Equipment | LookParts.Dyes | LookParts.Customization)) != 0)
+        {
+            if (currentState is null || !LookMatches(saved, currentState, snapshot.Parts))
+                return false;
+            checkedSomething = true;
+        }
+
+        return checkedSomething;
+    }
+
+    private static bool LookMatches(string saved, string current, LookParts parts)
+    {
+        try
+        {
+            using var s = JsonDocument.Parse(saved);
+            using var c = JsonDocument.Parse(current);
+            if ((parts & (LookParts.Equipment | LookParts.Dyes)) != 0 && !SectionMatches(s.RootElement, c.RootElement, "Equipment",
+                    [.. (parts & LookParts.Equipment) != 0 ? new[] { "ItemId" } : [], .. (parts & LookParts.Dyes) != 0 ? new[] { "Stain", "Stain2" } : []]))
+                return false;
+            return (parts & LookParts.Customization) == 0 || SectionMatches(s.RootElement, c.RootElement, "Customize", ["Value"]);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Every entry of <paramref name="section"/> in the saved look has the same <paramref name="fields"/> now.</summary>
+    private static bool SectionMatches(JsonElement saved, JsonElement current, string section, string[] fields)
+    {
+        if (!saved.TryGetProperty(section, out var s) || s.ValueKind != JsonValueKind.Object)
+            return true;
+        if (!current.TryGetProperty(section, out var c) || c.ValueKind != JsonValueKind.Object)
+            return false;
+        foreach (var entry in s.EnumerateObject())
+        {
+            if (entry.Value.ValueKind != JsonValueKind.Object)
+                continue;
+            foreach (var field in fields)
+            {
+                if (!entry.Value.TryGetProperty(field, out var want))
+                    continue;
+                if (!c.TryGetProperty(entry.Name, out var now) || now.ValueKind != JsonValueKind.Object
+                    || !now.TryGetProperty(field, out var have) || have.GetRawText() != want.GetRawText())
+                    return false;
+            }
+        }
+
+        return true;
+    }
+}

@@ -292,4 +292,67 @@ public sealed class OutfitTests
         Assert.Equal(["Tight"], rig.Engine.SettingsStore[(rig.Coll, new ModId("OldTop"))].SelectedOptions["Fit"]);
         Assert.Equal("state LOOK-BEFORE", rig.Glamourer.Calls[^1]);
     }
+
+    [Fact]
+    public async Task Editing_keeps_saved_mod_settings_favourite_and_look_unless_recaptured()
+    {
+        using var rig = await Create();
+        await rig.Engine.SetPriorityAsync(rig.Coll, new ModId("OldTop"), 7, Ct);
+        await rig.Engine.SetOptionsAsync(rig.Coll, new ModId("OldTop"), "Fit", ["Loose"], Ct);
+        var id = await rig.Service.SaveLookAsync(new SaveLookRequest(0, "Cozy", null, [], CaptureMode.CompleteOutfit, LookParts.All,
+            [new ModId("OldTop")], rig.Glamourer.StateJson, null, null, null), Ct);
+        await rig.Service.SetFavouriteAsync(id, true, Ct);
+        await rig.Service.SetImageAsync(id, "new.png", Ct);
+        var saved = Assert.Single(rig.Service.Outfits);
+        Assert.Equal((true, "new.png"), (saved.Favourite, saved.ImageFile));
+        Assert.Equal(saved.Snapshot, Assert.Single(rig.Service.Outfits).Snapshot);
+
+        // Settings change in game; renaming the outfit must not take them over.
+        await rig.Engine.SetPriorityAsync(rig.Coll, new ModId("OldTop"), 1, Ct);
+        await rig.Engine.SetOptionsAsync(rig.Coll, new ModId("OldTop"), "Fit", ["Tight"], Ct);
+        await rig.Service.SaveLookAsync(new SaveLookRequest(id, "Cozy renamed", null, [], CaptureMode.CompleteOutfit, LookParts.All,
+            [new ModId("OldTop")], saved.Snapshot!.GlamourerState, null, "new.png", null, RefreshModSettings: false), Ct);
+        var renamed = Assert.Single(rig.Service.Outfits);
+        Assert.Equal(("Cozy renamed", true, 7, "Loose"), (renamed.Name, renamed.Favourite, renamed.Mods[0].Priority, renamed.Mods[0].Options["Fit"][0]));
+
+        // "Capture my current look" takes the current ones.
+        await rig.Service.SaveLookAsync(new SaveLookRequest(id, "Cozy renamed", null, [], CaptureMode.CompleteOutfit, LookParts.All,
+            [new ModId("OldTop")], saved.Snapshot!.GlamourerState, null, "new.png", null, RefreshModSettings: true), Ct);
+        Assert.Equal((1, "Tight"), (rig.Service.Outfits[0].Mods[0].Priority, rig.Service.Outfits[0].Mods[0].Options["Fit"][0]));
+    }
+
+    [Fact]
+    public async Task One_click_wear_only_stops_for_things_that_need_attention()
+    {
+        using var rig = await Create();
+        var normal = await rig.Service.PlanAsync(Outfit() with { Mods = Outfit().Mods.Take(2).ToList() }, Ct);
+        Assert.Empty(rig.Service.AttentionFor(normal)); // conflicting clothing is switched off by default, no question needed
+
+        var missing = await rig.Service.PlanAsync(Outfit(), Ct);
+        Assert.Contains(rig.Service.AttentionFor(missing), a => a.Contains("not installed"));
+
+        var full = Outfit() with
+        {
+            Mods = Outfit().Mods.Take(1).ToList(),
+            Snapshot = new OutfitSnapshot(CaptureMode.FullCollection, LookParts.All, rig.Glamourer.StateJson, [], "c"),
+        };
+        Assert.Contains(rig.Service.AttentionFor(await rig.Service.PlanAsync(full, Ct)), a => a.Contains("switch off"));
+
+        rig.Glamourer.NeedsRefresh = true; // Glamourer not available
+        Assert.Contains(rig.Service.AttentionFor(await rig.Service.PlanAsync(full with { Snapshot = full.Snapshot! with { Mode = CaptureMode.CompleteOutfit } }, Ct)),
+            a => a.Contains("Glamourer"));
+    }
+
+    [Fact]
+    public async Task Applied_check_reads_settings_and_glamourer_once()
+    {
+        using var rig = await Create();
+        var id = await rig.Service.SaveLookAsync(new SaveLookRequest(0, "Now", null, [], CaptureMode.CompleteOutfit, LookParts.All,
+            [new ModId("OldTop")], rig.Glamourer.StateJson, null, null, null), Ct);
+        var other = await rig.Service.SaveLookAsync(new SaveLookRequest(0, "Other", null, [], CaptureMode.CompleteOutfit, LookParts.EnabledMods,
+            [new ModId("Skirt")], null, null, null, null), Ct);
+        var applied = await rig.Service.AppliedAsync(rig.Service.Outfits, Ct);
+        Assert.Contains(id, applied);
+        Assert.DoesNotContain(other, applied); // Skirt is off
+    }
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+- The Outfits tab is now a picture gallery: every outfit is a card with its screenshot, name, and its own Wear This, Edit and Delete buttons. Cards rearrange as you resize the window; card size, Fit/Fill pictures, sorting and a list view are in the toolbar, along with search, category and favourite filters.
+- Wear This puts the outfit on with one click. It only stops to ask when something needs you (missing mods, a snapshot that would switch mods off, Glamourer not running…). Undo still reverts it.
+- An "Applied" badge shows on the outfit you're wearing, once Wardrobe has checked its mods and look are really in place.
+- Glamourer designs moved to "Import Glamourer Designs…".
+- Edit shows each mod's saved priority and options, the changed items and "Preview changes…". Renaming an outfit or changing its picture no longer replaces its saved mod settings.
+
 ## 0.1.3.0 — 2026-12-05
 - New **Save Outfit** window (Outfits → "Save current look…" / "Edit"): picture from a screenshot, name, category, tags, capture mode (Complete Outfit, Appearance Only, Full Collection Snapshot), which parts of the look to keep (gear, customization, dyes, advanced dyes, mods, priorities, options, changed items) and personal notes.
 - Outfits now save your complete Glamourer look and each mod's priority. Wearing one puts back exactly the parts you ticked, with the usual preview and Undo.

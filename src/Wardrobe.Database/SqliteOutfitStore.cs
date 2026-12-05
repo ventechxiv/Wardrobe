@@ -28,7 +28,7 @@ public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
             }
 
             using var q = c.CreateCommand();
-            q.CommandText = "SELECT id, name, scope_json, design_id, design_name, note, created_at, updated_at, profile_id, category, tags_json, image_file, snapshot_json FROM outfits ORDER BY name COLLATE NOCASE;";
+            q.CommandText = "SELECT id, name, scope_json, design_id, design_name, note, created_at, updated_at, profile_id, category, tags_json, image_file, snapshot_json, favourite FROM outfits ORDER BY name COLLATE NOCASE;";
             using var rr = q.ExecuteReader();
             var result = new List<Outfit>();
             while (rr.Read())
@@ -45,7 +45,8 @@ public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
                     rr.IsDBNull(9) ? null : rr.GetString(9),
                     rr.IsDBNull(10) ? null : JsonSerializer.Deserialize<List<string>>(rr.GetString(10)),
                     rr.IsDBNull(11) ? null : rr.GetString(11),
-                    rr.IsDBNull(12) ? null : ReadSnapshot(rr.GetString(12))));
+                    rr.IsDBNull(12) ? null : ReadSnapshot(rr.GetString(12)),
+                    rr.GetInt64(13) != 0));
             }
 
             return result;
@@ -63,12 +64,12 @@ public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
                 cmd.Transaction = tx;
                 cmd.CommandText = outfit.Id == 0
                     ? """
-                      INSERT INTO outfits (name, scope_json, design_id, design_name, note, created_at, updated_at, profile_id, category, tags_json, image_file, snapshot_json)
-                      VALUES ($name, $scope, $did, $dname, $note, $now, $now, $profile, $cat, $tags, $img, $snap) RETURNING id;
+                      INSERT INTO outfits (name, scope_json, design_id, design_name, note, created_at, updated_at, profile_id, category, tags_json, image_file, snapshot_json, favourite)
+                      VALUES ($name, $scope, $did, $dname, $note, $now, $now, $profile, $cat, $tags, $img, $snap, $fav) RETURNING id;
                       """
                     : """
                       UPDATE outfits SET name = $name, scope_json = $scope, design_id = $did, design_name = $dname, note = $note, updated_at = $now, profile_id = $profile,
-                          category = $cat, tags_json = $tags, image_file = $img, snapshot_json = $snap
+                          category = $cat, tags_json = $tags, image_file = $img, snapshot_json = $snap, favourite = $fav
                       WHERE id = $id RETURNING id;
                       """;
                 cmd.Parameters.AddWithValue("$id", outfit.Id);
@@ -82,6 +83,7 @@ public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
                 cmd.Parameters.AddWithValue("$cat", (object?)outfit.Category ?? DBNull.Value);
                 cmd.Parameters.AddWithValue("$tags", outfit.Tags is null ? DBNull.Value : JsonSerializer.Serialize(outfit.Tags));
                 cmd.Parameters.AddWithValue("$img", (object?)outfit.ImageFile ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$fav", outfit.Favourite ? 1 : 0);
                 cmd.Parameters.AddWithValue("$snap", outfit.Snapshot is null ? DBNull.Value : WriteSnapshot(outfit.Snapshot));
                 id = cmd.ExecuteScalar() is long v ? v : throw new InvalidOperationException($"Outfit {outfit.Id} does not exist.");
             }

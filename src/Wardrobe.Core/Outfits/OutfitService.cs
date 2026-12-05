@@ -48,7 +48,9 @@ public sealed record SaveLookRequest(
     string? GlamourerState,
     string? Note,
     string? ImageFile,
-    long? ProfileId);
+    long? ProfileId,
+    // False when editing without "Capture my current look": mods already in the outfit keep their saved options and priority.
+    bool RefreshModSettings = true);
 
 /// <summary>The look as it is now, read when the save dialog opens or the capture mode changes.</summary>
 public sealed record LookCapture(CaptureMode Mode, string? GlamourerState, string? GlamourerProblem, IReadOnlyList<ModRow> Mods, bool FromWornItems);
@@ -237,7 +239,7 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
 
         var existing = outfits.FirstOrDefault(o => o.Id == id);
         var outfit = new Outfit(id, name.Trim(), outfitMods, existing?.Scope ?? OutfitPlanner.DefaultScope, design?.Id, design?.Name, note,
-            existing?.CreatedAt ?? DateTimeOffset.Now, DateTimeOffset.Now, profileId, existing?.Category, existing?.Tags, existing?.ImageFile, existing?.Snapshot);
+            existing?.CreatedAt ?? DateTimeOffset.Now, DateTimeOffset.Now, profileId, existing?.Category, existing?.Tags, existing?.ImageFile, existing?.Snapshot, existing?.Favourite ?? false);
         var newId = await store.SaveAsync(outfit, ct).ConfigureAwait(false);
         await ReloadAsync(ct).ConfigureAwait(false);
         return newId;
@@ -298,8 +300,12 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
         }
 
         var names = snap.Mods.ToDictionary(r => r.Id, r => r.Name);
+        var existing = outfits.FirstOrDefault(o => o.Id == request.Id);
+        var kept = request.RefreshModSettings ? new Dictionary<ModId, OutfitMod>() : (existing?.Mods ?? []).ToDictionary(m => m.Mod);
         var mods = request.Mods.Distinct().Select(m =>
         {
+            if (kept.TryGetValue(m, out var saved))
+                return saved;
             var s = settings.GetValueOrDefault(m);
             return new OutfitMod(m, names.GetValueOrDefault(m, m.Directory),
                 s?.SelectedOptions ?? new Dictionary<string, IReadOnlyList<string>>(), s?.Priority);
@@ -311,13 +317,12 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
         var changed = (parts & LookParts.ChangedItems) != 0 ? ChangedItemsOf(request.Mods) : [];
         var snapshot = new OutfitSnapshot(request.Mode, parts, request.GlamourerState, changed, snap.Collection?.Name);
 
-        var existing = outfits.FirstOrDefault(o => o.Id == request.Id);
         var tags = request.Tags.Select(t => t.Trim()).Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var outfit = new Outfit(request.Id, request.Name.Trim(), mods, existing?.Scope ?? OutfitPlanner.DefaultScope,
             snapshot.HasGlamourer ? null : existing?.DesignId, snapshot.HasGlamourer ? null : existing?.DesignName,
             string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
             existing?.CreatedAt ?? DateTimeOffset.Now, DateTimeOffset.Now, request.ProfileId,
-            string.IsNullOrWhiteSpace(request.Category) ? null : request.Category.Trim(), tags, request.ImageFile, snapshot);
+            string.IsNullOrWhiteSpace(request.Category) ? null : request.Category.Trim(), tags, request.ImageFile, snapshot, existing?.Favourite ?? false);
         var id = await store.SaveAsync(outfit, ct).ConfigureAwait(false);
         await ReloadAsync(ct).ConfigureAwait(false);
         return id;
@@ -328,6 +333,49 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
         => new[] { "Casual", "Formal", "Battle", "Sleepwear", "Swimwear", "Seasonal", "Roleplay", "Photography" }
             .Concat(outfits.Select(o => o.Category).OfType<string>())
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>Stars or un-stars an outfit. Nothing else about it changes.</summary>
+    public Task SetFavouriteAsync(long id, bool favourite, CancellationToken ct = default)
+        => outfits.FirstOrDefault(o => o.Id == id) is { } o ? SaveOutfitAsync(o with { Favourite = favourite }, ct) : Task.CompletedTask;
+
+    /// <summary>Gives an outfit a (new) picture. Its look, mods and settings are not touched.</summary>
+    public Task SetImageAsync(long id, string? imageFile, CancellationToken ct = default)
+        => outfits.FirstOrDefault(o => o.Id == id) is { } o ? SaveOutfitAsync(o with { ImageFile = imageFile }, ct) : Task.CompletedTask;
+
+    /// <summary>
+    /// Ids of the given outfits that are verifiably in place now (<see cref="OutfitGallery.IsApplied"/>): one read of the
+    /// collection's settings and, when an outfit has a saved look, one read of Glamourer's state.
+    /// </summary>
+    public async Task<IReadOnlySet<long>> AppliedAsync(IReadOnlyList<Outfit> candidates, CancellationToken ct = default)
+    {
+        if (candidates.Count == 0 || library.Snapshot.Collection is not { } collection || !engine.Capabilities.Supports(EngineCapability.ReadModSettings))
+            return new HashSet<long>();
+        var all = await engine.Settings.GetAllAsync(collection.Id, ct: ct).ConfigureAwait(false);
+        if (!all.IsSuccess)
+            return new HashSet<long>();
+        string? state = null;
+        if (glamourer is not null && candidates.Any(o => o.Snapshot is { HasGlamourer: true }))
+            (_, state) = await glamourer.GetPlayerStateJsonAsync(ct).ConfigureAwait(false);
+        return candidates.Where(o => OutfitGallery.IsApplied(o, all.Value!, state)).Select(o => o.Id).ToHashSet();
+    }
+
+    /// <summary>
+    /// Why "Wear This" should stop and show the changes instead of applying at once: mods that are not installed, profile or body
+    /// warnings, a full collection snapshot that would switch mods off, or a look/design that needs Glamourer when it is not there.
+    /// Empty = a normal outfit that can be worn with one click.
+    /// </summary>
+    public IReadOnlyList<string> AttentionFor(OutfitPlan plan)
+    {
+        var list = new List<string>();
+        if (plan.Missing.Count > 0)
+            list.Add($"{plan.Missing.Count} mod(s) of this outfit are not installed.");
+        list.AddRange(plan.Warnings ?? []);
+        if (plan.Outfit.Snapshot is { Mode: CaptureMode.FullCollection } && plan.Changes.Any(c => c.Kind == ChangeKind.Disable))
+            list.Add("This snapshot would switch off mods that are on now.");
+        if ((plan.AppliesLook || plan.AppliesDesign) && glamourer is not { IsAvailable: true })
+            list.Add("Glamourer is not available, so the look would be skipped.");
+        return list;
+    }
 
     /// <summary>Saves an outfit as given (used for outfits made from Glamourer designs, which keep the design's options).</summary>
     public async Task<long> SaveOutfitAsync(Outfit outfit, CancellationToken ct = default)

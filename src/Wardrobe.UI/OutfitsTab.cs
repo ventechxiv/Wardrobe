@@ -1,70 +1,108 @@
 using System.Numerics;
+using System.Text.Json;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
+using Dalamud.Interface.ImGuiFileDialog;
+using Dalamud.Interface.Textures.TextureWraps;
+using Dalamud.Interface.Utility;
+using Dalamud.Plugin.Services;
 using Wardrobe.Contracts.Engine;
+using Wardrobe.Contracts.Imports;
 using Wardrobe.Contracts.Outfits;
-using Wardrobe.Core.Library;
-using Wardrobe.Core.Outfits;
 using Wardrobe.Contracts.Profiles;
+using Wardrobe.Core.Outfits;
 using Wardrobe.Core.Profiles;
 
 namespace Wardrobe.UI;
 
 /// <summary>
-/// Outfits: saved sets of mods (with options) plus an optional Glamourer design. Applying always shows the full list of
-/// changes first; one undo restores the previous mods and the exact previous Glamourer look.
+/// Outfits as a visual lookbook: every saved outfit of the current profile is a card with its screenshot, name, and its own
+/// Wear This / Edit / Delete buttons, in a grid that reflows with the window. Details live in the editor (Save Outfit window),
+/// Glamourer designs in the Import Glamourer Designs window. Wear This applies at once unless something needs the user's
+/// attention (missing mods, profile/body warnings, a snapshot that switches mods off, Glamourer missing); Undo reverts the last one.
 /// </summary>
-public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library, ModThumbnails thumbnails, IGlamourerBridge glamourer,
-    ProfileService profiles, PanelLayout panels, SaveOutfitWindow saveWindow, OutfitImages images, Dalamud.Plugin.Services.ITextureProvider textures)
+public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer, ProfileService profiles, SaveOutfitWindow saveWindow,
+    ImportDesignsWindow importWindow, OutfitImages images, ITextureProvider textures, ISettingsStore settings)
 {
+    public const string SettingsKey = "ui.outfits";
     private const string ProfilePopup = "Character profile###wardrobeProfile";
-    private CharacterProfile? profileDraft;
-    private Guid? selectedDesign;
-    private Task<(BridgeResult Result, IReadOnlyList<GlamourerDesignMod> Mods)>? designMods;
-    private string designFilter = string.Empty;
-    private bool profileDelete;
+    private const string ApplyPopup = "Wear outfit###wardrobeApplyOutfit";
+    private const string DeletePopup = "Delete outfit###wardrobeDeleteOutfit";
+    private const float MinCard = 160f;
+    private const float MaxCard = 400f;
+    private const float ImageRatio = 4f / 3f; // portrait image box: height = width × 4/3
+
     private static readonly Vector4 Good = new(0.45f, 0.85f, 0.45f, 1f);
     private static readonly Vector4 Warn = new(1f, 0.75f, 0.3f, 1f);
     private static readonly Vector4 Bad = new(1f, 0.45f, 0.4f, 1f);
     private static readonly Vector4 Dim = new(0.6f, 0.6f, 0.6f, 1f);
-    private const string ApplyPopup = "Apply outfit###wardrobeApplyOutfit";
-    private const string DeletePopup = "Delete outfit###wardrobeDeleteOutfit";
+    private static readonly Vector4 Star = new(1f, 0.82f, 0.3f, 1f);
+    private static readonly Vector4 CardBg = new(0.13f, 0.13f, 0.155f, 1f);
+    private static readonly Vector4 ImageBg = new(0.09f, 0.09f, 0.11f, 1f);
+    private static readonly Vector4 WearButton = new(0.24f, 0.45f, 0.32f, 1f);
+    private static readonly Vector4 WearHover = new(0.29f, 0.55f, 0.38f, 1f);
 
-    private long? selected;
+    /// <summary>Remembered between sessions (settings key <see cref="SettingsKey"/>). Card width in unscaled pixels.</summary>
+    private sealed record Prefs(float CardWidth = 240f, bool Fill = false, bool ListView = false, OutfitSort Sort = OutfitSort.Name);
+
+    private Prefs prefs = new();
+    private Task? prefsLoad;
+    private volatile Prefs? loadedPrefs;
+    private readonly FileDialogManager files = new();
+
+    private CharacterProfile? profileDraft;
+    private bool profileDelete;
+    private string search = string.Empty;
+    private string? categoryFilter;
+    private bool favouritesOnly;
     private OutfitPlan? pendingPlan;
+    private IReadOnlyList<string> pendingAttention = [];
     private HashSet<ModId> keepEnabled = [];
+    private long? pendingDelete;
+    private long? wearing;
     private string? message;
     private bool messageIsError;
-    private IReadOnlyList<GlamourerDesign> designs = [];
     private bool loaded;
-    private long? pendingDelete;
+
+    private IReadOnlySet<long> applied = new HashSet<long>();
+    private Task<IReadOnlySet<long>>? appliedCheck;
+    private DateTime nextAppliedCheck = DateTime.MinValue;
+
+    // Picture paths per (outfit, file): File.Exists runs once per picture, not every frame. Textures themselves come from
+    // Dalamud's shared texture cache (loaded off the framework thread, released when no longer drawn).
+    private readonly Dictionary<(long, string), string?> picturePaths = [];
+    private IReadOnlyList<Outfit>? picturePathsFor;
 
     public void Draw()
     {
-        saveWindow.Saved ??= id => { selected = id; selectedDesign = null; Say("Outfit saved", false); };
+        saveWindow.Saved ??= _ => { Say("Outfit saved", false); RecheckApplied(); };
+        saveWindow.PreviewRequested ??= o => _ = Wear(o, preview: true);
+        importWindow.Wear ??= o => _ = Wear(o, preview: false);
+        importWindow.Imported ??= _ => RecheckApplied();
         if (!loaded)
         {
             loaded = true;
             _ = Refresh();
         }
 
-        DrawHeader();
+        LoadPrefs();
+        DrawToolbar();
         ImGui.Separator();
+        RefreshApplied();
 
-        var avail = ImGui.GetContentRegionAvail();
-        panels.Left("outfits", 280f, avail.Y, DrawList);
-        if (ImGui.BeginChild("##outfitdetail", new Vector2(0, avail.Y), true))
+        var visible = OutfitGallery.Apply(outfits.VisibleOutfits(), new GalleryQuery(search, categoryFilter, favouritesOnly, prefs.Sort));
+        if (ImGui.BeginChild("##outfitgallery", new Vector2(0, ImGui.GetContentRegionAvail().Y), false))
         {
-            if (selectedDesign is { } dId && designs.FirstOrDefault(d => d.Id == dId) is { } design)
-                DrawDesign(design);
-            else if (selected is { } id && outfits.Outfits.FirstOrDefault(o => o.Id == id) is { } outfit)
-                DrawOutfit(outfit);
+            if (visible.Count == 0)
+                DrawEmpty();
+            else if (prefs.ListView)
+                DrawList(visible);
             else
-                ImGui.TextWrapped("Save your current look as an outfit, or pick one on the left. Applying an outfit switches on its mods "
-                                  + "(with their saved options), switches off clothing and accessory mods that change the same files, makes the outfit's mods win the rest, and applies its Glamourer "
-                                  + "design if it has one. You always see the changes first, and Undo puts everything back.");
+                DrawGallery(visible);
         }
 
         ImGui.EndChild();
+        files.Draw();
         DrawApplyPopup();
         DrawDeletePopup();
         DrawProfilePopup();
@@ -74,9 +112,476 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
     {
         await profiles.ReloadAsync().ConfigureAwait(false);
         await glamourer.RefreshAsync().ConfigureAwait(false);
-        designs = await glamourer.GetDesignsAsync().ConfigureAwait(false);
         await outfits.ReloadAsync().ConfigureAwait(false);
+        RecheckApplied();
     }
+
+    // ───────────── Preferences ─────────────
+
+    private void LoadPrefs()
+    {
+        prefsLoad ??= Task.Run(async () =>
+        {
+            try
+            {
+                if (await settings.GetAsync(SettingsKey).ConfigureAwait(false) is { } json && JsonSerializer.Deserialize<Prefs>(json) is { } p)
+                    loadedPrefs = p;
+            }
+            catch (JsonException)
+            {
+                // Unreadable preferences: keep the defaults.
+            }
+        });
+        if (loadedPrefs is { } l)
+        {
+            loadedPrefs = null;
+            prefs = l with { CardWidth = Math.Clamp(l.CardWidth, MinCard, MaxCard) };
+        }
+    }
+
+    private void SetPrefs(Prefs p)
+    {
+        prefs = p;
+        var json = JsonSerializer.Serialize(p);
+        _ = Task.Run(() => settings.SetAsync(SettingsKey, json));
+    }
+
+    // ───────────── Applied badge ─────────────
+
+    private void RecheckApplied() => nextAppliedCheck = DateTime.MinValue;
+
+    /// <summary>Checks which outfits are really in place: at most every 10 seconds, and right after wearing, undoing or saving.</summary>
+    private void RefreshApplied()
+    {
+        if (appliedCheck is { IsCompleted: true } done)
+        {
+            if (done.IsCompletedSuccessfully)
+                applied = done.Result;
+            appliedCheck = null;
+        }
+
+        if (appliedCheck is not null || DateTime.UtcNow < nextAppliedCheck || outfits.IsBusy)
+            return;
+        nextAppliedCheck = DateTime.UtcNow.AddSeconds(10);
+        var candidates = outfits.VisibleOutfits();
+        appliedCheck = Task.Run(() => outfits.AppliedAsync(candidates));
+    }
+
+    // ───────────── Toolbar ─────────────
+
+    private void DrawToolbar()
+    {
+        var scale = ImGuiHelpers.GlobalScale;
+        DrawProfiles();
+
+        if (ImGui.Button("Save Current Look…"))
+            saveWindow.Open(null);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Saves your Glamourer look and the mods behind it as a new outfit card.");
+        ImGui.SameLine();
+        if (ImGui.Button("Import Glamourer Designs…"))
+            importWindow.Open();
+        if (outfits.LastApply is { } undo)
+        {
+            ImGui.SameLine();
+            var busy = outfits.IsBusy; // read once: starting the undo flips it mid-frame
+            if (busy)
+                ImGui.BeginDisabled();
+            if (ImGui.Button($"Undo \"{undo.OutfitName}\""))
+                Run(outfits.UndoAsync().ContinueWith(t => { Report(t.Result, "Restored the previous look"); RecheckApplied(); },
+                    TaskContinuationOptions.OnlyOnRanToCompletion), null);
+            if (busy)
+                ImGui.EndDisabled();
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip($"Worn {undo.AppliedAt.LocalDateTime:t}. Restores {undo.Before.Count} mods{(undo.GlamourerState is null ? "" : " and your previous Glamourer look")}.");
+        }
+
+        ImGui.SetNextItemWidth(200 * scale);
+        ImGui.InputTextWithHint("##outfitsearch", "Search outfits, tags, mods, items", ref search, 100);
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(140 * scale);
+        if (ImGui.BeginCombo("##outfitcategory", categoryFilter is null ? "All categories" : categoryFilter.Length == 0 ? "No category" : categoryFilter))
+        {
+            if (ImGui.Selectable("All categories", categoryFilter is null))
+                categoryFilter = null;
+            foreach (var c in outfits.VisibleOutfits().Select(o => o.Category).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase))
+                if (ImGui.Selectable(c, string.Equals(c, categoryFilter, StringComparison.OrdinalIgnoreCase)))
+                    categoryFilter = c;
+            if (ImGui.Selectable("No category", categoryFilter is { Length: 0 }))
+                categoryFilter = string.Empty;
+            ImGui.EndCombo();
+        }
+
+        ImGui.SameLine();
+        if (IconToggle(FontAwesomeIcon.Star, favouritesOnly, favouritesOnly ? "Showing favourites only" : "Show favourites only", Star))
+            favouritesOnly = !favouritesOnly;
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(130 * scale);
+        if (ImGui.BeginCombo("##outfitsort", SortName(prefs.Sort)))
+        {
+            foreach (var s in Enum.GetValues<OutfitSort>())
+                if (ImGui.Selectable(SortName(s), s == prefs.Sort))
+                    SetPrefs(prefs with { Sort = s });
+            ImGui.EndCombo();
+        }
+
+        ImGui.SameLine();
+        if (IconToggle(FontAwesomeIcon.ThLarge, !prefs.ListView, "Gallery view", null))
+            SetPrefs(prefs with { ListView = false });
+        ImGui.SameLine();
+        if (IconToggle(FontAwesomeIcon.List, prefs.ListView, "List view", null))
+            SetPrefs(prefs with { ListView = true });
+        if (!prefs.ListView)
+        {
+            ImGui.SameLine();
+            var width = prefs.CardWidth;
+            ImGui.SetNextItemWidth(110 * scale);
+            if (ImGui.SliderFloat("##cardsize", ref width, MinCard, MaxCard, "Size %.0f"))
+                prefs = prefs with { CardWidth = width };
+            if (ImGui.IsItemDeactivatedAfterEdit())
+                SetPrefs(prefs);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Card size");
+            ImGui.SameLine();
+            if (ImGui.SmallButton(prefs.Fill ? "Fill" : "Fit"))
+                SetPrefs(prefs with { Fill = !prefs.Fill });
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip(prefs.Fill
+                    ? "Fill: pictures fill the card (edges may be cropped). Click for Fit."
+                    : "Fit: whole picture shown, never cropped or stretched. Click for Fill.");
+        }
+
+        if (message is { } m)
+            ImGui.TextColored(messageIsError ? Bad : Good, m);
+        if (!glamourer.IsAvailable)
+            ImGui.TextColored(Warn, $"Glamourer: {glamourer.Status}");
+        if (!outfits.CanApply)
+            ImGui.TextColored(Warn, "Penumbra is not available: outfits can be viewed but not worn.");
+    }
+
+    private static string SortName(OutfitSort s) => s switch
+    {
+        OutfitSort.Newest => "Newest first",
+        OutfitSort.RecentlyChanged => "Recently edited",
+        OutfitSort.Category => "By category",
+        _ => "Name",
+    };
+
+    private static bool IconToggle(FontAwesomeIcon icon, bool on, string tooltip, Vector4? onColour)
+    {
+        ImGui.PushStyleColor(ImGuiCol.Text, on ? onColour ?? new Vector4(1f, 1f, 1f, 1f) : Dim);
+        ImGui.PushFont(UiBuilder.IconFont);
+        var clicked = ImGui.Button(icon.ToIconString() + "##" + icon);
+        ImGui.PopFont();
+        ImGui.PopStyleColor();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip(tooltip);
+        return clicked;
+    }
+
+    private void DrawEmpty()
+    {
+        ImGui.Spacing();
+        if (outfits.VisibleOutfits().Count == 0)
+        {
+            ImGui.TextWrapped("No outfits yet. Dress up, take a screenshot, then use \"Save Current Look…\" to add your first card. "
+                              + "You can also bring in looks from Glamourer with \"Import Glamourer Designs…\".");
+        }
+        else
+            ImGui.TextColored(Dim, "No outfit matches the search or filters.");
+    }
+
+    // ───────────── Gallery ─────────────
+
+    private void DrawGallery(IReadOnlyList<Outfit> list)
+    {
+        var scale = ImGuiHelpers.GlobalScale;
+        var style = ImGui.GetStyle();
+        var gap = 10f * scale;
+        var avail = ImGui.GetContentRegionAvail().X;
+        var width = MathF.Min(prefs.CardWidth * scale, MathF.Max(MinCard * scale, avail));
+        var columns = GalleryLayout.Columns(avail, width, gap);
+        var pad = 6f * scale;
+        var imageHeight = MathF.Round(width * ImageRatio);
+        var cardHeight = imageHeight + pad + ImGui.GetTextLineHeight() + pad + ImGui.GetFrameHeight() * 2 + style.ItemSpacing.Y + pad;
+        var busy = outfits.IsBusy || !outfits.CanApply;
+
+        for (var start = 0; start < list.Count; start += columns)
+        {
+            var rowStart = ImGui.GetCursorScreenPos();
+            var rowSize = new Vector2(avail, cardHeight);
+            if (ImGui.IsRectVisible(rowSize))
+                for (var c = 0; c < columns && start + c < list.Count; c++)
+                    DrawCard(list[start + c], rowStart + new Vector2(c * (width + gap), 0), width, imageHeight, cardHeight, pad, busy);
+
+            // One item per row keeps the layout (and the scroll range) right whether or not the row was drawn.
+            ImGui.SetCursorScreenPos(rowStart);
+            ImGui.Dummy(rowSize);
+            ImGui.Dummy(new Vector2(0, gap - style.ItemSpacing.Y * 2));
+        }
+    }
+
+    private void DrawCard(Outfit o, Vector2 pos, float width, float imageHeight, float cardHeight, float pad, bool busy)
+    {
+        var scale = ImGuiHelpers.GlobalScale;
+        var draw = ImGui.GetWindowDrawList();
+        var isApplied = applied.Contains(o.Id);
+        var rounding = 6f * scale;
+        draw.AddRectFilled(pos, pos + new Vector2(width, cardHeight), ImGui.GetColorU32(CardBg), rounding);
+        if (isApplied)
+            draw.AddRect(pos, pos + new Vector2(width, cardHeight), ImGui.GetColorU32(Good with { W = 0.7f }), rounding, ImDrawFlags.None, 1.5f * scale);
+
+        ImGui.PushID($"outfit{o.Id}");
+
+        // Picture (the largest part of the card).
+        var imageMin = pos;
+        var imageSize = new Vector2(width, imageHeight);
+        draw.AddRectFilled(imageMin, imageMin + imageSize, ImGui.GetColorU32(ImageBg), rounding, ImDrawFlags.RoundCornersTop);
+        var tex = Picture(o);
+        if (tex is not null)
+            DrawPicture(draw, tex, imageMin, imageSize, prefs.Fill, rounding);
+        else
+        {
+            var text = o.ImageFile is null ? "No screenshot" : "Loading…";
+            var ts = ImGui.CalcTextSize(text);
+            var buttonSize = new Vector2(MathF.Min(width - pad * 4, 150 * scale), ImGui.GetFrameHeight());
+            var middle = imageMin + imageSize / 2;
+            draw.AddText(new Vector2(middle.X - ts.X / 2, middle.Y - ts.Y - buttonSize.Y / 2 - pad), ImGui.GetColorU32(Dim), text);
+            if (o.ImageFile is null || images.PathOf(o.ImageFile) is null)
+            {
+                ImGui.SetCursorScreenPos(middle - buttonSize / 2);
+                if (ImGui.Button("Add Screenshot", buttonSize))
+                    PickPicture(o);
+            }
+        }
+
+        // Favourite star (top left) and Applied badge (top right).
+        ImGui.SetCursorScreenPos(imageMin + new Vector2(pad, pad));
+        ImGui.PushFont(UiBuilder.IconFont);
+        var starSize = ImGui.CalcTextSize(FontAwesomeIcon.Star.ToIconString());
+        draw.AddRectFilled(imageMin + new Vector2(pad * 0.5f), imageMin + new Vector2(pad * 1.5f) + starSize, ImGui.GetColorU32(new Vector4(0, 0, 0, 0.45f)), rounding);
+        ImGui.TextColored(o.Favourite ? Star : new Vector4(1, 1, 1, 0.45f), FontAwesomeIcon.Star.ToIconString());
+        ImGui.PopFont();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip(o.Favourite ? "Favourite (click to remove)" : "Add to favourites");
+        if (ImGui.IsItemClicked())
+            Run(outfits.SetFavouriteAsync(o.Id, !o.Favourite), null);
+        if (isApplied)
+        {
+            const string label = "Applied";
+            var ls = ImGui.CalcTextSize(label);
+            var max = imageMin + new Vector2(width - pad, pad + ls.Y + pad * 0.6f);
+            var min = max - new Vector2(ls.X + pad * 2, ls.Y + pad * 0.6f);
+            draw.AddRectFilled(min, max, ImGui.GetColorU32(new Vector4(0.12f, 0.35f, 0.2f, 0.9f)), rounding);
+            draw.AddText(min + new Vector2(pad, pad * 0.3f), ImGui.GetColorU32(new Vector4(0.75f, 1f, 0.8f, 1f)), label);
+        }
+
+        // Name, centred under the picture.
+        var name = Fit(o.Name, width - pad * 2);
+        var nameY = imageMin.Y + imageHeight + pad;
+        ImGui.SetCursorScreenPos(new Vector2(pos.X + (width - ImGui.CalcTextSize(name).X) / 2, nameY));
+        ImGui.TextUnformatted(name);
+        if (name != o.Name && ImGui.IsItemHovered())
+            ImGui.SetTooltip(o.Name);
+
+        // Actions: Wear This (main), then Edit and Delete.
+        var inner = width - pad * 2;
+        ImGui.SetCursorScreenPos(new Vector2(pos.X + pad, nameY + ImGui.GetTextLineHeight() + pad));
+        var wearingThis = wearing == o.Id;
+        if (busy)
+            ImGui.BeginDisabled();
+        ImGui.PushStyleColor(ImGuiCol.Button, WearButton);
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, WearHover);
+        if (ImGui.Button(wearingThis ? "Wearing…" : "Wear This", new Vector2(inner, 0)))
+            _ = Wear(o, preview: false);
+        ImGui.PopStyleColor(2);
+        if (busy)
+            ImGui.EndDisabled();
+        var half = (inner - ImGui.GetStyle().ItemSpacing.X) / 2;
+        ImGui.SetCursorScreenPos(new Vector2(pos.X + pad, ImGui.GetCursorScreenPos().Y));
+        if (ImGui.Button("Edit", new Vector2(half, 0)))
+            saveWindow.Open(o);
+        ImGui.SameLine();
+        if (ImGui.Button("Delete", new Vector2(half, 0)))
+            pendingDelete = o.Id;
+
+        // Hover on the picture (not on a button or the star): a short summary; details are in Edit.
+        if (!ImGui.IsAnyItemHovered() && ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(imageMin, imageMin + imageSize))
+            ImGui.SetTooltip(Summary(o, isApplied));
+
+        ImGui.PopID();
+    }
+
+    /// <summary>Draws a picture in the box keeping its shape: Fit shows all of it (letterboxed), Fill covers the box (centre crop).</summary>
+    private static void DrawPicture(ImDrawListPtr draw, IDalamudTextureWrap tex, Vector2 min, Vector2 box, bool fill, float rounding)
+    {
+        if (fill)
+        {
+            var (uv0, uv1) = GalleryLayout.Fill(tex.Width, tex.Height, box);
+            draw.AddImageRounded(tex.Handle, min, min + box, uv0, uv1, 0xFFFFFFFF, rounding, ImDrawFlags.RoundCornersTop);
+            return;
+        }
+
+        var (offset, size) = GalleryLayout.Fit(tex.Width, tex.Height, box);
+        draw.AddImage(tex.Handle, min + offset, min + offset + size);
+    }
+
+    private IDalamudTextureWrap? Picture(Outfit o)
+    {
+        if (o.ImageFile is not { } file)
+            return null;
+        var all = outfits.Outfits;
+        if (!ReferenceEquals(all, picturePathsFor))
+        {
+            picturePaths.Clear(); // outfits reloaded: a picture may have been replaced or removed
+            picturePathsFor = all;
+        }
+
+        if (!picturePaths.TryGetValue((o.Id, file), out var path))
+            picturePaths[(o.Id, file)] = path = images.PathOf(file);
+        if (path is null)
+            return null;
+        var tex = textures.GetFromFile(path).GetWrapOrDefault();
+        return tex is { Width: > 0, Height: > 0 } ? tex : null;
+    }
+
+    private static string Fit(string text, float width)
+    {
+        if (ImGui.CalcTextSize(text).X <= width)
+            return text;
+        for (var n = text.Length - 1; n > 0; n--)
+        {
+            var cut = text[..n].TrimEnd() + "…";
+            if (ImGui.CalcTextSize(cut).X <= width)
+                return cut;
+        }
+
+        return "…";
+    }
+
+    private static string Summary(Outfit o, bool isApplied)
+    {
+        var lines = new List<string> { o.Name };
+        if (isApplied)
+            lines.Add("Applied: everything it restores is in place now.");
+        if (o.Category is { } c)
+            lines.Add(c);
+        if (o.Tags is { Count: > 0 } t)
+            lines.Add(string.Join("  ", t.Select(x => $"#{x}")));
+        lines.Add(o.Snapshot is { } s ? $"{SaveOutfitWindow.ModeName(s.Mode)} · {o.Mods.Count} mods"
+            : o.DesignName is { } d ? $"Glamourer design \"{d}\" · {o.Mods.Count} mods" : $"{o.Mods.Count} mods");
+        return string.Join("\n", lines);
+    }
+
+    // ───────────── List view (optional) ─────────────
+
+    private void DrawList(IReadOnlyList<Outfit> list)
+    {
+        var scale = ImGuiHelpers.GlobalScale;
+        var thumb = new Vector2(54 * scale, 72 * scale);
+        var busy = outfits.IsBusy || !outfits.CanApply;
+        var buttons = 230 * scale;
+        foreach (var o in list)
+        {
+            ImGui.PushID($"outfitrow{o.Id}");
+            var start = ImGui.GetCursorScreenPos();
+            var draw = ImGui.GetWindowDrawList();
+            draw.AddRectFilled(start, start + thumb, ImGui.GetColorU32(ImageBg), 4f * scale);
+            if (Picture(o) is { } tex)
+                DrawPicture(draw, tex, start, thumb, false, 0);
+            ImGui.Dummy(thumb);
+            ImGui.SameLine();
+            ImGui.BeginGroup();
+            if (o.Favourite)
+            {
+                ImGui.PushFont(UiBuilder.IconFont);
+                ImGui.TextColored(Star, FontAwesomeIcon.Star.ToIconString());
+                ImGui.PopFont();
+                ImGui.SameLine();
+            }
+
+            ImGui.TextUnformatted(o.Name);
+            if (applied.Contains(o.Id))
+            {
+                ImGui.SameLine();
+                ImGui.TextColored(Good, "Applied");
+            }
+
+            ImGui.TextColored(Dim, string.Join(" · ", new[] { o.Category, o.Tags is { Count: > 0 } t ? string.Join(" ", t.Select(x => $"#{x}")) : null }.OfType<string>()));
+            ImGui.EndGroup();
+
+            ImGui.SameLine(MathF.Max(ImGui.GetCursorPosX(), ImGui.GetContentRegionMax().X - buttons));
+            if (busy)
+                ImGui.BeginDisabled();
+            ImGui.PushStyleColor(ImGuiCol.Button, WearButton);
+            ImGui.PushStyleColor(ImGuiCol.ButtonHovered, WearHover);
+            if (ImGui.Button(wearing == o.Id ? "Wearing…" : "Wear This"))
+                _ = Wear(o, preview: false);
+            ImGui.PopStyleColor(2);
+            if (busy)
+                ImGui.EndDisabled();
+            ImGui.SameLine();
+            if (ImGui.Button("Edit"))
+                saveWindow.Open(o);
+            ImGui.SameLine();
+            if (ImGui.Button("Delete"))
+                pendingDelete = o.Id;
+            ImGui.Separator();
+            ImGui.PopID();
+        }
+    }
+
+    // ───────────── Pictures ─────────────
+
+    private void PickPicture(Outfit o)
+    {
+        var id = o.Id;
+        files.OpenFileDialog("Choose a screenshot for this outfit", "Pictures{.png,.jpg,.jpeg}", (ok, picked) =>
+        {
+            if (!ok || picked.Count == 0)
+                return;
+            Run(images.ImportAsync(picked[0]).ContinueWith(t => outfits.SetImageAsync(id, t.Result), TaskContinuationOptions.OnlyOnRanToCompletion).Unwrap(),
+                "Screenshot added");
+        }, 1, SaveOutfitWindow.ScreenshotFolder(), false);
+    }
+
+    // ───────────── Wearing ─────────────
+
+    /// <summary>
+    /// Plans the outfit and wears it straight away when nothing needs attention; otherwise (or for a preview) shows the changes.
+    /// </summary>
+    private async Task Wear(Outfit o, bool preview)
+    {
+        if (outfits.IsBusy)
+            return;
+        wearing = o.Id;
+        try
+        {
+            var plan = await outfits.PlanAsync(o).ConfigureAwait(false);
+            var attention = outfits.AttentionFor(plan);
+            if (preview || attention.Count > 0)
+            {
+                keepEnabled = [];
+                pendingAttention = attention;
+                pendingPlan = plan;
+                return;
+            }
+
+            var outcome = await outfits.ApplyAsync(plan, new HashSet<ModId>()).ConfigureAwait(false);
+            Report(outcome, $"Wearing \"{o.Name}\"");
+        }
+        catch (Exception ex)
+        {
+            Say(ex.Message, true);
+        }
+        finally
+        {
+            wearing = null;
+            RecheckApplied();
+        }
+    }
+
+    // ───────────── Character profiles ─────────────
 
     private void DrawProfiles()
     {
@@ -196,233 +701,8 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
         ImGui.EndPopup();
     }
 
-    private void DrawHeader()
-    {
-        DrawProfiles();
-        if (ImGui.Button("Save current look…"))
-            saveWindow.Open(null);
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Starts a new outfit from the clothing and accessory mods that are switched on now.");
-        ImGui.SameLine();
-        if (ImGui.Button("Reload"))
-            _ = Refresh();
 
-        if (outfits.LastApply is { } undo)
-        {
-            ImGui.SameLine();
-            var busy = outfits.IsBusy; // read once: starting the undo flips it mid-frame
-            if (busy)
-                ImGui.BeginDisabled();
-            if (ImGui.Button($"Undo \"{undo.OutfitName}\""))
-                Run(outfits.UndoAsync().ContinueWith(t => Report(t.Result, "Restored the previous look"), TaskContinuationOptions.OnlyOnRanToCompletion), null);
-            if (busy)
-                ImGui.EndDisabled();
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip($"Applied {undo.AppliedAt.LocalDateTime:t}. Restores {undo.Before.Count} mods{(undo.GlamourerState is null ? "" : " and your previous Glamourer look")}.");
-        }
-
-        ImGui.SameLine();
-        ImGui.TextColored(glamourer.IsAvailable ? Dim : Warn, $"Glamourer: {glamourer.Status}");
-        if (message is { } m)
-            ImGui.TextColored(messageIsError ? Bad : Good, m);
-        if (!outfits.CanApply)
-            ImGui.TextColored(Warn, "Penumbra is not available: outfits can be viewed but not applied.");
-    }
-
-    private void DrawList(Vector2 size)
-    {
-        if (!ImGui.BeginChild("##outfitlist", size, true))
-        {
-            ImGui.EndChild();
-            return;
-        }
-
-        var visible = outfits.VisibleOutfits();
-        if (visible.Count == 0)
-            ImGui.TextColored(Dim, outfits.Outfits.Count == 0 ? "No outfits yet." : "No outfits for this profile yet.");
-        foreach (var o in visible)
-        {
-            if (ImGui.Selectable($"{o.Name}##o{o.Id}", selected == o.Id && selectedDesign is null))
-            {
-                selected = o.Id;
-                selectedDesign = null;
-            }
-
-            ImGui.TextColored(Dim, $"    {o.Mods.Count} mods{(o.DesignName is { } d ? $" · {d}" : "")}{(o.ProfileId is null && profiles.Profiles.Count > 0 ? " · shared" : "")}");
-        }
-
-        ImGui.Spacing();
-        ImGui.Separator();
-        ImGui.TextUnformatted($"Glamourer designs ({designs.Count})");
-        if (!glamourer.IsAvailable)
-            ImGui.TextColored(Dim, "Shown when Glamourer is loaded.");
-        else
-        {
-            ImGui.SetNextItemWidth(-1);
-            ImGui.InputTextWithHint("##designfilter", "Filter designs", ref designFilter, 100);
-            foreach (var d in designs)
-            {
-                var label = d.Path ?? d.Name;
-                if (designFilter.Length > 0 && !label.Contains(designFilter, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                var saved = outfits.SavedFor(d.Id) is not null;
-                if (ImGui.Selectable($"{label}{(saved ? "  (saved)" : "")}##d{d.Id}", selectedDesign == d.Id))
-                {
-                    selectedDesign = d.Id;
-                    designMods = glamourer.GetDesignModsAsync(d.Id);
-                }
-            }
-        }
-
-        ImGui.EndChild();
-    }
-
-    private void DrawOutfit(Outfit o)
-    {
-        var scale = Dalamud.Interface.Utility.ImGuiHelpers.GlobalScale;
-        var tex = images.PathOf(o.ImageFile) is { } picture ? textures.GetFromFile(picture).GetWrapOrDefault() : null;
-        if (tex is { Width: > 0, Height: > 0 })
-        {
-            var height = 180 * scale;
-            ImGui.Image(tex.Handle, new Vector2(height * tex.Width / tex.Height, height));
-            ImGui.SameLine();
-        }
-
-        ImGui.BeginGroup();
-        ImGui.TextUnformatted(o.Name);
-        if (o.Category is { } category)
-            ImGui.TextColored(Good, category);
-        if (o.Tags is { Count: > 0 } tags)
-            ImGui.TextColored(Dim, string.Join("  ", tags.Select(t => $"#{t}")));
-        if (o.Snapshot is { } s)
-        {
-            ImGui.TextColored(Dim, $"{SaveOutfitWindow.ModeName(s.Mode)} · {o.Mods.Count} mods{(s.CollectionName is { } c ? $" from \"{c}\"" : "")}");
-            ImGui.TextColored(Dim, $"Restores: {DescribeParts(s)}");
-        }
-        else
-            ImGui.TextColored(Dim, $"{o.Mods.Count} mods · Glamourer design: {o.DesignName ?? "none"} · switches off {string.Join(" and ", o.Scope)} mods that collide with it");
-        if (o.Note is { Length: > 0 } note)
-            ImGui.TextWrapped(note);
-        ImGui.EndGroup();
-
-        var canApply = outfits.CanApply && !outfits.IsBusy;
-        if (!canApply)
-            ImGui.BeginDisabled();
-        if (ImGui.Button("Apply…"))
-            _ = PreparePlan(o);
-        if (!canApply)
-            ImGui.EndDisabled();
-        ImGui.SameLine();
-        if (ImGui.Button("Edit"))
-            saveWindow.Open(o);
-        ImGui.SameLine();
-        if (ImGui.Button("Delete…"))
-            pendingDelete = o.Id;
-
-        if (o.Snapshot is { ChangedItems.Count: > 0 } snap && ImGui.CollapsingHeader($"Changed items ({snap.ChangedItems.Count})###changeditems"))
-            ImGui.TextWrapped(string.Join(" · ", snap.ChangedItems));
-        ImGui.Separator();
-        var rows = library.Snapshot.Mods.ToDictionary(r => r.Id);
-        foreach (var m in o.Mods)
-        {
-            ImGui.PushID(m.Mod.Directory);
-            thumbnails.Draw(m.Mod, 40f, string.Empty);
-            ImGui.SameLine();
-            ImGui.BeginGroup();
-            ImGui.TextUnformatted(m.Name);
-            if (!rows.TryGetValue(m.Mod, out var row))
-                ImGui.TextColored(Bad, "Not installed (will be skipped)");
-            else
-                ImGui.TextColored(row.Enabled ? Good : Dim, (row.Enabled ? "on now" : "off now") + (m.Priority is { } pr ? $" · saved priority {pr}" : ""));
-            if (m.Options.Count > 0)
-            {
-                ImGui.SameLine();
-                ImGui.TextColored(Dim, string.Join(" · ", m.Options.Select(kv => $"{kv.Key}: {string.Join(", ", kv.Value)}")));
-            }
-
-            ImGui.EndGroup();
-            ImGui.PopID();
-        }
-    }
-
-    private void DrawDesign(GlamourerDesign d)
-    {
-        ImGui.TextUnformatted(d.Name);
-        if (d.Path is { } path && path != d.Name)
-            ImGui.TextColored(Dim, path);
-        if (designMods is not { IsCompleted: true } task)
-        {
-            ImGui.TextColored(Dim, "Reading the design…");
-            return;
-        }
-
-        var (result, mods) = task.IsCompletedSuccessfully ? task.Result : (BridgeResult.Fail(task.Exception?.GetBaseException().Message ?? "Failed."), []);
-        if (!result.Ok)
-        {
-            ImGui.TextColored(Bad, result.Error ?? "Could not read the design.");
-            return;
-        }
-
-        var outfit = outfits.FromDesign(d, mods);
-        var off = mods.Count(m => !m.Enabled);
-        ImGui.TextColored(Dim, $"Glamourer design with {outfit.Mods.Count} linked mod(s) it switches on{(off > 0 ? $" ({off} it switches off are not used)" : "")}.");
-        if (outfits.SavedFor(d.Id) is { } saved)
-            ImGui.TextColored(Dim, $"Saved as outfit \"{saved.Name}\".");
-
-        var canApply = outfits.CanApply && !outfits.IsBusy;
-        if (!canApply)
-            ImGui.BeginDisabled();
-        if (ImGui.Button("Apply…"))
-            _ = PreparePlan(outfit);
-        if (!canApply)
-            ImGui.EndDisabled();
-        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("Same preview and undo as an outfit: switches on the design's mods with its options, switches off clothing mods that collide with it (you choose), applies the design.");
-        ImGui.SameLine();
-        if (ImGui.Button("Save as outfit"))
-            Run(outfits.SaveOutfitAsync(outfit).ContinueWith(t => { selected = t.Result; selectedDesign = null; }, TaskContinuationOptions.OnlyOnRanToCompletion),
-                "Saved as an outfit");
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Keeps it as a Wardrobe outfit (with the design's options) so you can edit it or give it to a profile.");
-
-        ImGui.Separator();
-        var rows = library.Snapshot.Mods.ToDictionary(r => r.Id);
-        if (mods.Count == 0)
-            ImGui.TextColored(Dim, "This design links no mods; applying it only changes the Glamourer look.");
-        foreach (var m in mods)
-        {
-            ImGui.PushID(m.Mod.Directory);
-            thumbnails.Draw(m.Mod, 40f, string.Empty);
-            ImGui.SameLine();
-            ImGui.BeginGroup();
-            ImGui.TextColored(m.Enabled ? new Vector4(1, 1, 1, 1) : Dim, m.Enabled ? m.Name : $"{m.Name} (the design switches it off: not used)");
-            if (!rows.TryGetValue(m.Mod, out var row))
-                ImGui.TextColored(Bad, "Not installed (will be skipped)");
-            else
-                ImGui.TextColored(row.Enabled ? Good : Dim, row.Enabled ? "on now" : "off now");
-            if (m.Options.Count > 0)
-            {
-                ImGui.SameLine();
-                ImGui.TextColored(Dim, string.Join(" · ", m.Options.Where(kv => kv.Value.Count > 0).Select(kv => $"{kv.Key}: {string.Join(", ", kv.Value)}")));
-            }
-
-            ImGui.EndGroup();
-            ImGui.PopID();
-        }
-    }
-
-    private async Task PreparePlan(Outfit o)
-    {
-        try
-        {
-            pendingPlan = await outfits.PlanAsync(o).ConfigureAwait(false);
-            keepEnabled = [];
-        }
-        catch (Exception ex)
-        {
-            Say(ex.Message, true);
-        }
-    }
+    // ───────────── Popups ─────────────
 
     private void DrawApplyPopup()
     {
@@ -437,13 +717,16 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
             return;
         }
 
-        ImGui.TextUnformatted($"Apply \"{plan.Outfit.Name}\" to collection \"{plan.Collection.Name}\"?");
+        var scale = ImGuiHelpers.GlobalScale;
+        ImGui.TextUnformatted($"Wear \"{plan.Outfit.Name}\" (collection \"{plan.Collection.Name}\")?");
+        foreach (var a in pendingAttention)
+            ImGui.TextColored(Warn, a);
         var fixedChanges = plan.Changes.Where(c => !c.Optional).ToList();
         var optional = plan.Changes.Where(c => c.Optional).ToList();
         if (fixedChanges.Count == 0 && optional.Count == 0 && !plan.AppliesDesign && !plan.AppliesLook)
             ImGui.TextColored(Good, "Everything is already as this outfit wants it.");
 
-        if (ImGui.BeginChild("##plan", new Vector2(560, Math.Min(380, 60 + (fixedChanges.Count + optional.Count) * 24f)), true))
+        if (ImGui.BeginChild("##plan", new Vector2(560 * scale, Math.Min(380 * scale, (60 + (fixedChanges.Count + optional.Count) * 24f) * scale)), true))
         {
             foreach (var c in fixedChanges)
                 ImGui.TextColored(c.Kind == ChangeKind.Enable ? Good : Dim, $"{c.Name}: {c.Detail}");
@@ -468,25 +751,28 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
         ImGui.EndChild();
         foreach (var m in plan.Missing)
             ImGui.TextColored(Bad, $"Not installed, skipped: {m.Name}");
-        if (plan.AppliesLook && plan.Outfit.Snapshot is { } look)
+        if (plan.AppliesLook)
             ImGui.TextColored(glamourer.IsAvailable ? Dim : Warn, glamourer.IsAvailable
-                ? $"Glamourer: puts back the saved look ({DescribeParts(look with { Parts = look.Parts & LookParts.Glamourer })}). Your current look is saved first, so Undo restores it exactly."
+                ? "Glamourer: puts back the saved look. Your current look is saved first, so Undo restores it exactly."
                 : "Glamourer is not available: the saved look will be skipped.");
-        if (plan.RestoresPriorities)
-            ImGui.TextColored(Dim, "The saved priorities are put back, so Smart Priority does not re-rank this outfit's mods.");
-        if (plan.AppliesDesign)
+        else if (plan.AppliesDesign)
             ImGui.TextColored(glamourer.IsAvailable ? Dim : Warn, glamourer.IsAvailable
                 ? $"Glamourer: applies \"{plan.Outfit.DesignName}\". Your current look is saved first, so Undo restores it exactly."
                 : $"Glamourer is not available: the design \"{plan.Outfit.DesignName}\" will be skipped.");
-        foreach (var w in plan.Warnings ?? [])
-            ImGui.TextColored(Warn, w);
-        ImGui.TextColored(Dim, "Your character is redrawn afterwards. Mods outside clothing and accessories are not touched.");
-        ImGui.TextColored(Dim, "Smart Priority then makes the outfit's mods win over other enabled mods where that is straightforward; anything that needs a decision is listed, not changed.");
+        ImGui.TextColored(Dim, plan.RestoresPriorities
+            ? "The saved priorities are put back. Your character is redrawn afterwards."
+            : "Smart Priority makes the outfit's mods win where that is straightforward. Your character is redrawn afterwards.");
 
-        if (ImGui.Button("Apply"))
+        ImGui.PushStyleColor(ImGuiCol.Button, WearButton);
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, WearHover);
+        var wear = ImGui.Button("Wear This");
+        ImGui.PopStyleColor(2);
+        if (wear)
         {
             var keep = keepEnabled.ToHashSet();
-            Run(outfits.ApplyAsync(plan, keep).ContinueWith(t => Report(t.Result, "Applied"), TaskContinuationOptions.OnlyOnRanToCompletion), null);
+            var name = plan.Outfit.Name;
+            Run(outfits.ApplyAsync(plan, keep).ContinueWith(t => { Report(t.Result, $"Wearing \"{name}\""); RecheckApplied(); },
+                TaskContinuationOptions.OnlyOnRanToCompletion), null);
             pendingPlan = null;
             ImGui.CloseCurrentPopup();
         }
@@ -509,7 +795,8 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
             return;
         var o = outfits.Outfits.FirstOrDefault(x => x.Id == pendingDelete);
         ImGui.TextUnformatted($"Delete the outfit \"{o?.Name}\"?");
-        ImGui.TextColored(Dim, "Only the outfit (and its picture copy) is deleted. Mods and Glamourer designs are not touched.");
+        ImGui.TextColored(Dim, "Only the outfit (and Wardrobe's copy of its picture) is deleted.");
+        ImGui.TextColored(Dim, "No mod is uninstalled, no Glamourer design is deleted, and your current appearance does not change.");
         if (ImGui.Button("Delete") && o is not null)
         {
             var picture = o.ImageFile;
@@ -518,7 +805,6 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
                 if (picture is not null && outfits.Outfits.All(x => x.ImageFile != picture))
                     images.Delete(picture);
             }), "Outfit deleted");
-            selected = null;
             pendingDelete = null;
             ImGui.CloseCurrentPopup();
         }
@@ -531,23 +817,6 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
         }
 
         ImGui.EndPopup();
-    }
-
-    private static string DescribeParts(OutfitSnapshot s)
-    {
-        var names = new List<string>();
-        if (s.GlamourerState is not null)
-        {
-            if ((s.Parts & LookParts.Equipment) != 0) names.Add("equipment");
-            if ((s.Parts & LookParts.Customization) != 0) names.Add("customization");
-            if ((s.Parts & LookParts.Dyes) != 0) names.Add("dyes");
-            if ((s.Parts & LookParts.AdvancedDyes) != 0) names.Add("advanced dyes");
-        }
-
-        if ((s.Parts & LookParts.EnabledMods) != 0) names.Add("mods");
-        if ((s.Parts & LookParts.ModOptions) != 0) names.Add("mod options");
-        if ((s.Parts & LookParts.ModPriorities) != 0) names.Add("mod priorities");
-        return names.Count == 0 ? "nothing" : string.Join(", ", names);
     }
 
     private void Report(ApplyOutcome r, string what)

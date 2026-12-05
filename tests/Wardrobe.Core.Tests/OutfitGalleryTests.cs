@@ -1,0 +1,127 @@
+using System.Numerics;
+using Wardrobe.Contracts.Engine;
+using Wardrobe.Contracts.Outfits;
+using Wardrobe.Core.Outfits;
+
+namespace Wardrobe.Core.Tests;
+
+public sealed class OutfitGalleryTests
+{
+    private static readonly DateTimeOffset T0 = new(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+    private static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> NoOptions = new Dictionary<string, IReadOnlyList<string>>();
+
+    private const string Look = """{"Equipment":{"Body":{"ItemId":5,"Stain":3,"Stain2":0},"Legs":{"ItemId":7,"Stain":0,"Stain2":0}},"Customize":{"Race":{"Value":1},"Hairstyle":{"Value":4}}}""";
+
+    private static Outfit O(long id, string name, string? image = null, string? category = null, bool favourite = false, int created = 0,
+        IReadOnlyList<string>? tags = null, IReadOnlyList<OutfitMod>? mods = null, Guid? design = null, OutfitSnapshot? snapshot = null)
+        => new(id, name, mods ?? [], OutfitPlanner.DefaultScope, design, design is null ? null : "Design", null, T0.AddDays(created), T0.AddDays(created),
+            Category: category, Tags: tags, ImageFile: image, Snapshot: snapshot, Favourite: favourite);
+
+    /// <summary>Six outfits like the gallery will meet: portrait, landscape, a missing picture file, none, a favourite, a design.</summary>
+    private static IReadOnlyList<Outfit> Six() =>
+    [
+        O(1, "Winter Sweater", "portrait.png", "Casual", tags: ["cozy", "winter"], created: 1),
+        O(2, "Beach Day", "landscape.jpg", "Swimwear", created: 5),
+        O(3, "Lost Picture", "gone.png", "Casual", created: 2),
+        O(4, "No Picture Yet", created: 3),
+        O(5, "Ball Gown", "gown.png", "Formal", favourite: true, created: 4,
+            mods: [new OutfitMod(new ModId("GownMod"), "Glittering Gown", NoOptions)]),
+        O(6, "Glamourer: Raid", design: Guid.NewGuid(), created: 6),
+    ];
+
+    [Fact]
+    public void Every_outfit_is_shown_without_filters_and_sorted_by_name()
+        => Assert.Equal(["Ball Gown", "Beach Day", "Glamourer: Raid", "Lost Picture", "No Picture Yet", "Winter Sweater"],
+            OutfitGallery.Apply(Six(), new GalleryQuery()).Select(o => o.Name));
+
+    [Fact]
+    public void Search_category_favourites_and_sort()
+    {
+        Assert.Equal(["Winter Sweater"], OutfitGallery.Apply(Six(), new GalleryQuery("cozy")).Select(o => o.Name));      // tag
+        Assert.Equal(["Ball Gown"], OutfitGallery.Apply(Six(), new GalleryQuery("glittering")).Select(o => o.Name));     // mod name
+        Assert.Equal(["Ball Gown"], OutfitGallery.Apply(Six(), new GalleryQuery("gown formal")).Select(o => o.Name));    // every word
+        Assert.Equal(["Lost Picture", "Winter Sweater"], OutfitGallery.Apply(Six(), new GalleryQuery(Category: "casual")).Select(o => o.Name));
+        Assert.Equal(["Glamourer: Raid", "No Picture Yet"], OutfitGallery.Apply(Six(), new GalleryQuery(Category: "")).Select(o => o.Name));
+        Assert.Equal(["Ball Gown"], OutfitGallery.Apply(Six(), new GalleryQuery(FavouritesOnly: true)).Select(o => o.Name));
+        Assert.Equal(6, OutfitGallery.Apply(Six(), new GalleryQuery(Sort: OutfitSort.Newest))[0].Id);
+        Assert.Equal(["Lost Picture", "Winter Sweater", "Ball Gown", "Beach Day", "Glamourer: Raid", "No Picture Yet"],
+            OutfitGallery.Apply(Six(), new GalleryQuery(Sort: OutfitSort.Category)).Select(o => o.Name));
+    }
+
+    [Theory]
+    [InlineData(1000f, 240f, 10f, 4)]
+    [InlineData(760f, 240f, 10f, 3)]
+    [InlineData(1500f, 240f, 10f, 6)]
+    [InlineData(200f, 240f, 10f, 1)]   // narrower than one card: still one column
+    [InlineData(1000f, 400f, 10f, 2)]
+    [InlineData(1000f, 160f, 10f, 5)]
+    public void Columns_follow_the_width(float available, float card, float gap, int expected)
+        => Assert.Equal(expected, GalleryLayout.Columns(available, card, gap));
+
+    [Fact]
+    public void Fit_keeps_the_whole_picture_and_its_shape()
+    {
+        var box = new Vector2(240, 320);
+        var (offset, size) = GalleryLayout.Fit(1920, 1080, box); // landscape gpose shot: full width, letterboxed
+        Assert.Equal(240f, size.X, 3);
+        Assert.Equal(135f, size.Y, 3);
+        Assert.Equal(92.5f, offset.Y, 3);
+
+        (offset, size) = GalleryLayout.Fit(900, 1600, box);      // tall portrait: full height, pillarboxed
+        Assert.Equal(320f, size.Y, 3);
+        Assert.Equal(180f, size.X, 3);
+        Assert.Equal(30f, offset.X, 3);
+
+        Assert.Equal((Vector2.Zero, Vector2.Zero), GalleryLayout.Fit(0, 0, box)); // picture not loaded
+    }
+
+    [Fact]
+    public void Fill_crops_the_centre_without_stretching()
+    {
+        var box = new Vector2(240, 320);
+        var (uv0, uv1) = GalleryLayout.Fill(1920, 1080, box);
+        Assert.Equal((0f, 1f), (uv0.Y, uv1.Y));
+        var w = uv1.X - uv0.X;
+        Assert.Equal(box.X / box.Y, w * 1920 / 1080, 3);         // shown part has the box's shape
+        Assert.Equal(0.5f, (uv0.X + uv1.X) / 2, 3);              // centred
+
+        (uv0, uv1) = GalleryLayout.Fill(900, 1600, box);
+        Assert.Equal((0f, 1f), (uv0.X, uv1.X));
+        Assert.Equal(box.X / box.Y, 900 / (1600 * (uv1.Y - uv0.Y)), 3);
+    }
+
+    private static ModSettings S(bool on, int priority = 0, string? option = null)
+        => new(on, priority, option is null ? new Dictionary<string, IReadOnlyList<string>>() : new Dictionary<string, IReadOnlyList<string>> { ["Fit"] = [option] }, false, false);
+
+    [Fact]
+    public void Applied_only_when_everything_it_restores_is_in_place()
+    {
+        var mod = new OutfitMod(new ModId("Top"), "Top", new Dictionary<string, IReadOnlyList<string>> { ["Fit"] = ["Loose"] }, 7);
+        var snapshot = new OutfitSnapshot(CaptureMode.CompleteOutfit, LookParts.All, Look, [], "c");
+        var outfit = O(1, "o", mods: [mod], snapshot: snapshot);
+        var right = new Dictionary<ModId, ModSettings> { [mod.Mod] = S(true, 7, "Loose") };
+
+        Assert.True(OutfitGallery.IsApplied(outfit, right, Look));
+        Assert.False(OutfitGallery.IsApplied(outfit, right, null));                                                    // look unknown
+        Assert.False(OutfitGallery.IsApplied(outfit, new Dictionary<ModId, ModSettings> { [mod.Mod] = S(false, 7, "Loose") }, Look));
+        Assert.False(OutfitGallery.IsApplied(outfit, new Dictionary<ModId, ModSettings> { [mod.Mod] = S(true, 7, "Tight") }, Look));
+        Assert.False(OutfitGallery.IsApplied(outfit, new Dictionary<ModId, ModSettings> { [mod.Mod] = S(true, 2, "Loose") }, Look));
+        Assert.False(OutfitGallery.IsApplied(outfit, right, Look.Replace("\"ItemId\":5", "\"ItemId\":6")));            // other gear
+        Assert.False(OutfitGallery.IsApplied(outfit, right, Look.Replace("\"Stain\":3", "\"Stain\":4")));              // other dye
+        Assert.False(OutfitGallery.IsApplied(outfit, right, Look.Replace("\"Value\":4", "\"Value\":9")));              // other hair
+
+        // Parts that are not restored are not compared.
+        var gearOnly = outfit with { Snapshot = snapshot with { Parts = LookParts.Equipment | LookParts.EnabledMods } };
+        Assert.True(OutfitGallery.IsApplied(gearOnly, new Dictionary<ModId, ModSettings> { [mod.Mod] = S(true, 2, "Tight") },
+            Look.Replace("\"Stain\":3", "\"Stain\":4").Replace("\"Value\":4", "\"Value\":9")));
+    }
+
+    [Fact]
+    public void Designs_and_empty_outfits_are_never_reported_as_applied()
+    {
+        var on = new Dictionary<ModId, ModSettings> { [new ModId("GownMod")] = S(true) };
+        Assert.False(OutfitGallery.IsApplied(O(6, "design", design: Guid.NewGuid(), mods: [new OutfitMod(new ModId("GownMod"), "g", NoOptions)]), on, Look));
+        Assert.False(OutfitGallery.IsApplied(O(4, "nothing"), on, Look));
+        Assert.True(OutfitGallery.IsApplied(O(5, "old outfit", mods: [new OutfitMod(new ModId("GownMod"), "g", NoOptions)]), on, null)); // mods only
+    }
+}
