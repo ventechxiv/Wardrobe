@@ -963,7 +963,9 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
             ImGui.TextColored(ext?.BodyAvailable == true ? Dim : Warn, ext?.BodyAvailable == true
                 ? s.BodyScale!.State == ExternalCapture.Nothing
                     ? "Customize+: no body scaling was active when saved; a temporary empty profile is applied (your profiles are not changed)."
-                    : $"Customize+: applies the saved body scaling (\"{s.BodyScale.ProfileName ?? "saved copy"}\") as a temporary profile; your profiles are not changed."
+                    : s.BodyScale.ProfileId is not null && s.BodyScale.Templates.Count > 0
+                        ? $"Customize+: ticks the saved templates in \"{s.BodyScale.ProfileName ?? "the saved profile"}\" ({string.Join(", ", s.BodyScale.Templates.Where(t => t.Enabled).Select(t => t.Name))}); Undo puts the old ticks back."
+                        : "Customize+: applies the saved body scaling as a temporary profile (Customize+ shows your character as locked until you undo)."
                 : "Customize+ is not available: the saved body scaling will be skipped.");
         else if (ext?.AppliedBody is not null)
             ImGui.TextColored(Dim, "Customize+: this outfit has no body scaling saved; the one Wardrobe applied earlier stays.");

@@ -179,6 +179,25 @@ public sealed class AppearanceCaptureTests
             return BridgeResult.Success;
         }
 
+        // The user's profiles: profile id → its templates (id, name, ticked).
+        public Dictionary<Guid, List<BodyScaleTemplate>> Profiles { get; } = [];
+        public Guid? Active { get; set; }
+
+        public Task<(BridgeResult Result, IReadOnlyList<BodyScaleTemplate>? Templates)> GetTemplatesAsync(Guid profile, CancellationToken ct = default)
+            => Task.FromResult(Profiles.TryGetValue(profile, out var t)
+                ? (BridgeResult.Success, (IReadOnlyList<BodyScaleTemplate>?)t.ToList())
+                : (BridgeResult.Fail("The saved Customize+ profile no longer exists."), null));
+
+        public Task<BridgeResult> SetTemplateEnabledAsync(Guid profile, Guid template, bool enabled, CancellationToken ct = default)
+        {
+            if (!Profiles.TryGetValue(profile, out var list) || list.FindIndex(t => t.Id == template) is var i && i < 0)
+                return Task.FromResult(BridgeResult.Fail("gone"));
+            list[i] = list[i] with { Enabled = enabled };
+            return Task.FromResult(BridgeResult.Success);
+        }
+
+        public Task<Guid?> GetActiveProfileIdAsync(CancellationToken ct = default) => Task.FromResult(Active);
+
         public Task<SavedProfileStatus> CompareAsync(BodyScaleSnapshot saved, CancellationToken ct = default) => Task.FromResult(SavedProfileStatus.Same);
         public void Open() { }
     }
@@ -251,6 +270,86 @@ public sealed class AppearanceCaptureTests
         Assert.Null(body.Current);
         Assert.Null(heels.Current);
         Assert.Empty(problems);
+    }
+
+    private static BodyScaleSnapshot SavedProfile(Guid profile, params BodyScaleTemplate[] templates)
+        => new(ExternalCapture.Complete, profile, "test", templates, Bones, 1, ExternalAppearanceService.Hash(Bones), null, DateTimeOffset.Now);
+
+    [Fact]
+    public async Task Saved_templates_are_ticked_in_the_users_profile_and_undo_puts_the_old_ticks_back()
+    {
+        Guid profile = Guid.NewGuid(), zoey = Guid.NewGuid(), test = Guid.NewGuid();
+        var body = new FakeBody { Active = profile };
+        body.Profiles[profile] = [new(zoey, "Zoey", false, 10), new(test, "test", true, 10)];
+        using var ext = new ExternalAppearanceService(body, null);
+        var problems = new List<string>();
+
+        // Saved with "Zoey" ticked and "test" unticked.
+        var outfit = WithExternal("Zoey", SavedProfile(profile, new BodyScaleTemplate(zoey, "Zoey", true, 10), new(test, "test", false, 10)), null);
+        var before = ext.Remember(outfit.Snapshot);
+        var switched = await ext.ApplyAsync(outfit, problems, Ct);
+
+        Assert.Empty(problems);
+        Assert.Empty(body.Applied); // no temporary profile: the user's profile stays editable
+        Assert.Null(ext.AppliedBody);
+        Assert.Equal([true, false], body.Profiles[profile].Select(t => t.Enabled));
+        Assert.Equal(2, switched.Count);
+
+        await ext.RestoreAsync(before with { Templates = switched }, problems, Ct);
+        Assert.Equal([false, true], body.Profiles[profile].Select(t => t.Enabled));
+        Assert.Empty(problems);
+        Assert.Equal(0, body.Clears); // never removes a temporary profile Wardrobe did not set
+    }
+
+    [Fact]
+    public async Task A_deleted_profile_or_template_falls_back_to_the_saved_copy_and_says_so()
+    {
+        Guid profile = Guid.NewGuid(), zoey = Guid.NewGuid();
+        var body = new FakeBody { Active = profile };
+        using var ext = new ExternalAppearanceService(body, null);
+        var problems = new List<string>();
+
+        await ext.ApplyAsync(WithExternal("Gone", SavedProfile(profile, new BodyScaleTemplate(zoey, "Zoey", true, 10)), null), problems, Ct);
+        Assert.Equal(Bones, body.Current);
+        Assert.Single(problems);
+
+        // The profile is back but the ticked template was deleted: still the fallback.
+        body.Profiles[profile] = [new(Guid.NewGuid(), "Other", true, 3)];
+        problems.Clear();
+        await ext.ApplyAsync(WithExternal("Gone", SavedProfile(profile, new BodyScaleTemplate(zoey, "Zoey", true, 10)), null), problems, Ct);
+        Assert.Contains(problems, p => p.Contains("\"Zoey\""));
+        Assert.Equal(Bones, body.Current);
+    }
+
+    [Fact]
+    public async Task Switching_templates_removes_wardrobes_temporary_profile_and_warns_when_the_profile_is_not_active()
+    {
+        Guid profile = Guid.NewGuid(), zoey = Guid.NewGuid();
+        var body = new FakeBody { Active = Guid.NewGuid() };
+        body.Profiles[profile] = [new(zoey, "Zoey", false, 10)];
+        using var ext = new ExternalAppearanceService(body, null);
+        var problems = new List<string>();
+
+        await ext.ApplyAsync(WithExternal("Old", ExternalAppearanceService.BodyFromJson(Bones, null, DateTimeOffset.Now), null), problems, Ct);
+        Assert.NotNull(ext.AppliedBody);
+
+        await ext.ApplyAsync(WithExternal("Zoey", SavedProfile(profile, new BodyScaleTemplate(zoey, "Zoey", true, 10)), null), problems, Ct);
+        Assert.Null(body.Current);
+        Assert.Null(ext.AppliedBody);
+        Assert.True(body.Profiles[profile][0].Enabled);
+        Assert.Contains(problems, p => p.Contains("not the profile applied"));
+    }
+
+    [Fact]
+    public void Merged_undo_keeps_the_earliest_template_state()
+    {
+        Guid p = Guid.NewGuid(), a = Guid.NewGuid(), b = Guid.NewGuid();
+        var c = new CollectionInfo(new CollectionId(Guid.NewGuid()), "Self");
+        var first = new UndoRecord("a", c, [], null, DateTimeOffset.Now, External: new ExternalBefore(true, null, false, null, [new(p, a, "A", false)]));
+        var second = new UndoRecord("b", c, [], null, DateTimeOffset.Now,
+            External: new ExternalBefore(true, null, false, null, [new(p, a, "A", true), new(p, b, "B", true)]));
+        var merged = UndoRecords.Merge(first, second).External!.Templates!;
+        Assert.Equal([(a, false), (b, true)], merged.Select(t => (t.TemplateId, t.Enabled)));
     }
 
     [Fact]

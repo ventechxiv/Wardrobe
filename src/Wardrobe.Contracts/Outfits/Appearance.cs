@@ -67,8 +67,8 @@ public enum ExternalCapture
 
 /// <summary>
 /// Customize+ part of a look. <see cref="BonesJson"/> is Customize+'s own profile JSON (every enabled template merged into one bone set)
-/// as returned by its IPC, so the saved proportions do not change when the user later edits the template. <see cref="ProfileId"/> and
-/// <see cref="Templates"/> are references for display and change detection only.
+/// as returned by its IPC. Wearing the look ticks the saved <see cref="Templates"/> in <see cref="ProfileId"/> again (so later edits to those
+/// templates show); <see cref="BonesJson"/> is the fallback when that profile or a ticked template no longer exists.
 /// </summary>
 public sealed record BodyScaleSnapshot(
     ExternalCapture State,
@@ -118,9 +118,10 @@ public enum SavedProfileStatus
 }
 
 /// <summary>
-/// Customize+ for the local player only. Restoring uses Customize+'s temporary profile for the character, so the user's own profiles and
-/// templates are never changed, nothing is created on disk, and applying the same look again replaces Wardrobe's temporary profile instead
-/// of adding another.
+/// Customize+ for the local player only. Restoring ticks and unticks the templates of the saved profile (Customize+'s own template
+/// switches, through its IPC), so the profile stays editable in Customize+. Only when that profile or one of its saved templates is gone
+/// does it fall back to Customize+'s temporary profile for the character (which Customize+ shows as locked until it is removed); applying
+/// again replaces Wardrobe's temporary profile instead of adding another.
 /// </summary>
 public interface IBodyScaleBridge
 {
@@ -143,6 +144,15 @@ public interface IBodyScaleBridge
 
     /// <summary>The same, synchronously; only for plugin shutdown, which already runs on the framework thread.</summary>
     BridgeResult ClearNow();
+
+    /// <summary>The templates of one of the user's profiles and whether each is ticked now. Never changes anything.</summary>
+    Task<(BridgeResult Result, IReadOnlyList<BodyScaleTemplate>? Templates)> GetTemplatesAsync(Guid profile, CancellationToken ct = default);
+
+    /// <summary>Ticks or unticks one template in one of the user's profiles (Customize+ saves it like a click in its window).</summary>
+    Task<BridgeResult> SetTemplateEnabledAsync(Guid profile, Guid template, bool enabled, CancellationToken ct = default);
+
+    /// <summary>The profile that applies to the local player now (null when none, or on error).</summary>
+    Task<Guid?> GetActiveProfileIdAsync(CancellationToken ct = default);
 
     /// <summary>Whether the saved profile still exists, was renamed or edited since.</summary>
     Task<SavedProfileStatus> CompareAsync(BodyScaleSnapshot saved, CancellationToken ct = default);

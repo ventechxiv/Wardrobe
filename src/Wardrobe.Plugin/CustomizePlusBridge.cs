@@ -12,9 +12,11 @@ namespace Wardrobe.Plugin;
 /// Customize+ over its IPC (labels and signatures from Customize+ 2.2.1.3, API 6.4: CustomizePlus/Api/CustomizePlusIpc.*.cs, verified
 /// against the installed DLL). Local player only (object index 0).
 /// Capture: Profile.GetActiveProfileIdOnCharacter → Profile.GetByUniqueId (the profile's enabled templates merged into one bone set, as
-/// JSON) plus Profile.GetList / Profile.GetTemplates for names. Restore: Profile.SetTemporaryProfileOnCharacter with the saved JSON (a
-/// temporary profile: the user's profiles and templates are never edited, nothing is written to disk); remove with
-/// Profile.DeleteTemporaryProfileOnCharacter. Every call runs on the framework thread and never throws to the caller.
+/// JSON) plus Profile.GetList / Profile.GetTemplates for names and which templates are ticked. Restore: Profile.EnableTemplateByUniqueId /
+/// Profile.DisableTemplateByUniqueId tick the saved templates in the saved profile again (Customize+ saves that like a click in its own
+/// window; the profile stays editable). Fallback when the profile or a ticked template is gone: Profile.SetTemporaryProfileOnCharacter with
+/// the saved JSON, removed with Profile.DeleteTemporaryProfileOnCharacter. Every call runs on the framework thread and never throws to the
+/// caller.
 /// </summary>
 public sealed class CustomizePlusBridge : IBodyScaleBridge, IDisposable
 {
@@ -24,6 +26,7 @@ public sealed class CustomizePlusBridge : IBodyScaleBridge, IDisposable
     // Customize+ ErrorCode values.
     private const int Success = 0;
     private const int ProfileNotFound = 3;
+    private const int InvalidArgument = 4;
 
     private const string Prefix = "CustomizePlus.";
 
@@ -38,6 +41,8 @@ public sealed class CustomizePlusBridge : IBodyScaleBridge, IDisposable
     private readonly ICallGateSubscriber<Guid, (int, List<(Guid, string, List<(string, Vector3, Vector3, Vector3, bool, bool, bool, Vector3, bool)>, bool)>?)> templates;
     private readonly ICallGateSubscriber<ushort, string, (int, Guid?)> setTemporary;
     private readonly ICallGateSubscriber<ushort, int> deleteTemporary;
+    private readonly ICallGateSubscriber<Guid, Guid, int> enableTemplate;
+    private readonly ICallGateSubscriber<Guid, Guid, int> disableTemplate;
     private readonly ICallGateSubscriber<ushort, Guid, object> onUpdate;
 
     private string status = "Not checked yet.";
@@ -58,6 +63,8 @@ public sealed class CustomizePlusBridge : IBodyScaleBridge, IDisposable
             Prefix + "Profile.GetTemplates");
         setTemporary = pi.GetIpcSubscriber<ushort, string, (int, Guid?)>(Prefix + "Profile.SetTemporaryProfileOnCharacter");
         deleteTemporary = pi.GetIpcSubscriber<ushort, int>(Prefix + "Profile.DeleteTemporaryProfileOnCharacter");
+        enableTemplate = pi.GetIpcSubscriber<Guid, Guid, int>(Prefix + "Profile.EnableTemplateByUniqueId");
+        disableTemplate = pi.GetIpcSubscriber<Guid, Guid, int>(Prefix + "Profile.DisableTemplateByUniqueId");
         onUpdate = pi.GetIpcSubscriber<ushort, Guid, object>(Prefix + "Profile.OnUpdate");
         onUpdate.Subscribe(OnProfileUpdate);
         _ = RefreshAsync();
@@ -70,11 +77,12 @@ public sealed class CustomizePlusBridge : IBodyScaleBridge, IDisposable
     public IntegrationInfo Info => new("Customize+", IsAvailable, status, version,
         ["Active profile on your character", "Its enabled templates merged into one bone set (scale, position, rotation, child scaling of every bone)",
             "Profile and template names (for display)", "Whether the saved profile was renamed, edited or deleted since"],
-        ["The saved bone set as a temporary profile on your character (your own profiles and templates are not changed)",
-            "Removing it again (your own profile applies)"],
-        ["Templates are saved merged, as Customize+'s IPC returns them; their separate priorities and order are not available",
-            "Character assignments of your profiles are shown, not changed",
-            "Temporary profiles do not survive a Customize+ reload; wear the outfit again afterwards",
+        ["Which templates are ticked in the saved profile (ticked and unticked again in your own profile, so it stays editable)",
+            "Undo puts the previous ticks back",
+            "Fallback when the profile or a ticked template was deleted: the saved bone set as a temporary profile (Customize+ shows the character as locked until it is removed)"],
+        ["Templates added to the profile after saving are left as they are",
+            "Profiles are not switched on or off, and their character assignments are not changed",
+            "Temporary profiles (fallback only) do not survive a Customize+ reload; wear the outfit again afterwards",
             "Default/other-character profiles are not captured (local player only)"],
         lastError);
 
@@ -175,6 +183,77 @@ public sealed class CustomizePlusBridge : IBodyScaleBridge, IDisposable
         {
             problems.Add($"Template list unavailable ({e.Message}).");
             return [];
+        }
+    }
+
+    public async Task<(BridgeResult Result, IReadOnlyList<BodyScaleTemplate>? Templates)> GetTemplatesAsync(Guid profile, CancellationToken ct = default)
+    {
+        if (!IsAvailable)
+            return (BridgeResult.Fail(status), null);
+        try
+        {
+            return await game.RunAsync(() =>
+            {
+                if (!templates.HasFunction)
+                    return (BridgeResult.Fail("This Customize+ version cannot list a profile's templates."), (IReadOnlyList<BodyScaleTemplate>?)null);
+                var (code, list) = templates.InvokeFunc(profile);
+                if (code == ProfileNotFound)
+                    return (BridgeResult.Fail("The saved Customize+ profile no longer exists."), null);
+                if (code != Success || list is null)
+                    return (Fail($"Customize+ could not list the profile's templates (code {code})."), null);
+                return (BridgeResult.Success, list.Select(t => new BodyScaleTemplate(t.Item1, t.Item2, t.Item4, t.Item3?.Count ?? 0)).ToList());
+            }).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            log.Warning(e, "Customize+ template list failed.");
+            return (Fail($"Customize+ template list failed: {e.Message}"), null);
+        }
+    }
+
+    public async Task<BridgeResult> SetTemplateEnabledAsync(Guid profile, Guid template, bool enabled, CancellationToken ct = default)
+    {
+        if (!IsAvailable)
+            return BridgeResult.Fail(status);
+        try
+        {
+            return await game.RunAsync(() =>
+            {
+                var gate = enabled ? enableTemplate : disableTemplate;
+                if (!gate.HasFunction)
+                    return BridgeResult.Fail("This Customize+ version cannot switch templates.");
+                var code = gate.InvokeFunc(profile, template);
+                return code switch
+                {
+                    Success => BridgeResult.Success,
+                    ProfileNotFound => Fail("The saved Customize+ profile no longer exists."),
+                    InvalidArgument => Fail("The template is no longer in that Customize+ profile."),
+                    _ => Fail($"Customize+ could not switch the template (code {code})."),
+                };
+            }).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            log.Warning(e, "Customize+ template switch failed.");
+            return Fail($"Customize+ template switch failed: {e.Message}");
+        }
+    }
+
+    public async Task<Guid?> GetActiveProfileIdAsync(CancellationToken ct = default)
+    {
+        if (!IsAvailable)
+            return null;
+        try
+        {
+            return await game.RunAsync(() =>
+            {
+                var (code, id) = activeProfile.InvokeFunc(LocalPlayer);
+                return code == Success ? id : null;
+            }).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            return null;
         }
     }
 

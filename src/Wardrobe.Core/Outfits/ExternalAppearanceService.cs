@@ -5,17 +5,24 @@ using Wardrobe.Contracts.Outfits;
 
 namespace Wardrobe.Core.Outfits;
 
-/// <summary>What Wardrobe had applied through Customize+ and Simple Heels before an outfit was worn, so Undo can put it back.</summary>
-public sealed record ExternalBefore(bool BodyTouched, string? Body, bool HeelsTouched, string? Heels);
+/// <summary>
+/// What Wardrobe had applied through Customize+ and Simple Heels before an outfit was worn, so Undo can put it back. <see cref="Templates"/>
+/// are the Customize+ templates the apply ticked or unticked, with their state from before.
+/// </summary>
+public sealed record ExternalBefore(bool BodyTouched, string? Body, bool HeelsTouched, string? Heels, IReadOnlyList<TemplateState>? Templates = null);
+
+/// <summary>Whether one template of one Customize+ profile is ticked.</summary>
+public sealed record TemplateState(Guid ProfileId, Guid TemplateId, string Name, bool Enabled);
 
 /// <summary>What the optional plugins add to a capture, and what could not be captured.</summary>
 public sealed record ExternalCaptureResult(BodyScaleSnapshot? BodyScale, HeelsSnapshot? Heels, IReadOnlyList<string> Gaps);
 
 /// <summary>
 /// Customize+ (body scaling) and Simple Heels (offsets) for outfits: capture, restore, undo. Both are optional and independent of the mod
-/// engine. Restoring only ever sets Wardrobe's own override on the local player (Customize+'s temporary profile, Simple Heels' assigned
-/// character data); the user's profiles, templates and configuration are never edited, and applying again replaces the override rather
-/// than adding to it. A part an outfit did not capture is left exactly as it is.
+/// engine. Body scaling is restored by ticking the saved templates in the saved Customize+ profile (the profile stays editable in Customize+);
+/// only when that is impossible is Customize+'s temporary profile used. Heels use Simple Heels' assigned character data; the user's Simple
+/// Heels configuration is never edited. Applying again replaces Wardrobe's overrides rather than adding to them.
+/// A part an outfit did not capture is left exactly as it is.
 /// </summary>
 public sealed class ExternalAppearanceService(IBodyScaleBridge? body = null, IHeelsBridge? heels = null) : IDisposable
 {
@@ -113,18 +120,27 @@ public sealed class ExternalAppearanceService(IBodyScaleBridge? body = null, IHe
 
     /// <summary>
     /// Applies the outfit's saved body scaling and heel offsets (the parts it captured and ticked). Run after the last redraw: both overrides
-    /// are bound to the character, not to its draw object. Problems are reported, never thrown.
+    /// are bound to the character, not to its draw object. Problems are reported, never thrown. Returns the Customize+ templates it ticked or
+    /// unticked, with their previous state, for Undo (empty when none).
     /// </summary>
-    public async Task ApplyAsync(Outfit outfit, List<string> problems, CancellationToken ct = default)
+    public async Task<IReadOnlyList<TemplateState>> ApplyAsync(Outfit outfit, List<string> problems, CancellationToken ct = default)
     {
         if (outfit.Snapshot is not { } s || (!s.RestoresBodyScale && !s.RestoresHeels))
-            return;
+            return [];
         await RefreshAsync(ct).ConfigureAwait(false);
 
+        IReadOnlyList<TemplateState> switched = [];
         if (s.RestoresBodyScale)
         {
-            var json = s.BodyScale!.State == ExternalCapture.Nothing || s.BodyScale.BonesJson is null ? NoBones : s.BodyScale.BonesJson;
-            await SetBodyAsync(json, problems, ct).ConfigureAwait(false);
+            var saved = s.BodyScale!;
+            var done = await SwitchTemplatesAsync(saved, problems, ct).ConfigureAwait(false);
+            if (done is not null)
+                switched = done;
+            else
+            {
+                var json = saved.State == ExternalCapture.Nothing || saved.BonesJson is null ? NoBones : saved.BonesJson;
+                await SetBodyAsync(json, problems, ct).ConfigureAwait(false);
+            }
         }
 
         if (s.RestoresHeels)
@@ -134,9 +150,66 @@ public sealed class ExternalAppearanceService(IBodyScaleBridge? body = null, IHe
         }
 
         AppliedFrom = outfit.Name;
+        return switched;
     }
 
-    /// <summary>Puts back what was applied before (removing Wardrobe's override where there was none).</summary>
+    /// <summary>
+    /// Ticks the saved templates in the saved Customize+ profile (and unticks the saved unticked ones), so the user's profile stays editable.
+    /// Returns what it changed (previous states), or null when it cannot: no saved profile or template list, the profile or a ticked template
+    /// is gone, or Customize+ is unavailable. The caller then uses the saved bone set as a temporary profile.
+    /// </summary>
+    private async Task<IReadOnlyList<TemplateState>?> SwitchTemplatesAsync(BodyScaleSnapshot saved, List<string> problems, CancellationToken ct)
+    {
+        if (saved.State == ExternalCapture.Nothing || saved.ProfileId is not { } profile || saved.Templates.Count == 0 || body is not { IsAvailable: true })
+            return null;
+
+        var label = saved.ProfileName is { } n ? $"\"{n}\"" : "the saved profile";
+        var (r, now) = await body.GetTemplatesAsync(profile, ct).ConfigureAwait(false);
+        if (!r.Ok || now is null)
+        {
+            problems.Add($"Customize+ {label}: {r.Error ?? "templates unavailable"} The saved body scaling was applied as a temporary profile instead "
+                + "(Customize+ shows your character as locked until you undo or wear another outfit).");
+            return null;
+        }
+
+        var missing = saved.Templates.Where(t => t.Enabled && now.All(c => c.Id != t.Id)).Select(t => t.Name).ToList();
+        if (missing.Count > 0)
+        {
+            problems.Add($"Customize+ {label} no longer has {string.Join(", ", missing.Select(m => $"\"{m}\""))}. The saved body scaling was applied "
+                + "as a temporary profile instead (Customize+ shows your character as locked until you undo or wear another outfit).");
+            return null;
+        }
+
+        // Wardrobe's own temporary profile (from an older apply) would hide the user's profile: it goes first.
+        if (AppliedBody is not null)
+            await ClearBodyAsync(problems, ct).ConfigureAwait(false);
+
+        var changed = new List<TemplateState>();
+        foreach (var current in now)
+        {
+            if (saved.Templates.FirstOrDefault(t => t.Id == current.Id) is not { } want)
+            {
+                if (current.Enabled)
+                    problems.Add($"Customize+ template \"{current.Name}\" was added to {label} after this outfit was saved; it was left ticked.");
+                continue;
+            }
+
+            if (want.Enabled == current.Enabled)
+                continue;
+            var set = await body.SetTemplateEnabledAsync(profile, current.Id, want.Enabled, ct).ConfigureAwait(false);
+            if (set.Ok)
+                changed.Add(new TemplateState(profile, current.Id, current.Name, current.Enabled));
+            else
+                problems.Add(LastError = $"Customize+ template \"{current.Name}\" not {(want.Enabled ? "ticked" : "unticked")}: {set.Error}");
+        }
+
+        if (await body.GetActiveProfileIdAsync(ct).ConfigureAwait(false) != profile)
+            problems.Add($"Customize+ {label} has the saved templates ticked, but it is not the profile applied to your character now. Turn it on "
+                + "or check its character and priority in Customize+.");
+        return changed;
+    }
+
+    /// <summary>Puts back what was applied before (removing Wardrobe's override where there was none, re-ticking templates as they were).</summary>
     public async Task RestoreAsync(ExternalBefore before, List<string> problems, CancellationToken ct = default)
     {
         if (!before.BodyTouched && !before.HeelsTouched)
@@ -146,8 +219,21 @@ public sealed class ExternalAppearanceService(IBodyScaleBridge? body = null, IHe
         {
             if (before.Body is { } b)
                 await SetBodyAsync(b, problems, ct).ConfigureAwait(false);
-            else
+            else if (AppliedBody is not null)
                 await ClearBodyAsync(problems, ct).ConfigureAwait(false);
+
+            foreach (var t in before.Templates ?? [])
+            {
+                if (body is not { IsAvailable: true })
+                {
+                    problems.Add($"Customize+ templates not put back: {body?.Info.Status ?? "Customize+ integration is not available"}.");
+                    break;
+                }
+
+                var r = await body.SetTemplateEnabledAsync(t.ProfileId, t.TemplateId, t.Enabled, ct).ConfigureAwait(false);
+                if (!r.Ok)
+                    problems.Add(LastError = $"Customize+ template \"{t.Name}\" not put back: {r.Error}");
+            }
         }
 
         if (before.HeelsTouched)

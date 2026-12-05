@@ -1,5 +1,24 @@
 # Progress
 
+## 2026-12-05 — Customize+ restore by template switching (no lock)
+
+### Done
+- The temporary profile made Customize+ lock the character ("affected by temporary profile set by external plugin"). Restore now uses
+  `Profile.EnableTemplateByUniqueId` / `Profile.DisableTemplateByUniqueId` (Customize+ API 6.4, `(Guid profile, Guid template) → int ec`,
+  read in upstream `CustomizePlusIpc.Profile.cs`; method names present in the installed 2.2.1.3 DLL) to tick the saved templates in the
+  saved profile. Templates added later are left alone (and named); the temporary profile is only the fallback when the profile or a
+  ticked template is gone. Wardrobe's own earlier temporary profile is removed first. Warns when the saved profile is not the one active
+  on the character (`GetActiveProfileIdOnCharacter`); profiles are never switched on/off.
+- Undo: `ExternalBefore.Templates` holds each switched template's previous state; `UndoRecords.Merge` keeps the earliest per template.
+  Undo no longer calls `DeleteTemporaryProfileOnCharacter` unless Wardrobe set one (it could remove another plugin's).
+- Tests: 4 new (switch + undo, fallback for deleted profile/template, temporary profile removal + inactive-profile warning, merge).
+  484 total, 479 passed, 5 skipped.
+
+### Not verified yet (needs the game)
+- That Customize+ redraws the character immediately after a template switch, and that the lock message is gone.
+- Switching templates is saved by Customize+ to its own profile file (like a click in its window); this is intended, since the user asked
+  for the ticked template to change with the outfit.
+
 ## 2026-12-05 — Open in Penumbra, complete appearance capture, Customize+ and Simple Heels
 
 ### Done

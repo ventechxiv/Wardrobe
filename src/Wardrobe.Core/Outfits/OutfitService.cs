@@ -637,7 +637,11 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
 
             // Customize+ and Simple Heels last: their overrides are bound to the character, not to the draw object the redraw replaced.
             if (external is not null)
-                await external.ApplyAsync(plan.Outfit, problems, ct).ConfigureAwait(false);
+            {
+                var switched = await external.ApplyAsync(plan.Outfit, problems, ct).ConfigureAwait(false);
+                if (switched.Count > 0 && LastApply is { } undo)
+                    LastApply = undo with { External = (undo.External ?? new ExternalBefore(false, null, false, null)) with { Templates = switched } };
+            }
 
             await VerifyAsync(plan, changes, problems, ct).ConfigureAwait(false);
             _ = library.RefreshAsync(ct);
@@ -864,6 +868,9 @@ public static class UndoRecords
             return earlier ?? later;
         var (bodyTouched, body) = earlier.BodyTouched ? (true, earlier.Body) : (later.BodyTouched, later.Body);
         var (heelsTouched, heels) = earlier.HeelsTouched ? (true, earlier.Heels) : (later.HeelsTouched, later.Heels);
-        return new ExternalBefore(bodyTouched, body, heelsTouched, heels);
+        // Templates: the earlier state of each wins; ones only the later apply switched are added.
+        var templates = (earlier.Templates ?? []).Concat((later.Templates ?? [])
+            .Where(l => earlier.Templates?.Any(e => e.ProfileId == l.ProfileId && e.TemplateId == l.TemplateId) != true)).ToList();
+        return new ExternalBefore(bodyTouched, body, heelsTouched, heels, templates.Count > 0 ? templates : null);
     }
 }

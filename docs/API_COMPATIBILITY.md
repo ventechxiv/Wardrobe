@@ -137,13 +137,15 @@ the installed DLL's strings (2026-12-05). Wardrobe requires breaking version 6.
 | `CustomizePlus.Profile.GetActiveProfileIdOnCharacter` | `(ushort objectIndex) → (int ec, Guid?)` | capture |
 | `CustomizePlus.Profile.GetByUniqueId` | `(Guid) → (int ec, string? json)` | capture (templates merged), change detection |
 | `CustomizePlus.Profile.GetList` | `() → IList<(Guid, name, path, characters, priority, enabled)>` | profile name |
-| `CustomizePlus.Profile.GetTemplates` | `(Guid) → (int ec, List<(Guid, name, bones, enabled)>?)` | template names |
-| `CustomizePlus.Profile.SetTemporaryProfileOnCharacter` | `(ushort, string json) → (int ec, Guid?)` | restore |
+| `CustomizePlus.Profile.GetTemplates` | `(Guid) → (int ec, List<(Guid, name, bones, enabled)>?)` | template names and ticks, capture and restore |
+| `CustomizePlus.Profile.EnableTemplateByUniqueId` | `(Guid profile, Guid template) → int ec` | restore (tick a saved template), undo |
+| `CustomizePlus.Profile.DisableTemplateByUniqueId` | `(Guid profile, Guid template) → int ec` | restore (untick), undo |
+| `CustomizePlus.Profile.SetTemporaryProfileOnCharacter` | `(ushort, string json) → (int ec, Guid?)` | fallback restore (profile or ticked template deleted) |
 | `CustomizePlus.Profile.DeleteTemporaryProfileOnCharacter` | `(ushort) → int ec` | undo, unload |
 | `CustomizePlus.Profile.OnUpdate` | event `(ushort, Guid)` | change notice |
 
-Error codes used: 0 Success, 3 ProfileNotFound (a temporary profile set by another plugin also reads as not found by id). Profiles and
-templates are never created, edited or deleted; Customize+'s files are never read or written. `/customize` opens its window.
+Error codes used: 0 Success, 3 ProfileNotFound, 4 InvalidArgument (template not in that profile) (a temporary profile set by another plugin also reads as not found by id). Profiles and
+templates are never created or deleted, and template contents are never edited; only the saved templates are ticked or unticked (Customize+ saves that itself); Customize+'s files are never read or written. `/customize` opens its window.
 
 ## Simple Heels (installed 0.11.1.14, API 2.5) — optional
 

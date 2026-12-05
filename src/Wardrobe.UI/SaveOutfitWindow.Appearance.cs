@@ -521,14 +521,15 @@ public sealed partial class SaveOutfitWindow
         if (ext.Body is { } body)
         {
             ExternalRow("Customize+", ref includeBody, ext.BodyAvailable, bodyScale is not null, readingBody, BodySummary(), CaptureBody, body.Open,
-                "Saves your effective body scaling (the active profile's templates merged) as Wardrobe's own copy.\n"
-                + "Wearing the outfit applies it as a temporary profile; your Customize+ profiles and templates are never edited.");
+                "Saves which templates are ticked in your active Customize+ profile (plus a merged copy of the bones as a fallback).\n"
+                + "Wearing the outfit ticks those templates again in your own profile, so it stays editable; Undo puts the old ticks back.\n"
+                + "Only if that profile or a ticked template was deleted is the saved copy applied as a temporary profile.");
             if (includeBody && bodyStatus is SavedProfileStatus.Modified or SavedProfileStatus.Renamed or SavedProfileStatus.Missing)
                 ImGui.TextColored(Warn, bodyStatus switch
                 {
-                    SavedProfileStatus.Modified => "    The Customize+ profile was edited since; this outfit keeps the proportions it saved.",
-                    SavedProfileStatus.Renamed => "    The Customize+ profile was renamed since; this outfit keeps its own copy.",
-                    _ => "    The Customize+ profile was deleted since; this outfit keeps its own copy.",
+                    SavedProfileStatus.Modified => "    The Customize+ profile was edited since; wearing this outfit ticks its saved templates, so those edits show.",
+                    SavedProfileStatus.Renamed => "    The Customize+ profile was renamed since; it is still the one used.",
+                    _ => "    The Customize+ profile was deleted since; wearing this outfit applies its saved copy as a temporary profile.",
                 });
         }
 
