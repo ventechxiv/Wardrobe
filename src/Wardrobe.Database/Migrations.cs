@@ -341,5 +341,14 @@ public static class Migrations
             );
             CREATE INDEX ix_item_reassignments_mod ON item_reassignments(mod_dir);
             """),
+        new(13, "outfit_snapshots", """
+            -- Outfit gallery and appearance snapshots: category, tags (JSON array), picture file name (in Wardrobe's outfit-images folder),
+            -- snapshot (JSON: capture mode, included parts, Glamourer state, changed items), and each mod's saved priority.
+            ALTER TABLE outfits ADD COLUMN category TEXT NULL;
+            ALTER TABLE outfits ADD COLUMN tags_json TEXT NULL;
+            ALTER TABLE outfits ADD COLUMN image_file TEXT NULL;
+            ALTER TABLE outfits ADD COLUMN snapshot_json TEXT NULL;
+            ALTER TABLE outfit_mods ADD COLUMN priority INTEGER NULL;
+            """),
     ];
 }

@@ -2,11 +2,55 @@ using Wardrobe.Contracts.Engine;
 
 namespace Wardrobe.Contracts.Outfits;
 
-/// <summary>A mod in an outfit and the options chosen for it (group → selected options) when the outfit was saved.</summary>
-public sealed record OutfitMod(ModId Mod, string Name, IReadOnlyDictionary<string, IReadOnlyList<string>> Options);
+/// <summary>
+/// A mod in an outfit and the options chosen for it (group → selected options) when the outfit was saved.
+/// <see cref="Priority"/> is the mod's Penumbra priority at that time (null for outfits saved before snapshots).
+/// </summary>
+public sealed record OutfitMod(ModId Mod, string Name, IReadOnlyDictionary<string, IReadOnlyList<string>> Options, int? Priority = null);
+
+/// <summary>What a saved look was captured as.</summary>
+public enum CaptureMode
+{
+    /// <summary>The Glamourer look plus the clothing and accessory mods that make it.</summary>
+    CompleteOutfit = 0,
+
+    /// <summary>Only the Glamourer look; no mods.</summary>
+    AppearanceOnly = 1,
+
+    /// <summary>The Glamourer look plus every mod that was on in the collection.</summary>
+    FullCollection = 2,
+}
+
+/// <summary>Which parts of a saved look are put back when it is worn. Parts left out stay as they are then.</summary>
+[Flags]
+public enum LookParts
+{
+    None = 0,
+    Equipment = 1,
+    Customization = 2,
+    Dyes = 4,
+    AdvancedDyes = 8,
+    EnabledMods = 16,
+    ModPriorities = 32,
+    ModOptions = 64,
+    ChangedItems = 128,
+    Glamourer = Equipment | Customization | Dyes | AdvancedDyes,
+    Mods = EnabledMods | ModPriorities | ModOptions | ChangedItems,
+    All = Glamourer | Mods,
+}
 
 /// <summary>
-/// A saved look: a set of mods (with options) and optionally a Glamourer design. <see cref="Scope"/> lists the
+/// A complete appearance snapshot taken when the outfit was saved. <see cref="GlamourerState"/> is Glamourer's full state JSON
+/// for the local player (unfiltered; <see cref="Parts"/> decides what is applied). <see cref="ChangedItems"/> are the game items the
+/// outfit's mods change, kept for display and search.
+/// </summary>
+public sealed record OutfitSnapshot(CaptureMode Mode, LookParts Parts, string? GlamourerState, IReadOnlyList<string> ChangedItems, string? CollectionName)
+{
+    public bool HasGlamourer => GlamourerState is not null && (Parts & LookParts.Glamourer) != 0;
+}
+
+/// <summary>
+/// A saved look: a set of mods (with options) and optionally a Glamourer design or a full snapshot. <see cref="Scope"/> lists the
 /// category keys (e.g. "clothing", "accessories") whose other enabled mods are switched off when the outfit is applied,
 /// so outfits do not mix; mods outside the scope (hair, bodies, animations…) are never touched.
 /// </summary>
@@ -21,7 +65,12 @@ public sealed record Outfit(
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
     // The character profile this outfit belongs to; null = shared by every character.
-    long? ProfileId = null);
+    long? ProfileId = null,
+    string? Category = null,
+    IReadOnlyList<string>? Tags = null,
+    // File name of the outfit's picture inside Wardrobe's outfit-images folder.
+    string? ImageFile = null,
+    OutfitSnapshot? Snapshot = null);
 
 /// <summary>User-owned outfits. Only explicit user actions write here.</summary>
 public interface IOutfitStore
@@ -106,6 +155,12 @@ public interface IGlamourerBridge
 
     /// <summary>Applies a state saved by <see cref="GetPlayerStateAsync"/>, without locking it.</summary>
     Task<BridgeResult> ApplyPlayerStateAsync(string state, CancellationToken ct = default);
+
+    /// <summary>The local player's full Glamourer state as JSON (Glamourer's design-file shape), for snapshots.</summary>
+    Task<(BridgeResult Result, string? Json)> GetPlayerStateJsonAsync(CancellationToken ct = default);
+
+    /// <summary>Applies a state JSON (possibly with parts switched off by <c>LookFilter</c>), without locking it.</summary>
+    Task<BridgeResult> ApplyPlayerStateJsonAsync(string json, CancellationToken ct = default);
 
     /// <summary>Mods linked to a design, read from Glamourer's own design data. Empty when it has none.</summary>
     Task<(BridgeResult Result, IReadOnlyList<GlamourerDesignMod> Mods)> GetDesignModsAsync(Guid design, CancellationToken ct = default);

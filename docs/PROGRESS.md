@@ -1,5 +1,34 @@
 # Progress
 
+## 2026-12-05 — Outfit gallery, phase 1: Save Outfit dialog and complete appearance snapshots
+
+### Done
+- "Save current look…" and "Edit" open a **Save Outfit** window laid out like the user's mock-up: picture with "Import screenshot" on the left;
+  outfit name, category, tags, capture mode (Complete Outfit / Appearance Only / Full Collection Snapshot) and "For" profile on the right;
+  "Include in saved look" in two columns (Equipment & weapons, Character customization, Normal dyes, Advanced dyes, Enabled mods,
+  Mod priorities, Mod options, Changed items) with what each holds; the mods list; personal notes; Cancel / Save Outfit.
+- Saving stores Glamourer's full state JSON for the local player (`GetState`), each mod's options **and priority**, the ticked parts,
+  the changed items (names of game items the mods change), category, tags and the picture. Pictures are copied into
+  `<config>/outfit-images` (PNG/JPG, up to 25 MB); the file the user picked is never touched. Unused copies are removed on cancel,
+  replace and delete.
+- Wearing a snapshot outfit (Apply…) puts back only the ticked parts: `LookFilter` switches off Glamourer's per-part `Apply`/`ApplyStain`
+  flags and drops `Materials` for unticked parts, then `ApplyState(JObject)`; saved priorities are set (and Smart Priority does not re-rank
+  those mods); options are set; Full Collection Snapshot offers to switch off every other mod that is on. The usual preview and one-step
+  Undo cover all of it, including priorities and the exact previous Glamourer look.
+- The outfit page shows the picture, category, tags, capture mode, what it restores, saved priorities and the changed items.
+- Schema v13 (`outfits.category/tags_json/image_file/snapshot_json`, `outfit_mods.priority`). Outfits saved earlier load and behave as before.
+- Research: Glamourer's ApplyState reads the JSON's apply flags (`DesignConverter.FromJsonElement` → `DesignBase.LoadDesignBase`);
+  advanced dyes are the `Materials` object (34 of the user's 167 designs have them). Recorded in API_COMPATIBILITY.md.
+- Tests: 337 total (332 run, 5 opt-in skipped), all passing (filter, pictures, planner modes, store round trip, save → wear → undo).
+
+### Not verified in game yet
+- [ ] The dialog's layout at different UI scales; the file picker opening in the game's screenshots folder.
+- [ ] Wearing a look with only some parts ticked (e.g. gear without customization) changes only those parts.
+- [ ] Advanced dyes come back when worn; leaving them unticked keeps the current ones.
+
+### Next (spec phases still open)
+- Gallery cards view with category/tag filters and search; duplicate; Glamourer design import panel; automation hooks.
+
 ## 2026-12-01 — Saved copies move the item instead of duplicating it
 
 ### Done

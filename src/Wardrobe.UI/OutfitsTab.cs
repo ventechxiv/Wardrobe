@@ -13,15 +13,14 @@ namespace Wardrobe.UI;
 /// Outfits: saved sets of mods (with options) plus an optional Glamourer design. Applying always shows the full list of
 /// changes first; one undo restores the previous mods and the exact previous Glamourer look.
 /// </summary>
-public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library, CategoryIndex categories, ModThumbnails thumbnails, IGlamourerBridge glamourer,
-    ProfileService profiles, PanelLayout panels)
+public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library, ModThumbnails thumbnails, IGlamourerBridge glamourer,
+    ProfileService profiles, PanelLayout panels, SaveOutfitWindow saveWindow, OutfitImages images, Dalamud.Plugin.Services.ITextureProvider textures)
 {
     private const string ProfilePopup = "Character profile###wardrobeProfile";
     private CharacterProfile? profileDraft;
     private Guid? selectedDesign;
     private Task<(BridgeResult Result, IReadOnlyList<GlamourerDesignMod> Mods)>? designMods;
     private string designFilter = string.Empty;
-    private bool fromWorn;
     private bool profileDelete;
     private static readonly Vector4 Good = new(0.45f, 0.85f, 0.45f, 1f);
     private static readonly Vector4 Warn = new(1f, 0.75f, 0.3f, 1f);
@@ -31,7 +30,6 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
     private const string DeletePopup = "Delete outfit###wardrobeDeleteOutfit";
 
     private long? selected;
-    private Editor? editor;
     private OutfitPlan? pendingPlan;
     private HashSet<ModId> keepEnabled = [];
     private string? message;
@@ -40,19 +38,9 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
     private bool loaded;
     private long? pendingDelete;
 
-    private sealed class Editor
-    {
-        public long Id;
-        public string Name = string.Empty;
-        public HashSet<ModId> Mods = [];
-        public GlamourerDesign? Design;
-        public string Note = string.Empty;
-        public string Search = string.Empty;
-        public long? ProfileId;
-    }
-
     public void Draw()
     {
+        saveWindow.Saved ??= id => { selected = id; selectedDesign = null; Say("Outfit saved", false); };
         if (!loaded)
         {
             loaded = true;
@@ -66,9 +54,7 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
         panels.Left("outfits", 280f, avail.Y, DrawList);
         if (ImGui.BeginChild("##outfitdetail", new Vector2(0, avail.Y), true))
         {
-            if (editor is not null)
-                DrawEditor(editor);
-            else if (selectedDesign is { } dId && designs.FirstOrDefault(d => d.Id == dId) is { } design)
+            if (selectedDesign is { } dId && designs.FirstOrDefault(d => d.Id == dId) is { } design)
                 DrawDesign(design);
             else if (selected is { } id && outfits.Outfits.FirstOrDefault(o => o.Id == id) is { } outfit)
                 DrawOutfit(outfit);
@@ -214,7 +200,7 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
     {
         DrawProfiles();
         if (ImGui.Button("Save current look…"))
-            StartEditor(null);
+            saveWindow.Open(null);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Starts a new outfit from the clothing and accessory mods that are switched on now.");
         ImGui.SameLine();
@@ -256,11 +242,10 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
             ImGui.TextColored(Dim, outfits.Outfits.Count == 0 ? "No outfits yet." : "No outfits for this profile yet.");
         foreach (var o in visible)
         {
-            if (ImGui.Selectable($"{o.Name}##o{o.Id}", selected == o.Id && selectedDesign is null && editor is null))
+            if (ImGui.Selectable($"{o.Name}##o{o.Id}", selected == o.Id && selectedDesign is null))
             {
                 selected = o.Id;
                 selectedDesign = null;
-                editor = null;
             }
 
             ImGui.TextColored(Dim, $"    {o.Mods.Count} mods{(o.DesignName is { } d ? $" · {d}" : "")}{(o.ProfileId is null && profiles.Profiles.Count > 0 ? " · shared" : "")}");
@@ -281,11 +266,10 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
                 if (designFilter.Length > 0 && !label.Contains(designFilter, StringComparison.OrdinalIgnoreCase))
                     continue;
                 var saved = outfits.SavedFor(d.Id) is not null;
-                if (ImGui.Selectable($"{label}{(saved ? "  (saved)" : "")}##d{d.Id}", selectedDesign == d.Id && editor is null))
+                if (ImGui.Selectable($"{label}{(saved ? "  (saved)" : "")}##d{d.Id}", selectedDesign == d.Id))
                 {
                     selectedDesign = d.Id;
                     designMods = glamourer.GetDesignModsAsync(d.Id);
-                    editor = null;
                 }
             }
         }
@@ -295,10 +279,31 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
 
     private void DrawOutfit(Outfit o)
     {
+        var scale = Dalamud.Interface.Utility.ImGuiHelpers.GlobalScale;
+        var tex = images.PathOf(o.ImageFile) is { } picture ? textures.GetFromFile(picture).GetWrapOrDefault() : null;
+        if (tex is { Width: > 0, Height: > 0 })
+        {
+            var height = 180 * scale;
+            ImGui.Image(tex.Handle, new Vector2(height * tex.Width / tex.Height, height));
+            ImGui.SameLine();
+        }
+
+        ImGui.BeginGroup();
         ImGui.TextUnformatted(o.Name);
-        ImGui.TextColored(Dim, $"{o.Mods.Count} mods · Glamourer design: {o.DesignName ?? "none"} · switches off {string.Join(" and ", o.Scope)} mods that collide with it");
+        if (o.Category is { } category)
+            ImGui.TextColored(Good, category);
+        if (o.Tags is { Count: > 0 } tags)
+            ImGui.TextColored(Dim, string.Join("  ", tags.Select(t => $"#{t}")));
+        if (o.Snapshot is { } s)
+        {
+            ImGui.TextColored(Dim, $"{SaveOutfitWindow.ModeName(s.Mode)} · {o.Mods.Count} mods{(s.CollectionName is { } c ? $" from \"{c}\"" : "")}");
+            ImGui.TextColored(Dim, $"Restores: {DescribeParts(s)}");
+        }
+        else
+            ImGui.TextColored(Dim, $"{o.Mods.Count} mods · Glamourer design: {o.DesignName ?? "none"} · switches off {string.Join(" and ", o.Scope)} mods that collide with it");
         if (o.Note is { Length: > 0 } note)
             ImGui.TextWrapped(note);
+        ImGui.EndGroup();
 
         var canApply = outfits.CanApply && !outfits.IsBusy;
         if (!canApply)
@@ -309,11 +314,13 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
             ImGui.EndDisabled();
         ImGui.SameLine();
         if (ImGui.Button("Edit"))
-            StartEditor(o);
+            saveWindow.Open(o);
         ImGui.SameLine();
         if (ImGui.Button("Delete…"))
             pendingDelete = o.Id;
 
+        if (o.Snapshot is { ChangedItems.Count: > 0 } snap && ImGui.CollapsingHeader($"Changed items ({snap.ChangedItems.Count})###changeditems"))
+            ImGui.TextWrapped(string.Join(" · ", snap.ChangedItems));
         ImGui.Separator();
         var rows = library.Snapshot.Mods.ToDictionary(r => r.Id);
         foreach (var m in o.Mods)
@@ -326,7 +333,7 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
             if (!rows.TryGetValue(m.Mod, out var row))
                 ImGui.TextColored(Bad, "Not installed (will be skipped)");
             else
-                ImGui.TextColored(row.Enabled ? Good : Dim, row.Enabled ? "on now" : "off now");
+                ImGui.TextColored(row.Enabled ? Good : Dim, (row.Enabled ? "on now" : "off now") + (m.Priority is { } pr ? $" · saved priority {pr}" : ""));
             if (m.Options.Count > 0)
             {
                 ImGui.SameLine();
@@ -404,128 +411,6 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
         }
     }
 
-    private void StartEditor(Outfit? o)
-    {
-        if (o is null)
-        {
-            var fresh = new Editor { Mods = outfits.CurrentOutfitMods().Select(r => r.Id).ToHashSet(), Name = $"Outfit {DateTime.Now:g}", ProfileId = profiles.Active?.Id };
-            fromWorn = false;
-            outfits.CurrentLookAsync().ContinueWith(t =>
-            {
-                if (editor == fresh)
-                {
-                    fresh.Mods = t.Result.Mods.Select(r => r.Id).ToHashSet();
-                    fromWorn = t.Result.FromWornItems;
-                }
-            }, TaskContinuationOptions.OnlyOnRanToCompletion);
-            editor = fresh;
-            selectedDesign = null;
-            _ = Refresh();
-            return;
-        }
-
-        selectedDesign = null;
-        editor = o is null
-            ? null
-            : new Editor
-            {
-                Id = o.Id,
-                Name = o.Name,
-                Mods = o.Mods.Select(m => m.Mod).ToHashSet(),
-                Design = o.DesignId is { } d ? designs.FirstOrDefault(x => x.Id == d) ?? new GlamourerDesign(d, o.DesignName ?? "(design)", null) : null,
-                Note = o.Note ?? string.Empty,
-                ProfileId = o.ProfileId,
-            };
-        _ = Refresh();
-    }
-
-    private void DrawEditor(Editor e)
-    {
-        ImGui.TextUnformatted(e.Id == 0 ? "New outfit" : "Edit outfit");
-        ImGui.SetNextItemWidth(320);
-        ImGui.InputText("Name", ref e.Name, 100);
-
-        ImGui.SetNextItemWidth(320);
-        if (ImGui.BeginCombo("Glamourer design", e.Design?.Name ?? "None"))
-        {
-            if (ImGui.Selectable("None", e.Design is null))
-                e.Design = null;
-            foreach (var d in designs)
-                if (ImGui.Selectable($"{d.Path ?? d.Name}##{d.Id}", e.Design?.Id == d.Id))
-                    e.Design = d;
-            ImGui.EndCombo();
-        }
-
-        if (!glamourer.IsAvailable)
-            ImGui.TextColored(Dim, "Glamourer designs appear here when Glamourer is loaded.");
-        ImGui.SetNextItemWidth(320);
-        ImGui.InputText("Note", ref e.Note, 300);
-        if (profiles.Profiles.Count > 0)
-        {
-            ImGui.SetNextItemWidth(320);
-            var owner = profiles.Profiles.FirstOrDefault(p => p.Id == e.ProfileId);
-            if (ImGui.BeginCombo("For", owner?.Name ?? "Every character"))
-            {
-                if (ImGui.Selectable("Every character", e.ProfileId is null))
-                    e.ProfileId = null;
-                foreach (var p in profiles.Profiles)
-                    if (ImGui.Selectable($"{p.Name}##fp{p.Id}", e.ProfileId == p.Id))
-                        e.ProfileId = p.Id;
-                ImGui.EndCombo();
-            }
-        }
-
-        ImGui.TextColored(Dim, "Mods in this outfit (their current options are saved). Ticked: in the outfit.");
-        if (e.Id == 0)
-            ImGui.TextColored(Dim, fromWorn
-                ? "Preselected: mods that change the items you are wearing now (from Glamourer)."
-                : "Preselected: every clothing and accessory mod that is on (Glamourer could not tell what you are wearing).");
-        ImGui.SetNextItemWidth(320);
-        ImGui.InputTextWithHint("##modsearch", "Find another mod to add", ref e.Search, 100);
-
-        var save = e.Name.Trim().Length > 0 && e.Mods.Count + (e.Design is null ? 0 : 1) > 0;
-        if (!save)
-            ImGui.BeginDisabled();
-        if (ImGui.Button("Save outfit"))
-        {
-            var ed = e;
-            Run(outfits.SaveAsync(ed.Id, ed.Name, ed.Mods.ToList(), ed.Design, ed.Note.Trim().Length > 0 ? ed.Note.Trim() : null, default, ed.ProfileId)
-                .ContinueWith(t => { selected = t.Result; editor = null; }, TaskContinuationOptions.OnlyOnRanToCompletion), "Outfit saved");
-        }
-
-        if (!save)
-            ImGui.EndDisabled();
-        ImGui.SameLine();
-        if (ImGui.Button("Cancel"))
-            editor = null;
-
-        if (!ImGui.BeginChild("##editormods", new Vector2(0, ImGui.GetContentRegionAvail().Y), true))
-        {
-            ImGui.EndChild();
-            return;
-        }
-
-        var rows = library.Snapshot.Mods;
-        var shown = rows.Where(r => e.Mods.Contains(r.Id)
-                                    || (e.Search.Length > 0 && (r.Name.Contains(e.Search, StringComparison.OrdinalIgnoreCase) || categories.MatchesText(r.Id, e.Search))))
-            .OrderByDescending(r => e.Mods.Contains(r.Id)).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
-            .Take(200);
-        foreach (var r in shown)
-        {
-            var on = e.Mods.Contains(r.Id);
-            if (ImGui.Checkbox($"{r.Name}##e{r.Id.Directory}", ref on))
-            {
-                if (on) e.Mods.Add(r.Id);
-                else e.Mods.Remove(r.Id);
-            }
-
-            ImGui.SameLine();
-            ImGui.TextColored(Dim, string.Join(", ", categories.MostSpecificPrimary(r.Id).Select(c => categories.NameOf(c.CategoryKey))));
-        }
-
-        ImGui.EndChild();
-    }
-
     private async Task PreparePlan(Outfit o)
     {
         try
@@ -555,7 +440,7 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
         ImGui.TextUnformatted($"Apply \"{plan.Outfit.Name}\" to collection \"{plan.Collection.Name}\"?");
         var fixedChanges = plan.Changes.Where(c => !c.Optional).ToList();
         var optional = plan.Changes.Where(c => c.Optional).ToList();
-        if (fixedChanges.Count == 0 && optional.Count == 0 && !plan.AppliesDesign)
+        if (fixedChanges.Count == 0 && optional.Count == 0 && !plan.AppliesDesign && !plan.AppliesLook)
             ImGui.TextColored(Good, "Everything is already as this outfit wants it.");
 
         if (ImGui.BeginChild("##plan", new Vector2(560, Math.Min(380, 60 + (fixedChanges.Count + optional.Count) * 24f)), true))
@@ -565,7 +450,9 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
             if (optional.Count > 0)
             {
                 ImGui.Separator();
-                ImGui.TextColored(Warn, "Mods that change the same files as this outfit (untick to keep one on; the outfit's mods are then raised above it):");
+                ImGui.TextColored(Warn, plan.Outfit.Snapshot is { Mode: CaptureMode.FullCollection }
+                    ? "Mods that are on now but were off in this snapshot (untick to keep one on):"
+                    : "Mods that change the same files as this outfit (untick to keep one on; the outfit's mods are then raised above it):");
                 foreach (var c in optional)
                 {
                     var off = !keepEnabled.Contains(c.Mod);
@@ -581,6 +468,12 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
         ImGui.EndChild();
         foreach (var m in plan.Missing)
             ImGui.TextColored(Bad, $"Not installed, skipped: {m.Name}");
+        if (plan.AppliesLook && plan.Outfit.Snapshot is { } look)
+            ImGui.TextColored(glamourer.IsAvailable ? Dim : Warn, glamourer.IsAvailable
+                ? $"Glamourer: puts back the saved look ({DescribeParts(look with { Parts = look.Parts & LookParts.Glamourer })}). Your current look is saved first, so Undo restores it exactly."
+                : "Glamourer is not available: the saved look will be skipped.");
+        if (plan.RestoresPriorities)
+            ImGui.TextColored(Dim, "The saved priorities are put back, so Smart Priority does not re-rank this outfit's mods.");
         if (plan.AppliesDesign)
             ImGui.TextColored(glamourer.IsAvailable ? Dim : Warn, glamourer.IsAvailable
                 ? $"Glamourer: applies \"{plan.Outfit.DesignName}\". Your current look is saved first, so Undo restores it exactly."
@@ -616,10 +509,15 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
             return;
         var o = outfits.Outfits.FirstOrDefault(x => x.Id == pendingDelete);
         ImGui.TextUnformatted($"Delete the outfit \"{o?.Name}\"?");
-        ImGui.TextColored(Dim, "Only the outfit is deleted. Mods and Glamourer designs are not touched.");
+        ImGui.TextColored(Dim, "Only the outfit (and its picture copy) is deleted. Mods and Glamourer designs are not touched.");
         if (ImGui.Button("Delete") && o is not null)
         {
-            Run(outfits.DeleteAsync(o.Id), "Outfit deleted");
+            var picture = o.ImageFile;
+            Run(outfits.DeleteAsync(o.Id).ContinueWith(_ =>
+            {
+                if (picture is not null && outfits.Outfits.All(x => x.ImageFile != picture))
+                    images.Delete(picture);
+            }), "Outfit deleted");
             selected = null;
             pendingDelete = null;
             ImGui.CloseCurrentPopup();
@@ -633,6 +531,23 @@ public sealed class OutfitsTab(OutfitService outfits, ModLibraryService library,
         }
 
         ImGui.EndPopup();
+    }
+
+    private static string DescribeParts(OutfitSnapshot s)
+    {
+        var names = new List<string>();
+        if (s.GlamourerState is not null)
+        {
+            if ((s.Parts & LookParts.Equipment) != 0) names.Add("equipment");
+            if ((s.Parts & LookParts.Customization) != 0) names.Add("customization");
+            if ((s.Parts & LookParts.Dyes) != 0) names.Add("dyes");
+            if ((s.Parts & LookParts.AdvancedDyes) != 0) names.Add("advanced dyes");
+        }
+
+        if ((s.Parts & LookParts.EnabledMods) != 0) names.Add("mods");
+        if ((s.Parts & LookParts.ModOptions) != 0) names.Add("mod options");
+        if ((s.Parts & LookParts.ModPriorities) != 0) names.Add("mod priorities");
+        return names.Count == 0 ? "nothing" : string.Join(", ", names);
     }
 
     private void Report(ApplyOutcome r, string what)

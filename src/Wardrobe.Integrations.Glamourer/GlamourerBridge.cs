@@ -112,6 +112,47 @@ public sealed class GlamourerBridge : IGlamourerBridge
     public Task<BridgeResult> ApplyPlayerStateAsync(string state, CancellationToken ct = default)
         => Call(() => applyState.Invoke(state, 0, 0, NoLock), "restore your previous look");
 
+    public async Task<(BridgeResult Result, string? Json)> GetPlayerStateJsonAsync(CancellationToken ct = default)
+    {
+        if (!IsAvailable)
+            await RefreshAsync(ct).ConfigureAwait(false);
+        if (!IsAvailable)
+            return (BridgeResult.Fail(Status), null);
+        try
+        {
+            var (ec, state) = await game.RunAsync(() => getStateJson.Invoke(0)).ConfigureAwait(false);
+            return ec == GlamourerApiEc.Success && state is not null
+                ? (BridgeResult.Success, state.ToString(Newtonsoft.Json.Formatting.None))
+                : (BridgeResult.Fail($"Glamourer could not read your current look ({ec})."), null);
+        }
+        catch (Exception e)
+        {
+            log.Warning(e, "Reading the Glamourer state failed.");
+            return (BridgeResult.Fail(e.Message), null);
+        }
+    }
+
+    /// <summary>
+    /// <c>ApplyState(object, 0, 0, flags)</c> accepts a Newtonsoft <c>JObject</c> (Glamourer.Api 2.8.2 docs). Glamourer reads the
+    /// per-part <c>Apply</c>/<c>ApplyStain</c> flags and the <c>Materials</c> block from it, so parts switched off there are left as they are.
+    /// </summary>
+    public async Task<BridgeResult> ApplyPlayerStateJsonAsync(string json, CancellationToken ct = default)
+    {
+        if (!IsAvailable)
+            await RefreshAsync(ct).ConfigureAwait(false);
+        JObject state;
+        try
+        {
+            state = JObject.Parse(json);
+        }
+        catch (Exception e)
+        {
+            return BridgeResult.Fail($"The saved look could not be read: {e.Message}");
+        }
+
+        return await Call(() => applyState.Invoke(state, 0, 0, NoLock), "apply the saved look").ConfigureAwait(false);
+    }
+
     /// <summary>
     /// <c>SetItem(objectIndex 0, slot, itemId, stains, key 0, Once)</c> (Glamourer.Api 2.8.2). An empty stain list is passed:
     /// how Glamourer treats it (keep or clear dyes) is to be confirmed in game.

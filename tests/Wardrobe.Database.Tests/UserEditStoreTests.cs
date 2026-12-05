@@ -183,6 +183,33 @@ public sealed class OutfitStoreTests : IDisposable
         Assert.Equal(0L, (long)cmd.ExecuteScalar()!);
     }
 
+    [Fact]
+    public async Task Snapshot_category_tags_picture_and_priorities_round_trip()
+    {
+        using var db = new WardrobeDatabase(Path.Combine(dir.FullName, "s.db"));
+        db.Initialize();
+        var store = new SqliteOutfitStore(db);
+        const string look = """{"Equipment":{"Body":{"ItemId":5,"Apply":true}},"Materials":{"0103020F":{"Enabled":true}}}""";
+        var parts = Wardrobe.Contracts.Outfits.LookParts.Equipment | Wardrobe.Contracts.Outfits.LookParts.AdvancedDyes | Wardrobe.Contracts.Outfits.LookParts.ModPriorities;
+        var outfit = new Wardrobe.Contracts.Outfits.Outfit(0, "Winter",
+            [new Wardrobe.Contracts.Outfits.OutfitMod(new ModId("Sweater"), "Sweater", new Dictionary<string, IReadOnlyList<string>>(), 42)],
+            ["clothing"], null, null, null, DateTimeOffset.Now, DateTimeOffset.Now, null, "Casual", ["cozy", "winter"], "abc.png",
+            new Wardrobe.Contracts.Outfits.OutfitSnapshot(Wardrobe.Contracts.Outfits.CaptureMode.FullCollection, parts, look, ["Sweater of Warmth"], "Main"));
+
+        await store.SaveAsync(outfit, Ct);
+        var loaded = Assert.Single(await store.GetAllAsync(Ct));
+        Assert.Equal(("Casual", "abc.png", 42), (loaded.Category, loaded.ImageFile, Assert.Single(loaded.Mods).Priority));
+        Assert.Equal(["cozy", "winter"], loaded.Tags);
+        var s = Assert.IsType<Wardrobe.Contracts.Outfits.OutfitSnapshot>(loaded.Snapshot);
+        Assert.Equal((Wardrobe.Contracts.Outfits.CaptureMode.FullCollection, parts, look, "Main"), (s.Mode, s.Parts, s.GlamourerState, s.CollectionName));
+        Assert.Equal(["Sweater of Warmth"], s.ChangedItems);
+
+        // Outfits saved before v13 (no snapshot) still load, with nulls.
+        await store.SaveAsync(loaded with { Snapshot = null, Tags = null, Category = null, ImageFile = null, Mods = [] }, Ct);
+        var old = Assert.Single(await store.GetAllAsync(Ct));
+        Assert.Equal((null, null, null, (Wardrobe.Contracts.Outfits.OutfitSnapshot?)null), (old.Category, old.Tags, old.ImageFile, old.Snapshot));
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();

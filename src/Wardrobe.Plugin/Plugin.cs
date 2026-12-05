@@ -104,6 +104,8 @@ public sealed class Plugin : IDalamudPlugin
             .AddSingleton<ProfileService>()
             .AddSingleton<IGlamourerBridge, GlamourerBridge>()
             .AddSingleton<OutfitService>()
+            .AddSingleton(_ => new OutfitImages(Path.Combine(pi.ConfigDirectory.FullName, "outfit-images")))
+            .AddSingleton<SaveOutfitWindow>()
             .AddSingleton<OutfitsTab>()
             .AddSingleton<LibraryNavigator>()
             .AddSingleton<PanelLayout>()
@@ -114,6 +116,7 @@ public sealed class Plugin : IDalamudPlugin
         windows.AddWindow(mainWindow);
         windows.AddWindow(services.GetRequiredService<CorrectionWindow>());
         windows.AddWindow(services.GetRequiredService<ReassignmentWindow>());
+        windows.AddWindow(services.GetRequiredService<SaveOutfitWindow>());
 
         commands.AddHandler(Command, new CommandInfo((_, _) => mainWindow.Toggle())
         {

@@ -13,20 +13,45 @@ public enum ChangeKind
     Enable,
     Disable,
     SetOptions,
+    SetPriority,
 }
 
 /// <summary>One change applying an outfit would make. <see cref="Optional"/> changes can be unticked in the confirmation.</summary>
-public sealed record PlannedChange(ModId Mod, string Name, ChangeKind Kind, string Detail, bool Optional, string? Group = null, IReadOnlyList<string>? Options = null);
+public sealed record PlannedChange(ModId Mod, string Name, ChangeKind Kind, string Detail, bool Optional, string? Group = null, IReadOnlyList<string>? Options = null,
+    int? Priority = null);
 
 public sealed record OutfitPlan(Outfit Outfit, CollectionInfo Collection, IReadOnlyList<PlannedChange> Changes, IReadOnlyList<OutfitMod> Missing,
     IReadOnlyList<string>? Warnings = null)
 {
-    public bool AppliesDesign => Outfit.DesignId is not null;
+    /// <summary>A saved snapshot look is applied (it takes the place of a linked design).</summary>
+    public bool AppliesLook => Outfit.Snapshot is { HasGlamourer: true };
+
+    public bool AppliesDesign => !AppliesLook && Outfit.DesignId is not null;
+
+    /// <summary>The snapshot restores the saved priorities itself, so Smart Priority does not re-rank the outfit's mods afterwards.</summary>
+    public bool RestoresPriorities => Outfit.Snapshot is { } s && (s.Parts & LookParts.ModPriorities) != 0;
 }
 
 /// <summary>What one apply changed, so it can be undone.</summary>
 public sealed record UndoRecord(string OutfitName, CollectionInfo Collection, IReadOnlyList<(ModId Mod, bool WasEnabled, IReadOnlyDictionary<string, IReadOnlyList<string>> Options)> Before, string? GlamourerState, DateTimeOffset AppliedAt,
-    IReadOnlyList<long>? PriorityTransactions = null);
+    IReadOnlyList<long>? PriorityTransactions = null, IReadOnlyList<(ModId Mod, int Priority)>? PrioritiesBefore = null);
+
+/// <summary>What "Save outfit" in the save dialog sends. <see cref="Mods"/> are the mods ticked for the look (empty for Appearance only).</summary>
+public sealed record SaveLookRequest(
+    long Id,
+    string Name,
+    string? Category,
+    IReadOnlyList<string> Tags,
+    CaptureMode Mode,
+    LookParts Parts,
+    IReadOnlyList<ModId> Mods,
+    string? GlamourerState,
+    string? Note,
+    string? ImageFile,
+    long? ProfileId);
+
+/// <summary>The look as it is now, read when the save dialog opens or the capture mode changes.</summary>
+public sealed record LookCapture(CaptureMode Mode, string? GlamourerState, string? GlamourerProblem, IReadOnlyList<ModRow> Mods, bool FromWornItems);
 
 public sealed record ApplyOutcome(int Applied, IReadOnlyList<string> Problems);
 
@@ -59,6 +84,12 @@ public static class OutfitPlanner
         var changes = new List<PlannedChange>();
         var missing = new List<OutfitMod>();
 
+        // Outfits saved before snapshots (no Snapshot) behave as before: switch mods on and set their options.
+        var parts = outfit.Snapshot?.Parts ?? LookParts.EnabledMods | LookParts.ModOptions;
+        var enableMods = (parts & LookParts.EnabledMods) != 0;
+        var setOptions = (parts & LookParts.ModOptions) != 0;
+        var setPriorities = (parts & LookParts.ModPriorities) != 0;
+
         foreach (var m in outfit.Mods)
         {
             if (!byId.TryGetValue(m.Mod, out var row))
@@ -68,16 +99,36 @@ public static class OutfitPlanner
             }
 
             if (!row.Enabled)
+            {
+                if (!enableMods)
+                    continue; // left off: its options and priority only matter once it is on
                 changes.Add(new PlannedChange(m.Mod, row.Name, ChangeKind.Enable, "switch on", false));
+            }
 
             var current = settings.TryGetValue(m.Mod, out var s) ? s.SelectedOptions : new Dictionary<string, IReadOnlyList<string>>();
-            foreach (var (group, wanted) in m.Options)
-            {
-                var now = current.TryGetValue(group, out var o) ? o : [];
-                if (!now.ToHashSet(StringComparer.Ordinal).SetEquals(wanted))
-                    changes.Add(new PlannedChange(m.Mod, row.Name, ChangeKind.SetOptions,
-                        $"{group}: {(wanted.Count == 0 ? "none" : string.Join(", ", wanted))}", false, group, wanted));
-            }
+            if (setOptions)
+                foreach (var (group, wanted) in m.Options)
+                {
+                    var now = current.TryGetValue(group, out var o) ? o : [];
+                    if (!now.ToHashSet(StringComparer.Ordinal).SetEquals(wanted))
+                        changes.Add(new PlannedChange(m.Mod, row.Name, ChangeKind.SetOptions,
+                            $"{group}: {(wanted.Count == 0 ? "none" : string.Join(", ", wanted))}", false, group, wanted));
+                }
+
+            if (setPriorities && m.Priority is { } wantedPriority && s?.Priority != wantedPriority)
+                changes.Add(new PlannedChange(m.Mod, row.Name, ChangeKind.SetPriority,
+                    $"priority {(s is null ? "?" : s.Priority.ToString(System.Globalization.CultureInfo.InvariantCulture))} → {wantedPriority}", false, Priority: wantedPriority));
+        }
+
+        if (!enableMods)
+            return new OutfitPlan(outfit, collection, changes, missing);
+
+        // A full collection snapshot puts the whole collection back: every other mod that is on now was off when it was saved.
+        if (outfit.Snapshot is { Mode: CaptureMode.FullCollection })
+        {
+            foreach (var row in rows.Where(r => r.Enabled && !inOutfit.Contains(r.Id)).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
+                changes.Add(new PlannedChange(row.Id, row.Name, ChangeKind.Disable, "switch off (was off when this look was saved)", true));
+            return new OutfitPlan(outfit, collection, changes, missing);
         }
 
         // Files the outfit needs. Body/skin and other shared files many mods rely on don't make a mod "conflict" with the outfit.
@@ -182,15 +233,101 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
         var settings = all.IsSuccess ? all.Value! : new Dictionary<ModId, ModSettings>();
         var names = snap.Mods.ToDictionary(r => r.Id, r => r.Name);
         var outfitMods = mods.Distinct().Select(m => new OutfitMod(m, names.GetValueOrDefault(m, m.Directory),
-            settings.TryGetValue(m, out var s) ? s.SelectedOptions : new Dictionary<string, IReadOnlyList<string>>())).ToList();
+            settings.TryGetValue(m, out var s) ? s.SelectedOptions : new Dictionary<string, IReadOnlyList<string>>(), s?.Priority)).ToList();
 
         var existing = outfits.FirstOrDefault(o => o.Id == id);
         var outfit = new Outfit(id, name.Trim(), outfitMods, existing?.Scope ?? OutfitPlanner.DefaultScope, design?.Id, design?.Name, note,
-            existing?.CreatedAt ?? DateTimeOffset.Now, DateTimeOffset.Now, profileId);
+            existing?.CreatedAt ?? DateTimeOffset.Now, DateTimeOffset.Now, profileId, existing?.Category, existing?.Tags, existing?.ImageFile, existing?.Snapshot);
         var newId = await store.SaveAsync(outfit, ct).ConfigureAwait(false);
         await ReloadAsync(ct).ConfigureAwait(false);
         return newId;
     }
+
+    /// <summary>
+    /// Reads the look as it is now for the save dialog: Glamourer's full state (when Glamourer is there) and the mods the mode
+    /// suggests — the clothing/accessory mods behind what you wear (Complete outfit), none (Appearance only), or every mod that is
+    /// on (Full collection snapshot).
+    /// </summary>
+    public async Task<LookCapture> CaptureAsync(CaptureMode mode, CancellationToken ct = default)
+    {
+        string? state = null;
+        string? problem = null;
+        if (glamourer is null)
+            problem = "Glamourer is not connected, so only mods can be saved.";
+        else
+        {
+            var (r, json) = await glamourer.GetPlayerStateJsonAsync(ct).ConfigureAwait(false);
+            if (r.Ok)
+                state = json;
+            else
+                problem = r.Error ?? "Glamourer could not read your current look.";
+        }
+
+        switch (mode)
+        {
+            case CaptureMode.AppearanceOnly:
+                return new LookCapture(mode, state, problem, [], false);
+            case CaptureMode.FullCollection:
+                return new LookCapture(mode, state, problem, library.Snapshot.Mods.Where(r => r.Enabled).ToList(), false);
+            default:
+                var (mods, fromWorn) = await CurrentLookAsync(ct).ConfigureAwait(false);
+                return new LookCapture(mode, state, problem, mods, fromWorn);
+        }
+    }
+
+    /// <summary>Names of the game items the given mods change (for "Changed items" in a snapshot).</summary>
+    public IReadOnlyList<string> ChangedItemsOf(IEnumerable<ModId> mods)
+        => mods.SelectMany(categories.AffectedFor).Where(i => i.Kind == Contracts.GameData.GameEntityKind.Item)
+            .Select(i => i.Name).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>
+    /// Saves a look from the save dialog: the mods with their current options and priorities, the full Glamourer state, and the
+    /// parts the user ticked. Editing keeps the outfit's scope, linked design and creation date.
+    /// </summary>
+    public async Task<long> SaveLookAsync(SaveLookRequest request, CancellationToken ct = default)
+    {
+        var snap = library.Snapshot;
+        var settings = new Dictionary<ModId, ModSettings>();
+        if (request.Mods.Count > 0)
+        {
+            if (snap.Collection is not { } collection)
+                throw new InvalidOperationException("No collection is active for your character.");
+            var all = await engine.Settings.GetAllAsync(collection.Id, ct: ct).ConfigureAwait(false);
+            if (all.IsSuccess)
+                settings = all.Value!.ToDictionary();
+        }
+
+        var names = snap.Mods.ToDictionary(r => r.Id, r => r.Name);
+        var mods = request.Mods.Distinct().Select(m =>
+        {
+            var s = settings.GetValueOrDefault(m);
+            return new OutfitMod(m, names.GetValueOrDefault(m, m.Directory),
+                s?.SelectedOptions ?? new Dictionary<string, IReadOnlyList<string>>(), s?.Priority);
+        }).ToList();
+
+        var parts = request.Parts;
+        if (request.GlamourerState is null)
+            parts &= ~LookParts.Glamourer;
+        var changed = (parts & LookParts.ChangedItems) != 0 ? ChangedItemsOf(request.Mods) : [];
+        var snapshot = new OutfitSnapshot(request.Mode, parts, request.GlamourerState, changed, snap.Collection?.Name);
+
+        var existing = outfits.FirstOrDefault(o => o.Id == request.Id);
+        var tags = request.Tags.Select(t => t.Trim()).Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var outfit = new Outfit(request.Id, request.Name.Trim(), mods, existing?.Scope ?? OutfitPlanner.DefaultScope,
+            snapshot.HasGlamourer ? null : existing?.DesignId, snapshot.HasGlamourer ? null : existing?.DesignName,
+            string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
+            existing?.CreatedAt ?? DateTimeOffset.Now, DateTimeOffset.Now, request.ProfileId,
+            string.IsNullOrWhiteSpace(request.Category) ? null : request.Category.Trim(), tags, request.ImageFile, snapshot);
+        var id = await store.SaveAsync(outfit, ct).ConfigureAwait(false);
+        await ReloadAsync(ct).ConfigureAwait(false);
+        return id;
+    }
+
+    /// <summary>Categories used by saved outfits plus the usual ones, for the save dialog's list.</summary>
+    public IReadOnlyList<string> Categories()
+        => new[] { "Casual", "Formal", "Battle", "Sleepwear", "Swimwear", "Seasonal", "Roleplay", "Photography" }
+            .Concat(outfits.Select(o => o.Category).OfType<string>())
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
 
     /// <summary>Saves an outfit as given (used for outfits made from Glamourer designs, which keep the design's options).</summary>
     public async Task<long> SaveOutfitAsync(Outfit outfit, CancellationToken ct = default)
@@ -268,25 +405,28 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
             }).ToList();
 
             string? glamourerState = null;
-            if (plan.AppliesDesign && glamourer is { IsAvailable: true })
+            if ((plan.AppliesDesign || plan.AppliesLook) && glamourer is { IsAvailable: true })
             {
                 var (r, state) = await glamourer.GetPlayerStateAsync(ct).ConfigureAwait(false);
                 if (r.Ok)
                     glamourerState = state;
                 else
-                    problems.Add($"Glamourer design skipped: {r.Error}");
+                    problems.Add($"Glamourer {(plan.AppliesLook ? "look" : "design")} skipped: {r.Error}");
             }
 
-            LastApply = new UndoRecord(plan.Outfit.Name, collection, before, glamourerState, DateTimeOffset.Now);
+            var prioritiesBefore = changes.Where(c => c.Kind == ChangeKind.SetPriority).Select(c => c.Mod).Distinct()
+                .Select(m => (m, all.IsSuccess && all.Value!.TryGetValue(m, out var v) ? v.Priority : 0)).ToList();
+            LastApply = new UndoRecord(plan.Outfit.Name, collection, before, glamourerState, DateTimeOffset.Now, PrioritiesBefore: prioritiesBefore);
 
             var applied = 0;
             // Switch off first, then on, so two outfits never overlap mid-way.
-            foreach (var c in changes.OrderBy(c => c.Kind == ChangeKind.Disable ? 0 : c.Kind == ChangeKind.Enable ? 1 : 2))
+            foreach (var c in changes.OrderBy(c => c.Kind switch { ChangeKind.Disable => 0, ChangeKind.Enable => 1, ChangeKind.SetOptions => 2, _ => 3 }))
             {
                 var r = c.Kind switch
                 {
                     ChangeKind.Disable => await engine.Settings.SetEnabledAsync(collection.Id, c.Mod, false, ct).ConfigureAwait(false),
                     ChangeKind.Enable => await engine.Settings.SetEnabledAsync(collection.Id, c.Mod, true, ct).ConfigureAwait(false),
+                    ChangeKind.SetPriority => await engine.Settings.SetPriorityAsync(collection.Id, c.Mod, c.Priority!.Value, ct).ConfigureAwait(false),
                     _ => await engine.Settings.SetOptionsAsync(collection.Id, c.Mod, c.Group!, c.Options!, ct).ConfigureAwait(false),
                 };
                 if (r.IsSuccess)
@@ -295,11 +435,30 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
                     problems.Add($"{c.Name}: {r.Message ?? r.Status.ToString()}");
             }
 
-            var priorityTx = await WinConflictsAsync(plan, problems, ct).ConfigureAwait(false);
+            var priorityTx = plan.RestoresPriorities ? new List<long>() : await WinConflictsAsync(plan, problems, ct).ConfigureAwait(false);
             if (priorityTx.Count > 0)
                 LastApply = LastApply with { PriorityTransactions = priorityTx };
 
-            if (glamourerState is not null && plan.Outfit.DesignId is { } design)
+            if (glamourerState is not null && plan.AppliesLook && plan.Outfit.Snapshot is { GlamourerState: { } look } snapshot)
+            {
+                string? filtered = null;
+                try
+                {
+                    filtered = LookFilter.Filter(look, snapshot.Parts);
+                }
+                catch (Exception e)
+                {
+                    problems.Add($"The saved Glamourer look could not be read: {e.Message}");
+                }
+
+                if (filtered is not null)
+                {
+                    var r = await glamourer!.ApplyPlayerStateJsonAsync(filtered, ct).ConfigureAwait(false);
+                    if (!r.Ok)
+                        problems.Add(r.Error ?? "Applying the saved look failed.");
+                }
+            }
+            else if (glamourerState is not null && plan.Outfit.DesignId is { } design)
             {
                 var r = await glamourer!.ApplyDesignToPlayerAsync(design, ct).ConfigureAwait(false);
                 if (!r.Ok)
@@ -380,6 +539,13 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
                     problems.AddRange(u.Skipped.Select(s => $"Priority left alone: {s}"));
                     problems.AddRange(u.Errors);
                 }
+
+            foreach (var (mod, wasPriority) in undo.PrioritiesBefore ?? [])
+            {
+                var r = await engine.Settings.SetPriorityAsync(undo.Collection.Id, mod, wasPriority, ct).ConfigureAwait(false);
+                if (!r.IsSuccess && r.Status != EngineStatus.NothingChanged)
+                    problems.Add($"{mod.Directory}: {r.Message ?? r.Status.ToString()}");
+            }
 
             foreach (var (mod, wasEnabled, options) in undo.Before.OrderBy(b => b.WasEnabled))
             {

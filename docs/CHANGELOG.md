@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- New **Save Outfit** window (Outfits → "Save current look…" / "Edit"): picture from a screenshot, name, category, tags, capture mode (Complete Outfit, Appearance Only, Full Collection Snapshot), which parts of the look to keep (gear, customization, dyes, advanced dyes, mods, priorities, options, changed items) and personal notes.
+- Outfits now save your complete Glamourer look and each mod's priority. Wearing one puts back exactly the parts you ticked, with the usual preview and Undo.
+- The outfit page shows its picture, category, tags, what it restores and the items its mods change.
+
 ## 0.1.2.0 — 2026-12-01
 - Saved copies ("Save as new mod", "Wear for everyone") now *move* the item: the copy no longer changes the original item (its model, materials, textures and metadata are taken out of every option), so it doesn't conflict with another mod on that item. The rest of the mod is unchanged. Wear for everyone warns when the original mod is still on.
 

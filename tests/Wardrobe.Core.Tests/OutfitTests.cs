@@ -65,6 +65,18 @@ public sealed class OutfitTests
             return Task.FromResult(BridgeResult.Success);
         }
 
+        public string StateJson = """{"FileVersion":1,"Equipment":{"Body":{"ItemId":5,"Stain":1,"Stain2":0,"Apply":true,"ApplyStain":true}},"Customize":{"Race":{"Value":1,"Apply":true}}}""";
+
+        public Task<(BridgeResult Result, string? Json)> GetPlayerStateJsonAsync(CancellationToken ct = default)
+            => Task.FromResult((BridgeResult.Success, (string?)StateJson));
+
+        public Task<BridgeResult> ApplyPlayerStateJsonAsync(string json, CancellationToken ct = default)
+        {
+            Calls.Add($"json {json}");
+            State = "LOOK-SNAPSHOT";
+            return Task.FromResult(BridgeResult.Success);
+        }
+
         public Dictionary<Guid, IReadOnlyList<GlamourerDesignMod>> DesignMods = [];
         public List<WornItem> Worn = [];
 
@@ -237,5 +249,47 @@ public sealed class OutfitTests
         var saved = rig.Service.Outfits.Single(o => o.Id == id);
         Assert.Equal(["Short"], saved.Mods.Single(m => m.Name == "Skirt").Options["Length"]);
         Assert.Equal(OutfitPlanner.DefaultScope, saved.Scope);
+    }
+
+    [Fact]
+    public async Task Saved_look_keeps_state_options_and_priorities_and_wearing_it_puts_them_back_with_undo()
+    {
+        using var rig = await Create();
+        await rig.Engine.SetPriorityAsync(rig.Coll, new ModId("OldTop"), 7, Ct);
+        await rig.Engine.SetOptionsAsync(rig.Coll, new ModId("OldTop"), "Fit", ["Loose"], Ct);
+
+        var capture = await rig.Service.CaptureAsync(CaptureMode.CompleteOutfit, Ct);
+        Assert.Equal(rig.Glamourer.StateJson, capture.GlamourerState);
+        Assert.Equal(["OldTop"], capture.Mods.Select(m => m.Name));
+        Assert.Empty((await rig.Service.CaptureAsync(CaptureMode.AppearanceOnly, Ct)).Mods);
+        Assert.Equal(["OldTop", "Hair", "Dance"], (await rig.Service.CaptureAsync(CaptureMode.FullCollection, Ct)).Mods.Select(m => m.Name));
+
+        var id = await rig.Service.SaveLookAsync(new SaveLookRequest(0, " Cozy ", "Casual", ["winter", "Winter", " "], CaptureMode.CompleteOutfit,
+            LookParts.Equipment | LookParts.EnabledMods | LookParts.ModOptions | LookParts.ModPriorities, [new ModId("OldTop")], capture.GlamourerState,
+            "  ", "pic.png", null), Ct);
+        var saved = Assert.Single(rig.Service.Outfits, o => o.Id == id);
+        Assert.Equal(("Cozy", "Casual", "pic.png", (string?)null), (saved.Name, saved.Category, saved.ImageFile, saved.Note));
+        Assert.Equal(["winter"], saved.Tags);
+        var mod = Assert.Single(saved.Mods);
+        Assert.Equal((7, "Loose"), (mod.Priority, mod.Options["Fit"][0]));
+
+        // Change things, then wear it.
+        await rig.Engine.SetPriorityAsync(rig.Coll, new ModId("OldTop"), 1, Ct);
+        await rig.Engine.SetOptionsAsync(rig.Coll, new ModId("OldTop"), "Fit", ["Tight"], Ct);
+        rig.Engine.SetPriorityCalls.Clear();
+        var plan = await rig.Service.PlanAsync(saved, Ct);
+        var outcome = await rig.Service.ApplyAsync(plan, new HashSet<ModId>(), Ct);
+        Assert.Empty(outcome.Problems);
+        Assert.Equal(7, rig.Engine.SettingsStore[(rig.Coll, new ModId("OldTop"))].Priority);
+        Assert.Equal(["Loose"], rig.Engine.SettingsStore[(rig.Coll, new ModId("OldTop"))].SelectedOptions["Fit"]);
+        var applied = Assert.Single(rig.Glamourer.Calls, c => c.StartsWith("json ", StringComparison.Ordinal));
+        Assert.Contains("\"Apply\":true", applied);        // equipment ticked
+        Assert.Contains("\"ApplyStain\":false", applied);  // dyes not ticked
+        Assert.DoesNotContain(rig.Glamourer.Calls, c => c.StartsWith("design ", StringComparison.Ordinal));
+
+        await rig.Service.UndoAsync(Ct);
+        Assert.Equal(1, rig.Engine.SettingsStore[(rig.Coll, new ModId("OldTop"))].Priority);
+        Assert.Equal(["Tight"], rig.Engine.SettingsStore[(rig.Coll, new ModId("OldTop"))].SelectedOptions["Fit"]);
+        Assert.Equal("state LOOK-BEFORE", rig.Glamourer.Calls[^1]);
     }
 }

@@ -46,5 +46,7 @@ v10 `character_profiles` (name, content id as text, character name, world, expec
 v11 `equipment_reservations` (model kind e/a, set, slot, picked item id + name, scope Global/Profile/Collection/Outfit, scope_ref, note). User data.
 v12 `item_reassignments` (mod folder + name, the mod definition's fingerprint, source and target item as JSON, option keys JSON, collection GUID, created). User data: rows are added by "Apply" / "Change and Wear" and removed by "Remove"; re-applied as temporary mods when Penumbra connects; a row whose mod changed is kept and flagged, never dropped.
 
+v13 `outfit_snapshots`: `outfits.category`, `outfits.tags_json` (JSON array), `outfits.image_file` (file name in `<config>/outfit-images`), `outfits.snapshot_json` (capture mode and included parts by name, Glamourer state JSON, changed item names, collection name), `outfit_mods.priority` (nullable). All nullable, so outfits from before v13 load unchanged. User data: written only by Save Outfit / Edit.
+
 Indexes: `mod_files(game_path)`, `affected_items(item_kind, item_id)`, `mod_categories(category_id)`,
 `mods(content_hash)`.

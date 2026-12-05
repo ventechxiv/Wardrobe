@@ -1,0 +1,526 @@
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.ImGuiFileDialog;
+using Dalamud.Interface.Utility;
+using Dalamud.Interface.Windowing;
+using Dalamud.Plugin.Services;
+using Wardrobe.Contracts.Engine;
+using Wardrobe.Contracts.Outfits;
+using Wardrobe.Core.Library;
+using Wardrobe.Core.Outfits;
+using Wardrobe.Core.Profiles;
+
+namespace Wardrobe.UI;
+
+/// <summary>
+/// "Save outfit": a picture on the left (imported from a screenshot), name, category, tags and capture mode on the right, then
+/// which parts of the look are saved, personal notes, Cancel and Save Outfit. Saving stores the full Glamourer state and the mods'
+/// options and priorities; what is put back when the outfit is worn follows the ticked parts. Nothing in the game changes here.
+/// </summary>
+public sealed class SaveOutfitWindow : Window
+{
+    private static readonly Vector4 Dim = new(0.6f, 0.6f, 0.6f, 1f);
+    private static readonly Vector4 Warn = new(1f, 0.75f, 0.3f, 1f);
+    private static readonly Vector4 Bad = new(1f, 0.45f, 0.4f, 1f);
+    private static readonly Vector4 Good = new(0.45f, 0.85f, 0.45f, 1f);
+
+    private readonly OutfitService outfits;
+    private readonly OutfitImages images;
+    private readonly ITextureProvider textures;
+    private readonly ModLibraryService library;
+    private readonly CategoryIndex categories;
+    private readonly ProfileService profiles;
+    private readonly FileDialogManager files = new();
+
+    private long id;
+    private string name = string.Empty;
+    private string category = string.Empty;
+    private string tags = string.Empty;
+    private string notes = string.Empty;
+    private CaptureMode mode = CaptureMode.CompleteOutfit;
+    private LookParts parts = LookParts.All;
+    private long? profileId;
+    private HashSet<ModId> mods = [];
+    private string modSearch = string.Empty;
+    private string? state;
+    private string? stateProblem;
+    private bool fromWorn;
+    private bool capturing;
+    private string? image;
+    private string? originalImage;
+    private readonly List<string> importedThisTime = [];
+    private string? error;
+    private bool saving;
+
+    /// <summary>Called with the outfit's id after it was saved.</summary>
+    public Action<long>? Saved { get; set; }
+
+    public SaveOutfitWindow(OutfitService outfits, OutfitImages images, ITextureProvider textures, ModLibraryService library, CategoryIndex categories,
+        ProfileService profiles)
+        : base("Save Outfit###WardrobeSaveOutfit")
+    {
+        this.outfits = outfits;
+        this.images = images;
+        this.textures = textures;
+        this.library = library;
+        this.categories = categories;
+        this.profiles = profiles;
+        SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(700, 520), MaximumSize = new Vector2(3000, 3000) };
+        Size = new Vector2(820, 640);
+        SizeCondition = ImGuiCond.FirstUseEver;
+    }
+
+    /// <summary>Opens the dialog for a new outfit from the current look, or to edit <paramref name="existing"/>.</summary>
+    public void Open(Outfit? existing)
+    {
+        DiscardImports();
+        error = null;
+        saving = false;
+        modSearch = string.Empty;
+        if (existing is null)
+        {
+            id = 0;
+            name = string.Empty;
+            category = string.Empty;
+            tags = string.Empty;
+            notes = string.Empty;
+            mode = CaptureMode.CompleteOutfit;
+            parts = LookParts.All;
+            profileId = profiles.Active?.Id;
+            image = originalImage = null;
+            state = null;
+            mods = [];
+            Capture(keepState: false);
+            WindowName = "Save Outfit###WardrobeSaveOutfit";
+        }
+        else
+        {
+            id = existing.Id;
+            name = existing.Name;
+            category = existing.Category ?? string.Empty;
+            tags = string.Join(", ", existing.Tags ?? []);
+            notes = existing.Note ?? string.Empty;
+            mode = existing.Snapshot?.Mode ?? CaptureMode.CompleteOutfit;
+            parts = existing.Snapshot?.Parts ?? LookParts.Mods;
+            profileId = existing.ProfileId;
+            image = originalImage = existing.ImageFile;
+            state = existing.Snapshot?.GlamourerState;
+            stateProblem = state is null ? "This outfit has no saved Glamourer look yet. Use \"Capture my current look\" to add one." : null;
+            mods = existing.Mods.Select(m => m.Mod).ToHashSet();
+            WindowName = $"Edit Outfit: {existing.Name}###WardrobeSaveOutfit";
+        }
+
+        IsOpen = true;
+        BringToFront();
+    }
+
+    public override void OnClose()
+    {
+        if (!saving)
+            DiscardImports();
+    }
+
+    private void Capture(bool keepState)
+    {
+        capturing = true;
+        var m = mode;
+        outfits.CaptureAsync(m).ContinueWith(t =>
+        {
+            capturing = false;
+            if (!t.IsCompletedSuccessfully)
+            {
+                stateProblem = t.Exception?.GetBaseException().Message ?? "Reading your current look failed.";
+                return;
+            }
+
+            if (m != mode)
+                return; // the mode changed again meanwhile
+            var c = t.Result;
+            if (!keepState)
+            {
+                state = c.GlamourerState;
+                stateProblem = c.GlamourerProblem;
+            }
+
+            mods = c.Mods.Select(r => r.Id).ToHashSet();
+            fromWorn = c.FromWornItems;
+        }, TaskScheduler.Default);
+    }
+
+    public override void Draw()
+    {
+        var scale = ImGuiHelpers.GlobalScale;
+        var footer = ImGui.GetFrameHeightWithSpacing() * 2 + ImGui.GetStyle().ItemSpacing.Y * 2;
+        var bodyHeight = Math.Max(200 * scale, ImGui.GetContentRegionAvail().Y - footer);
+
+        var pictureWidth = 260 * scale;
+        if (ImGui.BeginChild("##savepicture", new Vector2(pictureWidth, bodyHeight), false))
+            DrawPicture(pictureWidth);
+        ImGui.EndChild();
+        ImGui.SameLine();
+        if (ImGui.BeginChild("##savefields", new Vector2(0, bodyHeight), false))
+            DrawFields(scale);
+        ImGui.EndChild();
+
+        DrawFooter(scale);
+        files.Draw();
+    }
+
+    private void DrawPicture(float width)
+    {
+        var box = new Vector2(width - ImGui.GetStyle().ItemSpacing.X, width * 1.25f);
+        var start = ImGui.GetCursorScreenPos();
+        var draw = ImGui.GetWindowDrawList();
+        draw.AddRectFilled(start, start + box, ImGui.GetColorU32(new Vector4(0.12f, 0.12f, 0.14f, 1f)), 6f);
+        draw.AddRect(start, start + box, ImGui.GetColorU32(new Vector4(0.3f, 0.3f, 0.34f, 1f)), 6f);
+
+        var tex = images.PathOf(image) is { } path ? textures.GetFromFile(path).GetWrapOrDefault() : null;
+        if (tex is not null && tex.Width > 0 && tex.Height > 0)
+        {
+            // Fit inside the box, keeping the picture's shape.
+            var fit = Math.Min(box.X / tex.Width, box.Y / tex.Height);
+            var size = new Vector2(tex.Width * fit, tex.Height * fit);
+            var offset = (box - size) / 2;
+            draw.AddImageRounded(tex.Handle, start + offset, start + offset + size, Vector2.Zero, Vector2.One, 0xFFFFFFFF, 6f);
+        }
+        else
+        {
+            var text = image is null ? "No picture yet" : "Loading picture…";
+            var ts = ImGui.CalcTextSize(text);
+            draw.AddText(start + (box - ts) / 2, ImGui.GetColorU32(Dim), text);
+        }
+
+        ImGui.Dummy(box);
+        if (ImGui.Button("Import screenshot", new Vector2(box.X, 0)))
+            files.OpenFileDialog("Choose a picture for this outfit", "Pictures{.png,.jpg,.jpeg}", (ok, picked) =>
+            {
+                if (ok && picked.Count > 0)
+                    Import(picked[0]);
+            }, 1, ScreenshotFolder(), false);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Pick a PNG or JPG (for example a game screenshot). Wardrobe keeps its own copy.");
+        if (image is not null && ImGui.Button("Remove picture", new Vector2(box.X, 0)))
+            image = null;
+    }
+
+    private void Import(string path)
+        => images.ImportAsync(path).ContinueWith(t =>
+        {
+            if (t.IsCompletedSuccessfully)
+            {
+                importedThisTime.Add(t.Result);
+                image = t.Result;
+                error = null;
+            }
+            else
+                error = t.Exception?.GetBaseException().Message ?? "The picture could not be imported.";
+        }, TaskScheduler.Default);
+
+    /// <summary>The game's screenshot folder (Documents\My Games\FINAL FANTASY XIV - A Realm Reborn\screenshots) when it exists.</summary>
+    private static string? ScreenshotFolder()
+    {
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "My Games", "FINAL FANTASY XIV - A Realm Reborn", "screenshots");
+        return Directory.Exists(path) ? path : null;
+    }
+
+    private void DrawFields(float scale)
+    {
+        var labelWidth = 120 * scale;
+        var fieldWidth = Math.Max(160 * scale, ImGui.GetContentRegionAvail().X - labelWidth);
+
+        Label("Outfit name", labelWidth);
+        ImGui.SetNextItemWidth(fieldWidth);
+        ImGui.InputTextWithHint("##name", "e.g. Winter Sweater Set", ref name, 100);
+
+        Label("Category", labelWidth);
+        ImGui.SetNextItemWidth(fieldWidth);
+        if (ImGui.BeginCombo("##category", category.Length == 0 ? "None" : category))
+        {
+            ImGui.SetNextItemWidth(-1);
+            ImGui.InputTextWithHint("##newcategory", "Type a new category", ref category, 60);
+            if (ImGui.Selectable("None", category.Length == 0))
+                category = string.Empty;
+            foreach (var c in outfits.Categories())
+                if (ImGui.Selectable(c, string.Equals(c, category, StringComparison.OrdinalIgnoreCase)))
+                    category = c;
+            ImGui.EndCombo();
+        }
+
+        Label("Tags", labelWidth);
+        ImGui.SetNextItemWidth(fieldWidth);
+        ImGui.InputTextWithHint("##tags", "Separate with commas: cozy, winter, gpose", ref tags, 300);
+
+        Label("Capture mode", labelWidth);
+        ImGui.SetNextItemWidth(fieldWidth);
+        if (ImGui.BeginCombo("##mode", ModeName(mode)))
+        {
+            foreach (var m in Enum.GetValues<CaptureMode>())
+            {
+                if (ImGui.Selectable(ModeName(m), m == mode) && m != mode)
+                {
+                    mode = m;
+                    parts = m == CaptureMode.AppearanceOnly ? LookParts.Glamourer : LookParts.All;
+                    Capture(keepState: id != 0 || state is not null);
+                }
+
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip(ModeHelp(m));
+            }
+
+            ImGui.EndCombo();
+        }
+
+        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + labelWidth);
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + fieldWidth);
+        ImGui.TextColored(Dim, ModeHelp(mode));
+        ImGui.PopTextWrapPos();
+
+        if (profiles.Profiles.Count > 0)
+        {
+            Label("For", labelWidth);
+            ImGui.SetNextItemWidth(fieldWidth);
+            var owner = profiles.Profiles.FirstOrDefault(p => p.Id == profileId);
+            if (ImGui.BeginCombo("##for", owner?.Name ?? "Every character"))
+            {
+                if (ImGui.Selectable("Every character", profileId is null))
+                    profileId = null;
+                foreach (var p in profiles.Profiles)
+                    if (ImGui.Selectable($"{p.Name}##fp{p.Id}", profileId == p.Id))
+                        profileId = p.Id;
+                ImGui.EndCombo();
+            }
+        }
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        DrawParts();
+        ImGui.Separator();
+        DrawMods(scale);
+
+        ImGui.Spacing();
+        ImGui.TextUnformatted("Personal notes");
+        ImGui.InputTextMultiline("##notes", ref notes, 2000, new Vector2(-1, 70 * scale));
+    }
+
+    private void DrawParts()
+    {
+        ImGui.TextUnformatted("Include in saved look");
+        ImGui.SameLine();
+        if (capturing)
+            ImGui.TextColored(Dim, "reading your current look…");
+        else if (ImGui.SmallButton("Capture my current look"))
+            Capture(keepState: false);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Reads your Glamourer look and the mods for this capture mode again, replacing what this dialog holds.");
+
+        var hasState = state is not null;
+        var (equipment, dyed, customize, advanced) = hasState ? SafeCount(state!) : default;
+        var appearanceOnly = mode == CaptureMode.AppearanceOnly;
+
+        if (ImGui.BeginTable("##parts", 2, ImGuiTableFlags.SizingStretchSame))
+        {
+            Part(LookParts.Equipment, "Equipment & weapons", hasState, hasState ? $"{equipment} slots" : "needs Glamourer");
+            Part(LookParts.Customization, "Character customization", hasState, hasState ? $"{customize} values" : "needs Glamourer");
+            Part(LookParts.Dyes, "Normal dyes", hasState, hasState ? $"{dyed} dyed" : "needs Glamourer");
+            Part(LookParts.AdvancedDyes, "Advanced dyes", hasState, hasState ? $"{advanced} set" : "needs Glamourer");
+            Part(LookParts.EnabledMods, "Enabled mods", !appearanceOnly, $"{mods.Count} mods");
+            Part(LookParts.ModPriorities, "Mod priorities", !appearanceOnly && mods.Count > 0, null);
+            Part(LookParts.ModOptions, "Mod options", !appearanceOnly && mods.Count > 0, null);
+            Part(LookParts.ChangedItems, "Changed items", !appearanceOnly && mods.Count > 0, null);
+            ImGui.EndTable();
+        }
+
+        if (stateProblem is { } p)
+            ImGui.TextColored(Warn, p);
+    }
+
+    private void Part(LookParts part, string label, bool available, string? detail)
+    {
+        ImGui.TableNextColumn();
+        if (!available)
+            ImGui.BeginDisabled();
+        var on = available && (parts & part) != 0;
+        if (ImGui.Checkbox($"{label}##{part}", ref on))
+            parts = on ? parts | part : parts & ~part;
+        if (!available)
+            ImGui.EndDisabled();
+        if (detail is not null)
+        {
+            ImGui.SameLine();
+            ImGui.TextColored(Dim, detail);
+        }
+
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(PartHelp(part));
+    }
+
+    private void DrawMods(float scale)
+    {
+        if (mode == CaptureMode.AppearanceOnly)
+        {
+            ImGui.TextColored(Dim, "Appearance only: no mods are saved with this look.");
+            return;
+        }
+
+        var header = $"Mods in this look ({mods.Count})###lookmods";
+        if (!ImGui.CollapsingHeader(header))
+        {
+            if (mode == CaptureMode.CompleteOutfit && id == 0)
+                ImGui.TextColored(Dim, fromWorn
+                    ? "Picked: the clothing and accessory mods that change what you are wearing now."
+                    : "Picked: every clothing and accessory mod that is on (Glamourer could not tell what you are wearing).");
+            return;
+        }
+
+        ImGui.SetNextItemWidth(-1);
+        ImGui.InputTextWithHint("##modsearch", "Find another mod to add", ref modSearch, 100);
+        if (ImGui.BeginChild("##lookmodlist", new Vector2(0, 160 * scale), true))
+        {
+            var search = modSearch;
+            var shown = library.Snapshot.Mods
+                .Where(r => mods.Contains(r.Id)
+                            || (search.Length > 0 && (r.Name.Contains(search, StringComparison.OrdinalIgnoreCase) || categories.MatchesText(r.Id, search))))
+                .OrderByDescending(r => mods.Contains(r.Id)).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+                .Take(300);
+            foreach (var r in shown)
+            {
+                var on = mods.Contains(r.Id);
+                if (ImGui.Checkbox($"{r.Name}##lm{r.Id.Directory}", ref on))
+                {
+                    if (on) mods.Add(r.Id);
+                    else mods.Remove(r.Id);
+                }
+
+                ImGui.SameLine();
+                ImGui.TextColored(Dim, string.Join(", ", categories.MostSpecificPrimary(r.Id).Select(c => categories.NameOf(c.CategoryKey))));
+            }
+        }
+
+        ImGui.EndChild();
+    }
+
+    private void DrawFooter(float scale)
+    {
+        ImGui.Separator();
+        if (error is { } e)
+            ImGui.TextColored(Bad, e);
+        else if (saving)
+            ImGui.TextColored(Good, "Saving…");
+        else
+            ImGui.TextColored(Dim, "Saving changes nothing in game. Wearing the outfit later shows every change first.");
+
+        var canSave = !saving && !capturing && name.Trim().Length > 0 && (state is not null || mods.Count > 0);
+        var buttonWidth = 120 * scale;
+        ImGui.SetCursorPosX(Math.Max(ImGui.GetCursorPosX(), ImGui.GetWindowContentRegionMax().X - buttonWidth * 2 - ImGui.GetStyle().ItemSpacing.X));
+        if (ImGui.Button("Cancel", new Vector2(buttonWidth, 0)))
+            IsOpen = false;
+        ImGui.SameLine();
+        if (!canSave)
+            ImGui.BeginDisabled();
+        if (ImGui.Button("Save Outfit", new Vector2(buttonWidth, 0)))
+            Save();
+        if (!canSave)
+            ImGui.EndDisabled();
+        if (!canSave && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(name.Trim().Length == 0 ? "Give the outfit a name." : "There is nothing to save yet: no Glamourer look and no mods.");
+    }
+
+    private void Save()
+    {
+        saving = true;
+        error = null;
+        var appearanceOnly = mode == CaptureMode.AppearanceOnly;
+        var request = new SaveLookRequest(id, name, category, tags.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries), mode,
+            appearanceOnly ? parts & LookParts.Glamourer : parts, appearanceOnly ? [] : mods.ToList(), state,
+            notes, image, profileId);
+        var keep = image;
+        var replaced = originalImage;
+        outfits.SaveLookAsync(request).ContinueWith(t =>
+        {
+            saving = false;
+            if (!t.IsCompletedSuccessfully)
+            {
+                error = t.Exception?.GetBaseException().Message ?? "Saving failed.";
+                return;
+            }
+
+            // Pictures imported but not kept, and the outfit's old picture if it was replaced, are no longer used.
+            foreach (var f in importedThisTime.Where(f => f != keep).ToList())
+                TryDelete(f);
+            importedThisTime.Clear();
+            if (replaced is not null && replaced != keep && outfits.Outfits.All(o => o.ImageFile != replaced))
+                TryDelete(replaced);
+            originalImage = keep;
+            IsOpen = false;
+            Saved?.Invoke(t.Result);
+        }, TaskScheduler.Default);
+    }
+
+    private void DiscardImports()
+    {
+        foreach (var f in importedThisTime)
+            TryDelete(f);
+        importedThisTime.Clear();
+    }
+
+    private void TryDelete(string file)
+    {
+        try
+        {
+            images.Delete(file);
+        }
+        catch (IOException)
+        {
+            // In use by the texture cache; it is only an unused copy in Wardrobe's own folder.
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private static (int, int, int, int) SafeCount(string json)
+    {
+        try
+        {
+            return LookFilter.Count(json);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return default;
+        }
+    }
+
+    private static void Label(string text, float width)
+    {
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted(text);
+        ImGui.SameLine(width);
+    }
+
+    public static string ModeName(CaptureMode m) => m switch
+    {
+        CaptureMode.AppearanceOnly => "Appearance Only",
+        CaptureMode.FullCollection => "Full Collection Snapshot",
+        _ => "Complete Outfit",
+    };
+
+    private static string ModeHelp(CaptureMode m) => m switch
+    {
+        CaptureMode.AppearanceOnly => "Only your Glamourer look (gear, dyes, customization). No mods are saved or changed when you wear it.",
+        CaptureMode.FullCollection => "Your Glamourer look plus every mod that is on now, with options and priorities. Wearing it offers to switch off mods that were off.",
+        _ => "Your Glamourer look plus the clothing and accessory mods that make it, with their options and priorities.",
+    };
+
+    private static string PartHelp(LookParts p) => p switch
+    {
+        LookParts.Equipment => "Gear and weapons in every slot, glasses, and hat/visor/weapon visibility.",
+        LookParts.Customization => "Race, face, hair, colours, body and other appearance values.",
+        LookParts.Dyes => "The normal dyes on each piece of gear.",
+        LookParts.AdvancedDyes => "Glamourer's advanced dyes (custom material colours).",
+        LookParts.EnabledMods => "Switch the saved mods on when the outfit is worn.",
+        LookParts.ModPriorities => "Put the mods' saved priorities back (instead of letting Smart Priority rank them).",
+        LookParts.ModOptions => "Put the mods' saved option choices back.",
+        LookParts.ChangedItems => "Remember which game items the mods change, shown on the outfit and searchable.",
+        _ => string.Empty,
+    };
+}

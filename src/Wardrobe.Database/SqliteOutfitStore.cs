@@ -5,7 +5,7 @@ using Wardrobe.Contracts.Outfits;
 
 namespace Wardrobe.Database;
 
-/// <summary>Outfits (schema v8, profile link v10). User data: written only by explicit user actions.</summary>
+/// <summary>Outfits (schema v8, profile link v10, gallery and snapshots v13). User data: written only by explicit user actions.</summary>
 public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
 {
     public Task<IReadOnlyList<Outfit>> GetAllAsync(CancellationToken ct = default)
@@ -15,7 +15,7 @@ public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
             var mods = new Dictionary<long, List<OutfitMod>>();
             using (var cmd = c.CreateCommand())
             {
-                cmd.CommandText = "SELECT outfit_id, mod_dir, mod_name, options_json FROM outfit_mods ORDER BY outfit_id, position;";
+                cmd.CommandText = "SELECT outfit_id, mod_dir, mod_name, options_json, priority FROM outfit_mods ORDER BY outfit_id, position;";
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
@@ -23,12 +23,12 @@ public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
                         mods[r.GetInt64(0)] = list = [];
                     var options = JsonSerializer.Deserialize<Dictionary<string, List<string>>>(r.GetString(3)) ?? [];
                     list.Add(new OutfitMod(new ModId(r.GetString(1)), r.GetString(2),
-                        options.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<string>)kv.Value)));
+                        options.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<string>)kv.Value), r.IsDBNull(4) ? null : r.GetInt32(4)));
                 }
             }
 
             using var q = c.CreateCommand();
-            q.CommandText = "SELECT id, name, scope_json, design_id, design_name, note, created_at, updated_at, profile_id FROM outfits ORDER BY name COLLATE NOCASE;";
+            q.CommandText = "SELECT id, name, scope_json, design_id, design_name, note, created_at, updated_at, profile_id, category, tags_json, image_file, snapshot_json FROM outfits ORDER BY name COLLATE NOCASE;";
             using var rr = q.ExecuteReader();
             var result = new List<Outfit>();
             while (rr.Read())
@@ -41,7 +41,11 @@ public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
                     rr.IsDBNull(4) ? null : rr.GetString(4),
                     rr.IsDBNull(5) ? null : rr.GetString(5),
                     Parse(rr.GetString(6)), Parse(rr.GetString(7)),
-                    rr.IsDBNull(8) ? null : rr.GetInt64(8)));
+                    rr.IsDBNull(8) ? null : rr.GetInt64(8),
+                    rr.IsDBNull(9) ? null : rr.GetString(9),
+                    rr.IsDBNull(10) ? null : JsonSerializer.Deserialize<List<string>>(rr.GetString(10)),
+                    rr.IsDBNull(11) ? null : rr.GetString(11),
+                    rr.IsDBNull(12) ? null : ReadSnapshot(rr.GetString(12))));
             }
 
             return result;
@@ -59,11 +63,12 @@ public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
                 cmd.Transaction = tx;
                 cmd.CommandText = outfit.Id == 0
                     ? """
-                      INSERT INTO outfits (name, scope_json, design_id, design_name, note, created_at, updated_at, profile_id)
-                      VALUES ($name, $scope, $did, $dname, $note, $now, $now, $profile) RETURNING id;
+                      INSERT INTO outfits (name, scope_json, design_id, design_name, note, created_at, updated_at, profile_id, category, tags_json, image_file, snapshot_json)
+                      VALUES ($name, $scope, $did, $dname, $note, $now, $now, $profile, $cat, $tags, $img, $snap) RETURNING id;
                       """
                     : """
-                      UPDATE outfits SET name = $name, scope_json = $scope, design_id = $did, design_name = $dname, note = $note, updated_at = $now, profile_id = $profile
+                      UPDATE outfits SET name = $name, scope_json = $scope, design_id = $did, design_name = $dname, note = $note, updated_at = $now, profile_id = $profile,
+                          category = $cat, tags_json = $tags, image_file = $img, snapshot_json = $snap
                       WHERE id = $id RETURNING id;
                       """;
                 cmd.Parameters.AddWithValue("$id", outfit.Id);
@@ -74,6 +79,10 @@ public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
                 cmd.Parameters.AddWithValue("$note", (object?)outfit.Note ?? DBNull.Value);
                 cmd.Parameters.AddWithValue("$now", now);
                 cmd.Parameters.AddWithValue("$profile", (object?)outfit.ProfileId ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$cat", (object?)outfit.Category ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$tags", outfit.Tags is null ? DBNull.Value : JsonSerializer.Serialize(outfit.Tags));
+                cmd.Parameters.AddWithValue("$img", (object?)outfit.ImageFile ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$snap", outfit.Snapshot is null ? DBNull.Value : WriteSnapshot(outfit.Snapshot));
                 id = cmd.ExecuteScalar() is long v ? v : throw new InvalidOperationException($"Outfit {outfit.Id} does not exist.");
             }
 
@@ -90,12 +99,13 @@ public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
             {
                 using var ins = c.CreateCommand();
                 ins.Transaction = tx;
-                ins.CommandText = "INSERT INTO outfit_mods (outfit_id, mod_dir, mod_name, options_json, position) VALUES ($id, $dir, $name, $opt, $pos);";
+                ins.CommandText = "INSERT INTO outfit_mods (outfit_id, mod_dir, mod_name, options_json, position, priority) VALUES ($id, $dir, $name, $opt, $pos, $prio);";
                 ins.Parameters.AddWithValue("$id", id);
                 ins.Parameters.AddWithValue("$dir", m.Mod.Directory);
                 ins.Parameters.AddWithValue("$name", m.Name);
                 ins.Parameters.AddWithValue("$opt", JsonSerializer.Serialize(m.Options));
                 ins.Parameters.AddWithValue("$pos", position++);
+                ins.Parameters.AddWithValue("$prio", (object?)m.Priority ?? DBNull.Value);
                 ins.ExecuteNonQuery();
             }
 
@@ -119,6 +129,23 @@ public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
 
             tx.Commit();
         }, ct);
+
+    /// <summary>Stored shape of <see cref="OutfitSnapshot"/>; enums by name so the column stays readable.</summary>
+    private sealed record SnapshotRow(string Mode, string Parts, string? GlamourerState, List<string>? ChangedItems, string? CollectionName);
+
+    private static string WriteSnapshot(OutfitSnapshot s)
+        => JsonSerializer.Serialize(new SnapshotRow(s.Mode.ToString(), s.Parts.ToString(), s.GlamourerState, s.ChangedItems.ToList(), s.CollectionName));
+
+    private static OutfitSnapshot? ReadSnapshot(string json)
+    {
+        var row = JsonSerializer.Deserialize<SnapshotRow>(json);
+        if (row is null)
+            return null;
+        return new OutfitSnapshot(
+            Enum.TryParse<CaptureMode>(row.Mode, out var mode) ? mode : CaptureMode.CompleteOutfit,
+            Enum.TryParse<LookParts>(row.Parts, out var parts) ? parts : LookParts.All,
+            row.GlamourerState, row.ChangedItems ?? [], row.CollectionName);
+    }
 
     private static string Stamp(DateTimeOffset t) => t.ToString("O", CultureInfo.InvariantCulture);
     private static DateTimeOffset Parse(string s) => DateTimeOffset.Parse(s, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
