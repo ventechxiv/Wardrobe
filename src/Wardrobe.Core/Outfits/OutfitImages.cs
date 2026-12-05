@@ -32,6 +32,14 @@ public sealed class OutfitImages(string folder)
         return name;
     }
 
+    /// <summary>A new, unused file name and its full path in the images folder (for pictures Wardrobe makes, such as cropped screenshots).</summary>
+    public (string Name, string Path) Reserve(string extension)
+    {
+        Directory.CreateDirectory(folder);
+        var name = $"{Guid.NewGuid():N}{extension}";
+        return (name, Path.Combine(folder, name));
+    }
+
     /// <summary>Full path of a stored picture, or null when the name is empty, unsafe or the file is gone.</summary>
     public string? PathOf(string? name)
     {

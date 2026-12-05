@@ -297,6 +297,34 @@ public sealed class OutfitTests
     }
 
     [Fact]
+    public async Task Cropping_the_picture_changes_only_the_picture()
+    {
+        using var rig = await Create();
+        var id = await rig.Service.SaveLookAsync(new SaveLookRequest(0, "Cozy", "Casual", ["warm"], CaptureMode.CompleteOutfit, LookParts.All,
+            [new ModId("OldTop")], rig.Glamourer.StateJson, null, "shot.png", null), Ct);
+        var before = Assert.Single(rig.Service.Outfits);
+        var edit = new PictureEdit("shot.png", 0.25f, 0, 0.5f, 1, PictureAspect.WardrobeCard, false, 1, false, true, 1);
+
+        await rig.Service.SetImageAsync(id, "crop1.jpg", edit, Ct);
+        var after = Assert.Single(rig.Service.Outfits);
+        Assert.Equal(("crop1.jpg", edit, "shot.png"), (after.ImageFile, after.PictureEdit, after.OriginalImage));
+        Assert.Equal((before.Name, before.Category, before.Snapshot, before.Favourite, before.ProfileId), (after.Name, after.Category, after.Snapshot, after.Favourite, after.ProfileId));
+        Assert.Equal(before.Mods, after.Mods);
+        Assert.True(rig.Service.PictureInUse("shot.png"));   // the original is kept for re-cropping
+        Assert.True(rig.Service.PictureInUse("crop1.jpg"));
+        Assert.False(rig.Service.PictureInUse("other.png"));
+
+        // Editing the outfit in the save dialog keeps the crop; removing the picture drops it.
+        await rig.Service.SaveLookAsync(new SaveLookRequest(id, "Cozy 2", "Casual", [], CaptureMode.CompleteOutfit, LookParts.All,
+            [new ModId("OldTop")], rig.Glamourer.StateJson, null, "crop1.jpg", null, RefreshModSettings: false, PictureEdit: edit), Ct);
+        Assert.Equal(edit, Assert.Single(rig.Service.Outfits).PictureEdit);
+        await rig.Service.SetImageAsync(id, null, edit, Ct);
+        var none = Assert.Single(rig.Service.Outfits);
+        Assert.Equal((null, null), (none.ImageFile, none.PictureEdit));
+        Assert.False(rig.Service.PictureInUse("shot.png"));
+    }
+
+    [Fact]
     public async Task Editing_keeps_saved_mod_settings_favourite_and_look_unless_recaptured()
     {
         using var rig = await Create();
@@ -305,7 +333,7 @@ public sealed class OutfitTests
         var id = await rig.Service.SaveLookAsync(new SaveLookRequest(0, "Cozy", null, [], CaptureMode.CompleteOutfit, LookParts.All,
             [new ModId("OldTop")], rig.Glamourer.StateJson, null, null, null), Ct);
         await rig.Service.SetFavouriteAsync(id, true, Ct);
-        await rig.Service.SetImageAsync(id, "new.png", Ct);
+        await rig.Service.SetImageAsync(id, "new.png", ct: Ct);
         var saved = Assert.Single(rig.Service.Outfits);
         Assert.Equal((true, "new.png"), (saved.Favourite, saved.ImageFile));
         Assert.Equal(saved.Snapshot, Assert.Single(rig.Service.Outfits).Snapshot);

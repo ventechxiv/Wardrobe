@@ -5,6 +5,9 @@ namespace Wardrobe.Core.Outfits;
 /// <summary>Grid and picture maths for the outfit gallery (no UI types, so it can be tested).</summary>
 public static class GalleryLayout
 {
+    /// <summary>Shape of the picture box on an outfit card (width ÷ height): portrait, 3 wide by 4 high.</summary>
+    public const float CardAspect = 3f / 4f;
+
     /// <summary>How many cards of <paramref name="cardWidth"/> fit side by side in <paramref name="available"/> (at least one).</summary>
     public static int Columns(float available, float cardWidth, float gap)
         => cardWidth <= 0 ? 1 : Math.Max(1, (int)MathF.Floor((available + gap) / (cardWidth + gap)));

@@ -1,5 +1,43 @@
 # Progress
 
+## 2026-12-05 — Screenshot editor (non-destructive crop)
+
+### Done
+- Fix: `OutfitService.AttentionFor` no longer counts the plan's notes (body fit, other profile, collection, not analysed) as reasons to stop. Wear This
+  wears at once and shows them as a note; automation applies such outfits too. Blocking: missing mods, a snapshot switching mods off, Glamourer
+  unavailable. Test added (ProfileTests).
+- Import flow: Import Screenshot (Save Outfit / Edit window) and Add or Replace Screenshot on a card copy the file into outfit-images,
+  then open the editor. The dialog's or card's picture changes only on Apply Crop or Use Original; Cancel keeps the previous picture and
+  removes the unused copy.
+- `ScreenshotEditorWindow`: large canvas with the picture, crop box with 4 corner and 4 edge handles, drag inside to move, drag outside or
+  right/middle-drag to pan, wheel zoom around the mouse (100–1000 %), rule-of-thirds grid, darkened outside; side panel with a live
+  Wardrobe Card preview (same box shape and the gallery's Fill/Fit rule), aspect presets, portrait/landscape, zoom slider and buttons,
+  Center image, Rotate left/right, Flip horizontal/vertical, crop size; footer with Reset crop, Reset all edits, Use Original, Cancel,
+  Apply Crop.
+- Presets: Wardrobe Card (default; `GalleryLayout.CardAspect`, the gallery now uses the same constant), Freeform, Original, 3:4, 2:3, 4:5,
+  1:1, 16:9. Fixed shapes are kept while dragging corners and edges.
+- Maths in Core (`PictureCrop`): shapes, default centred crop, clamping (inside the picture, at least 16 px of the original), corner/edge/move
+  dragging, display ↔ original mapping for every rotation and flip, moving the crop along when the picture is turned, output size.
+- Non-destructive storage (schema v16 `picture_edit_json`, `PictureEdit` on `Outfit`): original file, normalised crop, preset, orientation,
+  rotation, flips, revision; `ImageFile` is the generated picture. Every Apply renders again from the original (`PictureRenderer`):
+  Dalamud decodes it, the crop is read back at full resolution, turned/mirrored and shrunk (area filter, longest side ≤ 1600 px) in
+  managed code (`PixelOps`), then saved as a new JPEG through Dalamud's WIC encoder, off the framework thread. A new file name per
+  apply refreshes the gallery at once. No new dependency.
+- Re-cropping: Edit Screenshot in the Save Outfit / Edit window and in the card's right-click menu. `SetImageAsync` changes only the picture
+  (look, dyes, mods, priorities and automation untouched). Old picture files are deleted only when no outfit uses them (`PictureInUse`);
+  deleting an outfit removes both its files.
+- Tests: 449 total (444 run, 5 opt-in skipped), all passing. New: presets and the card shape, default crops for portrait, landscape,
+  ultrawide and 8K, shape-keeping corner drags, clamping for every handle and direction, freeform edges and move, Fit, invalid crops,
+  display/original mapping for all 16 rotation × flip combinations, pixel transforms against the same mapping, row padding, area-filter
+  resizing, output sizes, hit testing, the store round trip and "cropping changes only the picture".
+
+### Not verified in game yet
+- [ ] The editor opens after importing, and dragging, resizing, panning and wheel zoom feel right at different UI scales and window sizes.
+- [ ] Apply Crop produces the expected picture (PNG and JPEG sources, portrait GPose, landscape, ultrawide, high resolution, after turning
+      and mirroring) and the card shows it immediately.
+- [ ] Re-cropping an existing outfit starts from the saved crop and keeps working after a plugin restart.
+- [ ] Dalamud's JPEG encoder accepts the `ImageQuality` property.
+
 ## 2026-12-05 — Job-based outfit automation
 
 ### Done

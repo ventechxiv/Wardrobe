@@ -165,6 +165,10 @@ public sealed class ProfileTests
         Assert.Contains(plan.Warnings!, w => w.Contains("TbseTop") && w.Contains("tbse"));
         var theirs = await service.PlanAsync(service.Outfits.Single(o => o.Name == "Theirs"), Ct);
         Assert.Contains(theirs.Warnings!, w => w.Contains("profile 'Alt'"));
+
+        // Body-fit and profile notes are shown, but never stop Wear This or automation.
+        Assert.Empty(service.AttentionFor(plan));
+        Assert.Empty(service.AttentionFor(theirs));
     }
 }
 

@@ -1,0 +1,123 @@
+namespace Wardrobe.Core.Outfits;
+
+/// <summary>A 4-bytes-per-pixel picture in memory (BGRA or RGBA; the channel order is left as it is), rows <see cref="Stride"/> bytes apart.</summary>
+public sealed record PixelImage(int Width, int Height, int Stride, byte[] Pixels)
+{
+    public static PixelImage Tight(int width, int height, byte[] pixels) => new(width, height, width * 4, pixels);
+}
+
+/// <summary>
+/// Turning, mirroring and shrinking pictures in memory, for screenshot edits. Plain managed code on 4-byte pixels (no UI types,
+/// so it can be tested); run it off the framework thread.
+/// </summary>
+public static class PixelOps
+{
+    /// <summary>
+    /// The picture turned <paramref name="rotation"/> quarter turns clockwise, then mirrored as seen (the same order as
+    /// <see cref="PictureCrop.ToSource"/>). Returns a tightly packed copy.
+    /// </summary>
+    public static PixelImage Transform(PixelImage image, int rotation, bool flipH, bool flipV)
+    {
+        Validate(image);
+        var turns = PictureCrop.Turns(rotation);
+        var (w, h) = PictureCrop.DisplaySize(image.Width, image.Height, turns);
+        var output = new byte[w * h * 4];
+        var src = image.Pixels;
+        for (var y = 0; y < h; y++)
+        {
+            var v = flipV ? h - 1 - y : y;
+            for (var x = 0; x < w; x++)
+            {
+                var u = flipH ? w - 1 - x : x;
+                // Shown (u, v) comes from source (sx, sy); the inverse of the clockwise turns.
+                var (sx, sy) = turns switch
+                {
+                    1 => (v, w - 1 - u),
+                    2 => (w - 1 - u, h - 1 - v),
+                    3 => (h - 1 - v, u),
+                    _ => (u, v),
+                };
+                Buffer.BlockCopy(src, sy * image.Stride + sx * 4, output, (y * w + x) * 4, 4);
+            }
+        }
+
+        return PixelImage.Tight(w, h, output);
+    }
+
+    /// <summary>
+    /// Shrinks the picture to <paramref name="width"/> × <paramref name="height"/> by averaging every source pixel each output pixel
+    /// covers (area filter: smooth, no shimmer). Pictures that already have that size are returned as they are (tightly packed).
+    /// Never enlarges.
+    /// </summary>
+    public static PixelImage Resize(PixelImage image, int width, int height)
+    {
+        Validate(image);
+        width = Math.Clamp(width, 1, image.Width);
+        height = Math.Clamp(height, 1, image.Height);
+        if (width == image.Width && height == image.Height)
+            return image.Stride == width * 4 ? image : Pack(image);
+
+        var output = new byte[width * height * 4];
+        var sx = (double)image.Width / width;
+        var sy = (double)image.Height / height;
+        var src = image.Pixels;
+        var sums = new double[4];
+        for (var y = 0; y < height; y++)
+        {
+            var y0 = y * sy;
+            var y1 = (y + 1) * sy;
+            for (var x = 0; x < width; x++)
+            {
+                var x0 = x * sx;
+                var x1 = (x + 1) * sx;
+                Array.Clear(sums);
+                double total = 0;
+                for (var py = (int)y0; py < Math.Min(image.Height, (int)Math.Ceiling(y1)); py++)
+                {
+                    // How much of this source row lies inside the output pixel.
+                    var wy = Math.Min(y1, py + 1) - Math.Max(y0, py);
+                    if (wy <= 0)
+                        continue;
+                    var row = py * image.Stride;
+                    for (var px = (int)x0; px < Math.Min(image.Width, (int)Math.Ceiling(x1)); px++)
+                    {
+                        var wx = Math.Min(x1, px + 1) - Math.Max(x0, px);
+                        if (wx <= 0)
+                            continue;
+                        var weight = wx * wy;
+                        var i = row + px * 4;
+                        sums[0] += src[i] * weight;
+                        sums[1] += src[i + 1] * weight;
+                        sums[2] += src[i + 2] * weight;
+                        sums[3] += src[i + 3] * weight;
+                        total += weight;
+                    }
+                }
+
+                var o = (y * width + x) * 4;
+                for (var c = 0; c < 4; c++)
+                    output[o + c] = (byte)Math.Clamp((int)Math.Round(sums[c] / total), 0, 255);
+            }
+        }
+
+        return PixelImage.Tight(width, height, output);
+    }
+
+    /// <summary>Copies the picture without row padding.</summary>
+    public static PixelImage Pack(PixelImage image)
+    {
+        Validate(image);
+        var output = new byte[image.Width * image.Height * 4];
+        for (var y = 0; y < image.Height; y++)
+            Buffer.BlockCopy(image.Pixels, y * image.Stride, output, y * image.Width * 4, image.Width * 4);
+        return PixelImage.Tight(image.Width, image.Height, output);
+    }
+
+    private static void Validate(PixelImage image)
+    {
+        if (image.Width <= 0 || image.Height <= 0)
+            throw new ArgumentException("The picture is empty.");
+        if (image.Stride < image.Width * 4 || image.Pixels.Length < (long)image.Stride * (image.Height - 1) + image.Width * 4)
+            throw new ArgumentException("The picture's pixel data is shorter than its size says.");
+    }
+}

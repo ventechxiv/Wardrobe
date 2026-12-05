@@ -25,7 +25,8 @@ namespace Wardrobe.UI;
 /// </summary>
 public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer, ProfileService profiles, SaveOutfitWindow saveWindow,
     ImportDesignsWindow importWindow, OutfitImages images, ITextureProvider textures, ISettingsStore settings, AutomationService automation,
-    AutomateOutfitWindow automateWindow, AutomationWindow automationWindow, IJobCatalog jobCatalog)
+    AutomateOutfitWindow automateWindow, AutomationWindow automationWindow, IJobCatalog jobCatalog,
+    ScreenshotEditorWindow screenshotEditor)
 {
     private static readonly Vector4 Bolt = new(1f, 0.85f, 0.35f, 1f);
 
@@ -35,7 +36,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
     private const string DeletePopup = "Delete outfit###wardrobeDeleteOutfit";
     private const float MinCard = 160f;
     private const float MaxCard = 400f;
-    private const float ImageRatio = 4f / 3f; // portrait image box: height = width × 4/3
+    private const float ImageRatio = 1f / GalleryLayout.CardAspect; // portrait image box: height = width × 4/3
 
     private static readonly Vector4 Good = new(0.45f, 0.85f, 0.45f, 1f);
     private static readonly Vector4 Warn = new(1f, 0.75f, 0.3f, 1f);
@@ -69,6 +70,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
     private bool messageIsError;
     private bool loaded;
     private bool pillHovered;
+    private Action? openEditor; // set by an import task, run on the next frame
 
     private IReadOnlySet<long> applied = new HashSet<long>();
     private Task<IReadOnlySet<long>>? appliedCheck;
@@ -92,6 +94,8 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         }
 
         LoadPrefs();
+        ScreenshotEditorWindow.GalleryFill = prefs.Fill;
+        Interlocked.Exchange(ref openEditor, null)?.Invoke();
         DrawToolbar();
         ImGui.Separator();
         RefreshApplied();
@@ -473,6 +477,11 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         if (!pillHovered && !ImGui.IsAnyItemHovered() && ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(imageMin, imageMin + imageSize))
             ImGui.SetTooltip(Summary(o, isApplied));
 
+        // Right-click on the picture: screenshot actions.
+        if (ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(imageMin, imageMin + imageSize) && ImGui.IsMouseClicked(ImGuiMouseButton.Right))
+            ImGui.OpenPopup("picturemenu");
+        DrawPictureMenu(o);
+
         ImGui.PopID();
     }
 
@@ -668,9 +677,77 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         {
             if (!ok || picked.Count == 0)
                 return;
-            Run(images.ImportAsync(picked[0]).ContinueWith(t => outfits.SetImageAsync(id, t.Result), TaskContinuationOptions.OnlyOnRanToCompletion).Unwrap(),
-                "Screenshot added");
+            // Copy it in, then crop it; the card only changes when the editor applies (cancelling removes the copy again).
+            Run(images.ImportAsync(picked[0]).ContinueWith(t =>
+            {
+                var imported = t.Result;
+                Interlocked.Exchange(ref openEditor, () => screenshotEditor.Open(imported, null, o.Name, r => Run(SetPictureAsync(id, r), "Screenshot added"), () =>
+                {
+                    if (!outfits.PictureInUse(imported))
+                        TryDeletePicture(imported);
+                }));
+            }, TaskContinuationOptions.OnlyOnRanToCompletion), null);
         }, 1, SaveOutfitWindow.ScreenshotFolder(), false);
+    }
+
+    private void DrawPictureMenu(Outfit o)
+    {
+        if (!ImGui.BeginPopup("picturemenu"))
+            return;
+        var hasPicture = o.OriginalImage is { } f && images.PathOf(f) is not null;
+        if (hasPicture && ImGui.MenuItem("Edit Screenshot…"))
+            EditPicture(o);
+        if (ImGui.MenuItem(hasPicture ? "Replace Screenshot…" : "Add Screenshot…"))
+            PickPicture(o);
+        ImGui.EndPopup();
+    }
+
+    private void TryDeletePicture(string file)
+    {
+        try
+        {
+            images.Delete(file);
+        }
+        catch (IOException)
+        {
+            // Only an unused copy in Wardrobe's own folder.
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    /// <summary>Re-crops the outfit's picture from its original screenshot.</summary>
+    private void EditPicture(Outfit o)
+    {
+        if (o.OriginalImage is not { } source || images.PathOf(source) is null)
+        {
+            Say("This outfit's original screenshot is missing; use Replace Screenshot to pick it again.", true);
+            return;
+        }
+
+        var id = o.Id;
+        screenshotEditor.Open(source, o.PictureEdit, o.Name, r => Run(SetPictureAsync(id, r), "Screenshot updated"));
+    }
+
+    /// <summary>
+    /// Gives the outfit the edited picture, then removes the outfit's previous picture files that nothing uses any more. Only the
+    /// picture changes: look, mods, priorities and automation stay as they are.
+    /// </summary>
+    private async Task SetPictureAsync(long id, PictureResult result)
+    {
+        var before = outfits.Outfits.FirstOrDefault(x => x.Id == id);
+        if (before is null)
+        {
+            // The outfit was deleted while the editor was open.
+            foreach (var f in new[] { result.ImageFile, result.Edit?.OriginalFile }.OfType<string>().Where(f => !outfits.PictureInUse(f)))
+                TryDeletePicture(f);
+            return;
+        }
+
+        await outfits.SetImageAsync(id, result.ImageFile, result.Edit).ConfigureAwait(false);
+        foreach (var f in before.PictureFiles.Where(f => !outfits.PictureInUse(f)))
+            TryDeletePicture(f);
     }
 
     // ───────────── Wearing ─────────────
@@ -697,7 +774,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
 
             var outcome = await outfits.ApplyAsync(plan, new HashSet<ModId>()).ConfigureAwait(false);
             automation.NoteManualWear(o.Id);
-            Report(outcome, $"Wearing \"{o.Name}\"");
+            Report(outcome, $"Wearing \"{o.Name}\"", plan.Warnings);
         }
         catch (Exception ex)
         {
@@ -933,7 +1010,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
             ImGui.TextColored(Warn, "It is the default outfit for jobs without an assignment; that setting goes back to \"Keep what I am wearing\".");
         if (ImGui.Button("Delete") && o is not null)
         {
-            Run(DeleteOutfitAsync(o.Id, o.ImageFile), "Outfit deleted");
+            Run(DeleteOutfitAsync(o.Id, o.PictureFiles.ToList()), "Outfit deleted");
             pendingDelete = null;
             ImGui.CloseCurrentPopup();
         }
@@ -949,16 +1026,19 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
     }
 
     /// <summary>Removes the outfit's automation first (so no rule points at a missing outfit), then the outfit and its unused picture.</summary>
-    private async Task DeleteOutfitAsync(long id, string? picture)
+    private async Task DeleteOutfitAsync(long id, IReadOnlyList<string> pictures)
     {
         await automation.RemoveForOutfitAsync(id).ConfigureAwait(false);
         await outfits.DeleteAsync(id).ConfigureAwait(false);
-        if (picture is not null && outfits.Outfits.All(x => x.ImageFile != picture))
-            images.Delete(picture);
+        foreach (var picture in pictures.Where(p => !outfits.PictureInUse(p)))
+            TryDeletePicture(picture);
     }
 
-    private void Report(ApplyOutcome r, string what)
-        => Say(r.Problems.Count == 0 ? $"{what}: {r.Applied} changes." : $"{what} with problems: {string.Join("; ", r.Problems)}", r.Problems.Count > 0);
+    private void Report(ApplyOutcome r, string what, IReadOnlyList<string>? notes = null)
+    {
+        var note = notes is { Count: > 0 } ? $" Note: {string.Join(" ", notes)}" : string.Empty;
+        Say(r.Problems.Count == 0 ? $"{what}: {r.Applied} changes.{note}" : $"{what} with problems: {string.Join("; ", r.Problems)}{note}", r.Problems.Count > 0);
+    }
 
     private void Run(Task task, string? success)
     {

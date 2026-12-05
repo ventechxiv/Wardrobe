@@ -494,7 +494,7 @@ public sealed class AutomationService : IDisposable
         var attention = outfits.AttentionFor(plan);
         if (attention.Count > 0)
         {
-            Say($"{what}: \"{outfit.Name}\" was not applied automatically because it needs a look first: {string.Join(" ", attention)} "
+            Say($"{what}: \"{outfit.Name}\" was not applied automatically because it needs your attention first: {string.Join(" ", attention)} "
                 + "Use Wear This on its card to see the changes.", true);
             return Step.Done;
         }

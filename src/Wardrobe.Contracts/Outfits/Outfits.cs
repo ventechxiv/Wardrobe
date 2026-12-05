@@ -71,7 +71,16 @@ public sealed record Outfit(
     // File name of the outfit's picture inside Wardrobe's outfit-images folder.
     string? ImageFile = null,
     OutfitSnapshot? Snapshot = null,
-    bool Favourite = false);
+    bool Favourite = false,
+    // How ImageFile was made from the original screenshot (crop, rotation, flips). Null = ImageFile is the screenshot as imported.
+    PictureEdit? PictureEdit = null)
+{
+    /// <summary>The untouched screenshot the picture comes from (ImageFile itself when it was never edited).</summary>
+    public string? OriginalImage => PictureEdit?.OriginalFile ?? ImageFile;
+
+    /// <summary>Every picture file this outfit uses (the shown picture and its original).</summary>
+    public IEnumerable<string> PictureFiles => new[] { ImageFile, PictureEdit?.OriginalFile }.OfType<string>().Distinct();
+}
 
 /// <summary>User-owned outfits. Only explicit user actions write here.</summary>
 public interface IOutfitStore
@@ -175,3 +184,37 @@ public interface IGlamourerBridge
     /// <summary>Puts one game item on the local player's glamour, keeping the dyes that slot has now, without locking it.</summary>
     Task<BridgeResult> SetItemAsync(GearSlot slot, ulong itemId, CancellationToken ct = default);
 }
+
+/// <summary>Crop shapes offered by the screenshot editor.</summary>
+public enum PictureAspect
+{
+    Freeform = 0,
+    Original = 1,
+    // The outfit card's picture box.
+    WardrobeCard = 2,
+    Portrait3x4 = 3,
+    Portrait2x3 = 4,
+    Portrait4x5 = 5,
+    Square = 6,
+    Landscape16x9 = 7,
+}
+
+/// <summary>
+/// A non-destructive picture edit: the outfit's shown picture is made from <see cref="OriginalFile"/> (never changed) with these
+/// settings, so it can always be re-cropped from the full original. The image is first turned <see cref="Rotation"/> quarter turns
+/// clockwise, then mirrored (<see cref="FlipH"/>, <see cref="FlipV"/>, as seen on screen); the crop (<see cref="X"/>, <see cref="Y"/>,
+/// <see cref="Width"/>, <see cref="Height"/>, 0–1) is taken from that turned and mirrored image. <see cref="Swapped"/> turns a
+/// preset's shape to the other orientation (portrait ↔ landscape). <see cref="Revision"/> counts how often it was edited.
+/// </summary>
+public sealed record PictureEdit(
+    string OriginalFile,
+    float X,
+    float Y,
+    float Width,
+    float Height,
+    PictureAspect Aspect,
+    bool Swapped,
+    int Rotation,
+    bool FlipH,
+    bool FlipV,
+    int Revision);

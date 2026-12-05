@@ -50,7 +50,9 @@ public sealed record SaveLookRequest(
     string? ImageFile,
     long? ProfileId,
     // False when editing without "Capture my current look": mods already in the outfit keep their saved options and priority.
-    bool RefreshModSettings = true);
+    bool RefreshModSettings = true,
+    // How ImageFile was cropped from the original screenshot; null = ImageFile is the screenshot itself.
+    PictureEdit? PictureEdit = null);
 
 /// <summary>The look as it is now, read when the save dialog opens or the capture mode changes.</summary>
 public sealed record LookCapture(CaptureMode Mode, string? GlamourerState, string? GlamourerProblem, IReadOnlyList<ModRow> Mods, bool FromWornItems);
@@ -239,7 +241,8 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
 
         var existing = outfits.FirstOrDefault(o => o.Id == id);
         var outfit = new Outfit(id, name.Trim(), outfitMods, existing?.Scope ?? OutfitPlanner.DefaultScope, design?.Id, design?.Name, note,
-            existing?.CreatedAt ?? DateTimeOffset.Now, DateTimeOffset.Now, profileId, existing?.Category, existing?.Tags, existing?.ImageFile, existing?.Snapshot, existing?.Favourite ?? false);
+            existing?.CreatedAt ?? DateTimeOffset.Now, DateTimeOffset.Now, profileId, existing?.Category, existing?.Tags, existing?.ImageFile, existing?.Snapshot, existing?.Favourite ?? false,
+            existing?.PictureEdit);
         var newId = await store.SaveAsync(outfit, ct).ConfigureAwait(false);
         await ReloadAsync(ct).ConfigureAwait(false);
         return newId;
@@ -322,7 +325,8 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
             snapshot.HasGlamourer ? null : existing?.DesignId, snapshot.HasGlamourer ? null : existing?.DesignName,
             string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
             existing?.CreatedAt ?? DateTimeOffset.Now, DateTimeOffset.Now, request.ProfileId,
-            string.IsNullOrWhiteSpace(request.Category) ? null : request.Category.Trim(), tags, request.ImageFile, snapshot, existing?.Favourite ?? false);
+            string.IsNullOrWhiteSpace(request.Category) ? null : request.Category.Trim(), tags, request.ImageFile, snapshot, existing?.Favourite ?? false,
+            request.ImageFile is null ? null : request.PictureEdit);
         var id = await store.SaveAsync(outfit, ct).ConfigureAwait(false);
         await ReloadAsync(ct).ConfigureAwait(false);
         return id;
@@ -338,9 +342,17 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
     public Task SetFavouriteAsync(long id, bool favourite, CancellationToken ct = default)
         => outfits.FirstOrDefault(o => o.Id == id) is { } o ? SaveOutfitAsync(o with { Favourite = favourite }, ct) : Task.CompletedTask;
 
-    /// <summary>Gives an outfit a (new) picture. Its look, mods and settings are not touched.</summary>
-    public Task SetImageAsync(long id, string? imageFile, CancellationToken ct = default)
-        => outfits.FirstOrDefault(o => o.Id == id) is { } o ? SaveOutfitAsync(o with { ImageFile = imageFile }, ct) : Task.CompletedTask;
+    /// <summary>Whether any saved outfit still uses the picture file (as its shown picture or as the original it was cropped from).</summary>
+    public bool PictureInUse(string file) => outfits.Any(o => o.PictureFiles.Contains(file));
+
+    /// <summary>
+    /// Gives an outfit a (new or re-cropped) picture: <paramref name="imageFile"/> is shown, <paramref name="edit"/> says how it was made from
+    /// the original screenshot (null = it is the screenshot itself). Its look, mods, settings and automation are not touched.
+    /// </summary>
+    public Task SetImageAsync(long id, string? imageFile, PictureEdit? edit = null, CancellationToken ct = default)
+        => outfits.FirstOrDefault(o => o.Id == id) is { } o
+            ? SaveOutfitAsync(o with { ImageFile = imageFile, PictureEdit = imageFile is null ? null : edit }, ct)
+            : Task.CompletedTask;
 
     /// <summary>
     /// Ids of the given outfits that are verifiably in place now (<see cref="OutfitGallery.IsApplied"/>): one read of the
@@ -360,16 +372,16 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
     }
 
     /// <summary>
-    /// Why "Wear This" should stop and show the changes instead of applying at once: mods that are not installed, profile or body
-    /// warnings, a full collection snapshot that would switch mods off, or a look/design that needs Glamourer when it is not there.
-    /// Empty = a normal outfit that can be worn with one click.
+    /// Why "Wear This" (and automation) should stop and show the changes instead of applying at once: mods that are not installed, a
+    /// full collection snapshot that would switch mods off, or a look/design that needs Glamourer when it is not there.
+    /// Empty = the outfit can be worn with one click. The plan's <see cref="OutfitPlan.Warnings"/> (body fit, another profile, mods not
+    /// analysed yet) are only notes: they are shown, but never stop wearing.
     /// </summary>
     public IReadOnlyList<string> AttentionFor(OutfitPlan plan)
     {
         var list = new List<string>();
         if (plan.Missing.Count > 0)
             list.Add($"{plan.Missing.Count} mod(s) of this outfit are not installed.");
-        list.AddRange(plan.Warnings ?? []);
         if (plan.Outfit.Snapshot is { Mode: CaptureMode.FullCollection } && plan.Changes.Any(c => c.Kind == ChangeKind.Disable))
             list.Add("This snapshot would switch off mods that are on now.");
         if ((plan.AppliesLook || plan.AppliesDesign) && glamourer is not { IsAvailable: true })

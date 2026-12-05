@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+- **Fix:** notes such as "made for another body type", "belongs to another profile" or "not analysed yet" no longer stop Wear This or job automation. The outfit is worn straight away and the note is shown in the message. Only missing mods, a snapshot that would switch mods off, or Glamourer not running still ask first.
+- **Screenshot editor.** Importing a screenshot (Save Outfit, Edit, or a card) now opens "Edit Outfit Screenshot": drag the crop box around your character, resize it by its corners and edges, zoom with the mouse wheel, move the picture, turn it left or right and mirror it, with a rule-of-thirds grid and the area outside the crop darkened. A live preview shows exactly how the outfit card will look. Apply Crop, Use Original (skip cropping) or Cancel (keeps the previous picture).
+- Crop shapes: Wardrobe Card (the default, the exact shape of the card picture), Freeform, Original, 3:4, 2:3, 4:5, 1:1 and 16:9, with portrait/landscape where it makes sense.
+- Cropping is non-destructive: the original screenshot is kept at full resolution and every crop is made again from it, so you can re-crop any time (Edit Screenshot in the Save Outfit and Edit windows, or right-click a card's picture) without importing again or losing quality. Crops are remembered across restarts.
+- Editing a screenshot changes only the picture, never the outfit's look, dyes, mods, priorities or automation.
+
 ## 0.1.5.0 — 2026-12-05
 - **Job-based outfit automation.** The lightning bolt on an outfit card opens "Outfit Automation": pick the jobs (grouped like the game: tanks, healers, melee, physical and magical ranged, limited jobs, crafters, gatherers, base classes, with their icons and Select all) and the outfit is worn when you switch to one of them. Options: apply on login, wait until combat ends, and respect outfits you wear by hand until your next job change. Rules belong to a character profile or to every character, and can be turned off without deleting them.
 - Cards show which jobs wear the outfit ("BLM", "PLD, DRK", "All crafters"); hover for the full list.

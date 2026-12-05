@@ -30,6 +30,7 @@ public sealed class SaveOutfitWindow : Window
     private readonly ModLibraryService library;
     private readonly CategoryIndex categories;
     private readonly ProfileService profiles;
+    private readonly ScreenshotEditorWindow editor;
     private readonly FileDialogManager files = new();
 
     private long id;
@@ -48,6 +49,10 @@ public sealed class SaveOutfitWindow : Window
     private bool capturing;
     private string? image;
     private string? originalImage;
+    private PictureEdit? edit;
+    private PictureEdit? originalEdit;
+    private bool editorOpen;
+    private Action? openEditor; // set by the import task, run on the next frame (windows are only touched while drawing)
     private readonly List<string> importedThisTime = [];
     private string? error;
     private bool saving;
@@ -61,7 +66,7 @@ public sealed class SaveOutfitWindow : Window
     public Action<Outfit>? PreviewRequested { get; set; }
 
     public SaveOutfitWindow(OutfitService outfits, OutfitImages images, ITextureProvider textures, ModLibraryService library, CategoryIndex categories,
-        ProfileService profiles)
+        ProfileService profiles, ScreenshotEditorWindow editor)
         : base("Save Outfit###WardrobeSaveOutfit")
     {
         this.outfits = outfits;
@@ -70,6 +75,7 @@ public sealed class SaveOutfitWindow : Window
         this.library = library;
         this.categories = categories;
         this.profiles = profiles;
+        this.editor = editor;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(700, 520), MaximumSize = new Vector2(3000, 3000) };
         Size = new Vector2(820, 640);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -78,6 +84,8 @@ public sealed class SaveOutfitWindow : Window
     /// <summary>Opens the dialog for a new outfit from the current look, or to edit <paramref name="existing"/>.</summary>
     public void Open(Outfit? existing)
     {
+        if (editorOpen)
+            editor.IsOpen = false;
         DiscardImports();
         error = null;
         saving = false;
@@ -95,6 +103,7 @@ public sealed class SaveOutfitWindow : Window
             parts = LookParts.All;
             profileId = profiles.Active?.Id;
             image = originalImage = null;
+            edit = originalEdit = null;
             state = null;
             mods = [];
             Capture(keepState: false);
@@ -111,6 +120,7 @@ public sealed class SaveOutfitWindow : Window
             parts = existing.Snapshot?.Parts ?? LookParts.Mods;
             profileId = existing.ProfileId;
             image = originalImage = existing.ImageFile;
+            edit = originalEdit = existing.PictureEdit;
             state = existing.Snapshot?.GlamourerState;
             stateProblem = state is null ? "This outfit has no saved Glamourer look yet. Use \"Capture my current look\" to add one." : null;
             mods = existing.Mods.Select(m => m.Mod).ToHashSet();
@@ -123,6 +133,8 @@ public sealed class SaveOutfitWindow : Window
 
     public override void OnClose()
     {
+        if (editorOpen)
+            editor.IsOpen = false; // its pictures belong to this dialog
         if (!saving)
             DiscardImports();
     }
@@ -157,6 +169,7 @@ public sealed class SaveOutfitWindow : Window
 
     public override void Draw()
     {
+        Interlocked.Exchange(ref openEditor, null)?.Invoke();
         var scale = ImGuiHelpers.GlobalScale;
         var footer = ImGui.GetFrameHeightWithSpacing() * 2 + ImGui.GetStyle().ItemSpacing.Y * 2;
         var bodyHeight = Math.Max(200 * scale, ImGui.GetContentRegionAvail().Y - footer);
@@ -206,23 +219,57 @@ public sealed class SaveOutfitWindow : Window
                     Import(picked[0]);
             }, 1, ScreenshotFolder(), false);
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Pick a PNG or JPG (for example a game screenshot). Wardrobe keeps its own copy.");
+            ImGui.SetTooltip("Pick a PNG or JPG (for example a game screenshot). Wardrobe keeps its own copy and opens the crop editor.");
+        if (image is not null && ImGui.Button("Edit Screenshot", new Vector2(box.X, 0)))
+            EditPicture();
+        if (image is not null && ImGui.IsItemHovered())
+            ImGui.SetTooltip("Crop, turn or mirror the picture. The original screenshot is kept, so you can change the crop any time.");
         if (image is not null && ImGui.Button("Remove picture", new Vector2(box.X, 0)))
-            image = null;
+            (image, edit) = (null, null);
     }
 
+    /// <summary>Copies the screenshot in, then opens the crop editor; the dialog's picture only changes when the editor applies.</summary>
     private void Import(string path)
         => images.ImportAsync(path).ContinueWith(t =>
         {
             if (t.IsCompletedSuccessfully)
             {
                 importedThisTime.Add(t.Result);
-                image = t.Result;
                 error = null;
+                var imported = t.Result;
+                Interlocked.Exchange(ref openEditor, () => OpenEditor(imported, null));
             }
             else
                 error = t.Exception?.GetBaseException().Message ?? "The picture could not be imported.";
         }, TaskScheduler.Default);
+
+    /// <summary>Re-crops the current picture from its original.</summary>
+    private void EditPicture()
+    {
+        if ((edit?.OriginalFile ?? image) is { } source)
+            OpenEditor(source, edit);
+    }
+
+    private void OpenEditor(string source, PictureEdit? current)
+    {
+        editorOpen = true;
+        editor.Open(source, current, name.Trim().Length > 0 ? name.Trim() : "New outfit", r =>
+        {
+            editorOpen = false;
+            if (!IsOpen)
+            {
+                // The dialog was closed meanwhile: nothing will use the new picture.
+                if (r.ImageFile != source)
+                    TryDelete(r.ImageFile);
+                return;
+            }
+
+            if (r.ImageFile != source)
+                importedThisTime.Add(r.ImageFile); // made now: removed again unless the outfit is saved with it
+            image = r.ImageFile;
+            edit = r.Edit;
+        }, () => editorOpen = false);
+    }
 
     /// <summary>The game's screenshot folder (Documents\My Games\FINAL FANTASY XIV - A Realm Reborn\screenshots) when it exists.</summary>
     public static string? ScreenshotFolder()
@@ -499,9 +546,10 @@ public sealed class SaveOutfitWindow : Window
         var appearanceOnly = mode == CaptureMode.AppearanceOnly;
         var request = new SaveLookRequest(id, name, category, tags.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries), mode,
             appearanceOnly ? parts & LookParts.Glamourer : parts, appearanceOnly ? [] : mods.ToList(), state,
-            notes, image, profileId, RefreshModSettings: id == 0 || modsRecaptured);
-        var keep = image;
-        var replaced = originalImage;
+            notes, image, profileId, RefreshModSettings: id == 0 || modsRecaptured, PictureEdit: image is null ? null : edit);
+        var keep = new HashSet<string>(new[] { image, image is null ? null : edit?.OriginalFile }.OfType<string>());
+        var replaced = new[] { originalImage, originalEdit?.OriginalFile }.OfType<string>().Where(f => !keep.Contains(f)).ToList();
+        var keptEdit = image is null ? null : edit;
         outfits.SaveLookAsync(request).ContinueWith(t =>
         {
             saving = false;
@@ -512,12 +560,14 @@ public sealed class SaveOutfitWindow : Window
             }
 
             // Pictures imported but not kept, and the outfit's old picture if it was replaced, are no longer used.
-            foreach (var f in importedThisTime.Where(f => f != keep).ToList())
+            // (A re-cropped picture's original stays while it is in use.)
+            foreach (var f in importedThisTime.Where(f => !keep.Contains(f)).ToList())
                 TryDelete(f);
             importedThisTime.Clear();
-            if (replaced is not null && replaced != keep && outfits.Outfits.All(o => o.ImageFile != replaced))
-                TryDelete(replaced);
-            originalImage = keep;
+            foreach (var f in replaced.Where(f => !outfits.PictureInUse(f)))
+                TryDelete(f);
+            originalImage = image;
+            originalEdit = keptEdit;
             IsOpen = false;
             Saved?.Invoke(t.Result);
         }, TaskScheduler.Default);

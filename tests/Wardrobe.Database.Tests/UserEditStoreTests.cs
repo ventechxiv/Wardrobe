@@ -210,6 +210,28 @@ public sealed class OutfitStoreTests : IDisposable
         Assert.Equal((null, null, null, (Wardrobe.Contracts.Outfits.OutfitSnapshot?)null), (old.Category, old.Tags, old.ImageFile, old.Snapshot));
     }
 
+    [Fact]
+    public async Task Picture_edit_round_trips_and_is_optional()
+    {
+        using var db = new WardrobeDatabase(Path.Combine(dir.FullName, "p.db"));
+        db.Initialize();
+        var store = new SqliteOutfitStore(db);
+        var edit = new Wardrobe.Contracts.Outfits.PictureEdit("orig.png", 0.1f, 0.2f, 0.5f, 0.6f, Wardrobe.Contracts.Outfits.PictureAspect.Portrait2x3, true, 3, true, false, 4);
+        var outfit = new Wardrobe.Contracts.Outfits.Outfit(0, "Cropped", [], ["clothing"], null, null, null, DateTimeOffset.Now, DateTimeOffset.Now,
+            ImageFile: "cropped.jpg", PictureEdit: edit);
+
+        await store.SaveAsync(outfit, Ct);
+        var loaded = Assert.Single(await store.GetAllAsync(Ct));
+        Assert.Equal(edit, loaded.PictureEdit);
+        Assert.Equal(("cropped.jpg", "orig.png"), (loaded.ImageFile, loaded.OriginalImage));
+        Assert.Equal(["cropped.jpg", "orig.png"], loaded.PictureFiles);
+
+        await store.SaveAsync(loaded with { PictureEdit = null }, Ct);
+        var plain = Assert.Single(await store.GetAllAsync(Ct));
+        Assert.Null(plain.PictureEdit);
+        Assert.Equal("cropped.jpg", plain.OriginalImage);
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();

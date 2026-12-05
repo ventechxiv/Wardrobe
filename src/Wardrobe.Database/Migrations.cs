@@ -373,5 +373,10 @@ public static class Migrations
             );
             CREATE INDEX ix_outfit_automation_outfit ON outfit_automation(outfit_id);
             """),
+        new(16, "outfit_picture_edit", """
+            -- Non-destructive screenshot crops: JSON with the original picture file, the crop (0-1), shape preset, rotation, flips and revision.
+            -- image_file stays the picture shown in the gallery (made from the original with these settings).
+            ALTER TABLE outfits ADD COLUMN picture_edit_json TEXT NULL;
+            """),
     ];
 }

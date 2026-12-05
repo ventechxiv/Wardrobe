@@ -42,7 +42,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly MainWindow mainWindow;
 
     public Plugin(IDalamudPluginInterface pi, ICommandManager commands, IFramework framework, IDataManager dataManager, INotificationManager notifications, ITextureProvider textures, IPlayerState playerState, IPluginLog log,
-        IClientState clientState, ICondition condition, IObjectTable objectTable)
+        IClientState clientState, ICondition condition, IObjectTable objectTable, ITextureReadbackProvider textureReadback)
     {
         this.pi = pi;
         this.commands = commands;
@@ -120,6 +120,8 @@ public sealed class Plugin : IDalamudPlugin
                 sp.GetRequiredService<IJobCatalog>(), sp.GetRequiredService<IGlamourerBridge>(), sp.GetRequiredService<IGlamourerAutomationSource>(),
                 sp.GetRequiredService<IUserNotifier>()))
             .AddSingleton(sp => new AutomationPump(framework, sp.GetRequiredService<AutomationService>()))
+            .AddSingleton(sp => new PictureRenderer(sp.GetRequiredService<OutfitImages>(), textures, textureReadback))
+            .AddSingleton<ScreenshotEditorWindow>()
             .AddSingleton<OutfitPictures>()
             .AddSingleton<AutomateOutfitWindow>()
             .AddSingleton<AutomationWindow>()
@@ -137,6 +139,7 @@ public sealed class Plugin : IDalamudPlugin
         windows.AddWindow(services.GetRequiredService<ImportDesignsWindow>());
         windows.AddWindow(services.GetRequiredService<AutomateOutfitWindow>());
         windows.AddWindow(services.GetRequiredService<AutomationWindow>());
+        windows.AddWindow(services.GetRequiredService<ScreenshotEditorWindow>());
         services.GetRequiredService<AutomationPump>();
 
         commands.AddHandler(Command, new CommandInfo((_, _) => mainWindow.Toggle())
