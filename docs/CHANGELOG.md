@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.6.0 — 2026-12-05
 - **Fix:** notes such as "made for another body type", "belongs to another profile" or "not analysed yet" no longer stop Wear This or job automation. The outfit is worn straight away and the note is shown in the message. Only missing mods, a snapshot that would switch mods off, or Glamourer not running still ask first.
 - **Screenshot editor.** Importing a screenshot (Save Outfit, Edit, or a card) now opens "Edit Outfit Screenshot": drag the crop box around your character, resize it by its corners and edges, zoom with the mouse wheel, move the picture, turn it left or right and mirror it, with a rule-of-thirds grid and the area outside the crop darkened. A live preview shows exactly how the outfit card will look. Apply Crop, Use Original (skip cropping) or Cancel (keeps the previous picture).
 - Crop shapes: Wardrobe Card (the default, the exact shape of the card picture), Freeform, Original, 3:4, 2:3, 4:5, 1:1 and 16:9, with portrait/landscape where it makes sense.
