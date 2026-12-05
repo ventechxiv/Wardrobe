@@ -121,3 +121,31 @@ public static class PixelOps
             throw new ArgumentException("The picture's pixel data is shorter than its size says.");
     }
 }
+
+public static class FrameCheck
+{
+    /// <summary>
+    /// True when a captured frame is (nearly) all one dark colour — a black or not-yet-drawn frame. Samples a 32 × 32 grid of the
+    /// colour channels (bytes 0–2 of each pixel), so it is cheap even for 8K frames.
+    /// </summary>
+    public static bool IsBlank(PixelImage image, int threshold = 8)
+    {
+        if (image.Width <= 0 || image.Height <= 0)
+            return true;
+        var max = 0;
+        for (var gy = 0; gy < 32; gy++)
+        for (var gx = 0; gx < 32; gx++)
+        {
+            var x = (int)((gx + 0.5) * image.Width / 32);
+            var y = (int)((gy + 0.5) * image.Height / 32);
+            var i = y * image.Stride + x * 4;
+            if (i + 2 >= image.Pixels.Length)
+                continue;
+            max = Math.Max(max, Math.Max(image.Pixels[i], Math.Max(image.Pixels[i + 1], image.Pixels[i + 2])));
+            if (max > threshold)
+                return false;
+        }
+
+        return true;
+    }
+}

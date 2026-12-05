@@ -40,9 +40,12 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ServiceProvider services;
     private readonly WindowSystem windows = new("Wardrobe");
     private readonly MainWindow mainWindow;
+    private readonly ScreenshotCapture capture;
+    private readonly ScreenshotTaker screenshots;
+    private readonly IFramework framework;
 
     public Plugin(IDalamudPluginInterface pi, ICommandManager commands, IFramework framework, IDataManager dataManager, INotificationManager notifications, ITextureProvider textures, IPlayerState playerState, IPluginLog log,
-        IClientState clientState, ICondition condition, IObjectTable objectTable, ITextureReadbackProvider textureReadback)
+        IClientState clientState, ICondition condition, IObjectTable objectTable, ITextureReadbackProvider textureReadback, IGameGui gameGui, IKeyState keyState)
     {
         this.pi = pi;
         this.commands = commands;
@@ -122,6 +125,10 @@ public sealed class Plugin : IDalamudPlugin
             .AddSingleton(sp => new AutomationPump(framework, sp.GetRequiredService<AutomationService>()))
             .AddSingleton(sp => new PictureRenderer(sp.GetRequiredService<OutfitImages>(), textures, textureReadback))
             .AddSingleton<ScreenshotEditorWindow>()
+            .AddSingleton<ICaptureHost>(sp => new DalamudCaptureHost(textures, textureReadback, gameGui, keyState, sp.GetRequiredService<IGameStateSource>(),
+                sp.GetRequiredService<OutfitImages>()))
+            .AddSingleton(sp => new ScreenshotCapture(sp.GetRequiredService<ICaptureHost>()))
+            .AddSingleton<ScreenshotTaker>()
             .AddSingleton<OutfitPictures>()
             .AddSingleton<AutomateOutfitWindow>()
             .AddSingleton<AutomationWindow>()
@@ -147,7 +154,13 @@ public sealed class Plugin : IDalamudPlugin
             HelpMessage = "Open the Wardrobe window.",
         });
 
-        pi.UiBuilder.Draw += windows.Draw;
+        capture = services.GetRequiredService<ScreenshotCapture>();
+        screenshots = services.GetRequiredService<ScreenshotTaker>();
+        this.framework = framework;
+        framework.Update += OnFrameworkUpdate;
+        // Wardrobe stays usable in GPose, so outfit screenshots can be taken there.
+        pi.UiBuilder.DisableGposeUiHide = true;
+        pi.UiBuilder.Draw += DrawUi;
         pi.UiBuilder.OpenMainUi += mainWindow.Toggle;
 
         // Created before the engine starts so it sees the first HealthChanged and runs the initial scan.
@@ -214,9 +227,22 @@ public sealed class Plugin : IDalamudPlugin
         });
     }
 
+    private void OnFrameworkUpdate(IFramework _) => capture.Tick();
+
+    /// <summary>Wardrobe's windows are not drawn while a screenshot hides them (their state is kept); the countdown always is.</summary>
+    private void DrawUi()
+    {
+        DalamudCaptureHost.MainViewportId = Dalamud.Bindings.ImGui.ImGui.GetMainViewport().ID;
+        if (!capture.HidesWardrobe)
+            windows.Draw();
+        screenshots.DrawOverlay();
+    }
+
     public void Dispose()
     {
-        pi.UiBuilder.Draw -= windows.Draw;
+        framework.Update -= OnFrameworkUpdate;
+        capture.Dispose(); // puts the HUD back if a screenshot was running
+        pi.UiBuilder.Draw -= DrawUi;
         pi.UiBuilder.OpenMainUi -= mainWindow.Toggle;
         commands.RemoveHandler(Command);
         windows.RemoveAllWindows();

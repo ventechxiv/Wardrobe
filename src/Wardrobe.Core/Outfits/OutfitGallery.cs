@@ -82,6 +82,12 @@ public static class OutfitGallery
         return checkedSomething;
     }
 
+    /// <summary>
+    /// Whether two Glamourer states show the same look for the given parts (gear, dyes, customization; advanced dyes are not compared).
+    /// Pose, emotes, camera and weapon drawn/sheathed are not part of it.
+    /// </summary>
+    public static bool SameLook(string saved, string current, LookParts parts) => LookMatches(saved, current, parts);
+
     private static bool LookMatches(string saved, string current, LookParts parts)
     {
         try

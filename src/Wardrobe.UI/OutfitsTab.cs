@@ -26,7 +26,7 @@ namespace Wardrobe.UI;
 public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer, ProfileService profiles, SaveOutfitWindow saveWindow,
     ImportDesignsWindow importWindow, OutfitImages images, ITextureProvider textures, ISettingsStore settings, AutomationService automation,
     AutomateOutfitWindow automateWindow, AutomationWindow automationWindow, IJobCatalog jobCatalog,
-    ScreenshotEditorWindow screenshotEditor)
+    ScreenshotEditorWindow screenshotEditor, ScreenshotTaker screenshots)
 {
     private static readonly Vector4 Bolt = new(1f, 0.85f, 0.35f, 1f);
 
@@ -699,6 +699,8 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
             EditPicture(o);
         if (ImGui.MenuItem(hasPicture ? "Replace Screenshot…" : "Add Screenshot…"))
             PickPicture(o);
+        if (ImGui.MenuItem(hasPicture ? "Retake Screenshot" : "Take Screenshot", false, !screenshots.Capture.IsActive))
+            TakePicture(o);
         ImGui.EndPopup();
     }
 
@@ -715,6 +717,28 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         catch (UnauthorizedAccessException)
         {
         }
+    }
+
+    /// <summary>Takes an in-game screenshot for the outfit (then crops it, if chosen). Only its picture changes.</summary>
+    private void TakePicture(Outfit o)
+    {
+        var id = o.Id;
+        var title = o.Name;
+        if (!screenshots.Take(file =>
+            {
+                void Cleanup()
+                {
+                    if (!outfits.PictureInUse(file))
+                        TryDeletePicture(file);
+                }
+
+                if (screenshots.Options.OpenEditor)
+                    screenshotEditor.Open(file, null, title, r => Run(SetPictureAsync(id, r), "Screenshot updated"), Cleanup,
+                        () => { Cleanup(); TakePicture(o); });
+                else
+                    Run(SetPictureAsync(id, new PictureResult(file, null)), "Screenshot updated");
+            }, e => Say(e, true)))
+            Say("A screenshot is already being taken.", true);
     }
 
     /// <summary>Re-crops the outfit's picture from its original screenshot.</summary>

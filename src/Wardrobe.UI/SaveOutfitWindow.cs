@@ -31,6 +31,7 @@ public sealed class SaveOutfitWindow : Window
     private readonly CategoryIndex categories;
     private readonly ProfileService profiles;
     private readonly ScreenshotEditorWindow editor;
+    private readonly ScreenshotTaker screenshots;
     private readonly FileDialogManager files = new();
 
     private long id;
@@ -52,6 +53,9 @@ public sealed class SaveOutfitWindow : Window
     private PictureEdit? edit;
     private PictureEdit? originalEdit;
     private bool editorOpen;
+    private volatile LookChange? lookChanged; // set by the look check after a screenshot
+
+    private sealed record LookChange(string File, LookCapture Current);
     private Action? openEditor; // set by the import task, run on the next frame (windows are only touched while drawing)
     private readonly List<string> importedThisTime = [];
     private string? error;
@@ -66,7 +70,7 @@ public sealed class SaveOutfitWindow : Window
     public Action<Outfit>? PreviewRequested { get; set; }
 
     public SaveOutfitWindow(OutfitService outfits, OutfitImages images, ITextureProvider textures, ModLibraryService library, CategoryIndex categories,
-        ProfileService profiles, ScreenshotEditorWindow editor)
+        ProfileService profiles, ScreenshotEditorWindow editor, ScreenshotTaker screenshots)
         : base("Save Outfit###WardrobeSaveOutfit")
     {
         this.outfits = outfits;
@@ -76,6 +80,7 @@ public sealed class SaveOutfitWindow : Window
         this.categories = categories;
         this.profiles = profiles;
         this.editor = editor;
+        this.screenshots = screenshots;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(700, 520), MaximumSize = new Vector2(3000, 3000) };
         Size = new Vector2(820, 640);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -103,6 +108,7 @@ public sealed class SaveOutfitWindow : Window
             parts = LookParts.All;
             profileId = profiles.Active?.Id;
             image = originalImage = null;
+            lookChanged = null;
             edit = originalEdit = null;
             state = null;
             mods = [];
@@ -120,6 +126,7 @@ public sealed class SaveOutfitWindow : Window
             parts = existing.Snapshot?.Parts ?? LookParts.Mods;
             profileId = existing.ProfileId;
             image = originalImage = existing.ImageFile;
+            lookChanged = null;
             edit = originalEdit = existing.PictureEdit;
             state = existing.Snapshot?.GlamourerState;
             stateProblem = state is null ? "This outfit has no saved Glamourer look yet. Use \"Capture my current look\" to add one." : null;
@@ -184,6 +191,7 @@ public sealed class SaveOutfitWindow : Window
         ImGui.EndChild();
 
         DrawFooter(scale);
+        DrawLookChanged();
         files.Draw();
     }
 
@@ -212,20 +220,136 @@ public sealed class SaveOutfitWindow : Window
         }
 
         ImGui.Dummy(box);
-        if (ImGui.Button("Import screenshot", new Vector2(box.X, 0)))
+        var has = image is not null;
+        if (ImGui.Button(has ? "Replace Screenshot" : "Import Screenshot", new Vector2(box.X, 0)))
             files.OpenFileDialog("Choose a picture for this outfit", "Pictures{.png,.jpg,.jpeg}", (ok, picked) =>
             {
                 if (ok && picked.Count > 0)
                     Import(picked[0]);
             }, 1, ScreenshotFolder(), false);
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Pick a PNG or JPG (for example a game screenshot). Wardrobe keeps its own copy and opens the crop editor.");
-        if (image is not null && ImGui.Button("Edit Screenshot", new Vector2(box.X, 0)))
+            ImGui.SetTooltip("Pick a PNG or JPG from your computer. Wardrobe keeps its own copy and opens the crop editor.");
+
+        var busy = screenshots.Capture.IsActive;
+        if (busy)
+            ImGui.BeginDisabled();
+        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.24f, 0.45f, 0.32f, 1f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.29f, 0.55f, 0.38f, 1f));
+        if (ImGui.Button(busy ? "Taking Screenshot…" : has ? "Retake Screenshot" : "Take Screenshot", new Vector2(box.X, 0)))
+            TakeScreenshot();
+        ImGui.PopStyleColor(2);
+        if (busy)
+            ImGui.EndDisabled();
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip("Takes a picture of the game as it is now (also in GPose), without Wardrobe or other plugin windows. "
+                             + "Your unsaved changes here are kept.");
+
+        if (has && ImGui.Button("Edit Screenshot", new Vector2(box.X, 0)))
             EditPicture();
-        if (image is not null && ImGui.IsItemHovered())
+        if (has && ImGui.IsItemHovered())
             ImGui.SetTooltip("Crop, turn or mirror the picture. The original screenshot is kept, so you can change the crop any time.");
-        if (image is not null && ImGui.Button("Remove picture", new Vector2(box.X, 0)))
+        if (has && ImGui.Button("Remove Screenshot", new Vector2(box.X, 0)))
             (image, edit) = (null, null);
+
+        ImGui.Spacing();
+        if (ImGui.CollapsingHeader("Screenshot settings"))
+            screenshots.DrawSettings(box.X);
+    }
+
+    /// <summary>
+    /// Takes an in-game screenshot for this outfit. The dialog keeps everything typed so far; Wardrobe's windows are hidden while the
+    /// picture is taken (if chosen) and come back afterwards. If the look changed since it was captured here, asks which to keep.
+    /// </summary>
+    private void TakeScreenshot()
+    {
+        error = null;
+        if (!screenshots.Take(OnCaptured, e => error = e))
+            error = "A screenshot is already being taken.";
+    }
+
+    private void OnCaptured(string file)
+    {
+        if (!IsOpen)
+        {
+            TryDelete(file); // the dialog was closed meanwhile
+            return;
+        }
+
+        importedThisTime.Add(file);
+        var saved = state;
+        var compared = parts & (LookParts.Equipment | LookParts.Dyes | LookParts.Customization);
+        if (saved is null || compared == LookParts.None)
+        {
+            AfterCapture(file);
+            return;
+        }
+
+        outfits.CaptureAsync(mode).ContinueWith(t =>
+        {
+            if (t.IsCompletedSuccessfully && t.Result.GlamourerState is { } now && !OutfitGallery.SameLook(saved, now, compared))
+                lookChanged = new LookChange(file, t.Result);
+            else
+                Interlocked.Exchange(ref openEditor, () => AfterCapture(file));
+        }, TaskScheduler.Default);
+    }
+
+    /// <summary>The screenshot is ready: crop it (if chosen) or use it as it is.</summary>
+    private void AfterCapture(string file)
+    {
+        if (screenshots.Options.OpenEditor)
+            OpenEditor(file, null);
+        else
+            (image, edit) = (file, null);
+    }
+
+    /// <summary>"Your look changed" after a screenshot: keep the saved look, take the current one, or drop the screenshot.</summary>
+    private void DrawLookChanged()
+    {
+        if (lookChanged is null)
+            return;
+        const string popup = "Your look changed###wardrobeLookChanged";
+        if (!ImGui.IsPopupOpen(popup))
+            ImGui.OpenPopup(popup);
+        if (!ImGui.BeginPopupModal(popup, ImGuiWindowFlags.AlwaysAutoResize))
+            return;
+        var (file, current) = (lookChanged.File, lookChanged.Current);
+        ImGui.TextUnformatted("Your gear, dyes or appearance changed since this outfit's look was captured,");
+        ImGui.TextUnformatted("so the screenshot may not match what Wear This puts back.");
+        ImGui.Spacing();
+        if (ImGui.Button("Keep original snapshot"))
+        {
+            lookChanged = null;
+            ImGui.CloseCurrentPopup();
+            AfterCapture(file);
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Use the screenshot; the outfit keeps the look captured before.");
+        ImGui.SameLine();
+        if (ImGui.Button("Update snapshot to current appearance"))
+        {
+            lookChanged = null;
+            ImGui.CloseCurrentPopup();
+            state = current.GlamourerState;
+            stateProblem = current.GlamourerProblem;
+            mods = current.Mods.Select(r => r.Id).ToHashSet();
+            fromWorn = current.FromWornItems;
+            modsRecaptured = true;
+            AfterCapture(file);
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Save the look (and mods) as they are now, matching the screenshot. Nothing is written until you press Save Outfit.");
+        ImGui.SameLine();
+        if (ImGui.Button("Cancel screenshot"))
+        {
+            lookChanged = null;
+            ImGui.CloseCurrentPopup();
+            importedThisTime.Remove(file);
+            TryDelete(file);
+        }
+
+        ImGui.EndPopup();
     }
 
     /// <summary>Copies the screenshot in, then opens the crop editor; the dialog's picture only changes when the editor applies.</summary>
@@ -268,7 +392,7 @@ public sealed class SaveOutfitWindow : Window
                 importedThisTime.Add(r.ImageFile); // made now: removed again unless the outfit is saved with it
             image = r.ImageFile;
             edit = r.Edit;
-        }, () => editorOpen = false);
+        }, () => editorOpen = false, TakeScreenshot);
     }
 
     /// <summary>The game's screenshot folder (Documents\My Games\FINAL FANTASY XIV - A Realm Reborn\screenshots) when it exists.</summary>

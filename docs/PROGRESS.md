@@ -1,5 +1,42 @@
 # Progress
 
+## 2026-12-05 — In-game screenshots for outfits
+
+### Done
+- Capture method (investigated against the installed Dalamud 15 docs): `ITextureProvider.CreateFromImGuiViewportAsync` on the main viewport
+  with `TakeBeforeImGuiRender`. It copies the game's own frame before any Dalamud or plugin window is drawn, so Wardrobe and other plugin
+  overlays are never in the picture. No desktop capture, no hooks, no memory offsets of our own. The game's native screenshot task is
+  only exposed as internal fields in ClientStructs, so it is not used, and the game's screenshot folder is never read or written.
+- `ScreenshotCapture` (Core, tested): one capture at a time; countdown (0/3/5/10 s); waits out loading screens (20 s limit); hides the HUD
+  only if asked and only if it was visible; waits 4 frames for a clean frame; captures (20 s timeout); restores the HUD only if Wardrobe hid
+  it and it is still hidden, on success, failure, black frame, timeout, Escape, Cancel and plugin unload. Escape counts only when newly
+  pressed. Ticked from `IFramework.Update`; capturing and saving run off the framework thread.
+- `DalamudCaptureHost` (Plugin): HUD via `IGameGui.GameUiHidden` and `RaptureAtkModule.SetUiVisibility`, Escape via `IKeyState`, shutter
+  via `UIGlobals.PlayChatSoundEffect`, frame saved as PNG (lossless, render resolution) into outfit-images; black frames refused.
+- UI: Save Outfit / Edit has Import (Replace) Screenshot, Take (Retake) Screenshot, Edit Screenshot, Remove Screenshot and a collapsible
+  "Screenshot settings" (delay, hide Wardrobe, hide game UI, open crop editor, play sound, remember; stored in `ui.screenshot`).
+  Wardrobe's windows are not drawn while a capture hides them (their state and unsaved input are kept). A countdown overlay with Cancel is
+  shown. The crop editor has Retake Screenshot. Card right-click menu: Take / Retake Screenshot (only the picture changes).
+  `DisableGposeUiHide` so Wardrobe can be used in GPose.
+- Look check: after a capture in the Save/Edit window, the current Glamourer state is compared with the dialog's look (gear, dyes,
+  customization; not pose, camera, emotes or weapon state). If they differ: Keep original snapshot / Update snapshot to current appearance
+  / Cancel screenshot. Nothing is saved until Save Outfit.
+- Tests: 460 total (455 run, 5 opt-in skipped), all passing. New: instant capture with HUD hide and restore, a HUD the user hid stays
+  hidden, HUD left alone when not asked, countdown and Escape, held Escape ignored, failure and timeout restore, loading screens, one at a
+  time and dispose, delay normalising, black-frame detection, look comparison.
+
+### Limits
+- The game's "screenshot size" multiplier does not apply; the picture is the render resolution.
+- ReShade (and similar) apply their effects when the frame is presented, after this copy, so they are most likely missing (not tested).
+  The game's own effects, GPose filters, lighting and depth of field are part of the frame.
+
+### Not verified in game yet
+- [ ] Take Screenshot in normal play and in GPose: the picture has no Wardrobe or plugin windows, and no HUD when "Hide game UI" is on.
+- [ ] The HUD comes back exactly as before (also when it was hidden by the user, on Escape, and on failure).
+- [ ] Countdown overlay, Esc and Cancel; delayed captures let you move the camera or emote.
+- [ ] The shutter sound (<se.6>) and the look-changed prompt.
+- [ ] Fullscreen, borderless and windowed modes; high-resolution and ultrawide displays; different UI scales.
+
 ## 2026-12-05 — Screenshot editor (non-destructive crop)
 
 ### Done

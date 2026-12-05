@@ -36,6 +36,7 @@ public sealed class ScreenshotEditorWindow : Window
     private PictureEdit? saved;
     private Action<PictureResult>? applied;
     private Action? cancelled;
+    private Action? retake;
     private bool done;
 
     private CropRect crop = CropRect.Full;
@@ -76,7 +77,8 @@ public sealed class ScreenshotEditorWindow : Window
     /// edit it has now (null = none yet: a centred Wardrobe Card crop is suggested). <paramref name="onApplied"/> runs after Apply Crop or
     /// Use Original; <paramref name="onCancelled"/> when the window is closed without either.
     /// </summary>
-    public void Open(string originalFile, PictureEdit? current, string title, Action<PictureResult> onApplied, Action? onCancelled = null)
+    public void Open(string originalFile, PictureEdit? current, string title, Action<PictureResult> onApplied, Action? onCancelled = null,
+        Action? onRetake = null)
     {
         if (IsOpen && !done)
             cancelled?.Invoke(); // a different picture replaces an unfinished edit
@@ -84,6 +86,7 @@ public sealed class ScreenshotEditorWindow : Window
         saved = current is not null && current.OriginalFile == originalFile ? current : null;
         applied = onApplied;
         cancelled = onCancelled;
+        retake = onRetake;
         done = false;
         rendering = null;
         rendered = null;
@@ -105,6 +108,7 @@ public sealed class ScreenshotEditorWindow : Window
         done = true;
         applied = null;
         cancelled = null;
+        retake = null;
     }
 
     private void LoadSaved()
@@ -505,6 +509,19 @@ public sealed class ScreenshotEditorWindow : Window
 
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             ImGui.SetTooltip("No turning or mirroring, Wardrobe Card shape, centred crop.");
+        if (retake is { } again)
+        {
+            ImGui.SameLine();
+            if (ImGui.Button("Retake Screenshot"))
+            {
+                // Leave this picture (as Cancel would), then take a new one; the outfit dialog keeps its unsaved changes.
+                IsOpen = false;
+                again();
+            }
+
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip("Take a new in-game screenshot instead of this one.");
+        }
 
         var buttonWidth = 120 * scale;
         var right = ImGui.GetWindowContentRegionMax().X - buttonWidth * 3 - ImGui.GetStyle().ItemSpacing.X * 2;
