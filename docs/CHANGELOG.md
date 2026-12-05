@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.3.0 — 2026-12-05
 - New **Save Outfit** window (Outfits → "Save current look…" / "Edit"): picture from a screenshot, name, category, tags, capture mode (Complete Outfit, Appearance Only, Full Collection Snapshot), which parts of the look to keep (gear, customization, dyes, advanced dyes, mods, priorities, options, changed items) and personal notes.
 - Outfits now save your complete Glamourer look and each mod's priority. Wearing one puts back exactly the parts you ticked, with the usual preview and Undo.
 - The outfit page shows its picture, category, tags, what it restores and the items its mods change.
