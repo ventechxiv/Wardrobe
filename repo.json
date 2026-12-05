@@ -3,8 +3,8 @@
     "Author": "ventechxiv",
     "Name": "Wardrobe",
     "InternalName": "Wardrobe",
-    "AssemblyVersion": "0.1.4.0",
-    "TestingAssemblyVersion": "0.1.4.0",
+    "AssemblyVersion": "0.1.5.0",
+    "TestingAssemblyVersion": "0.1.5.0",
     "Punchline": "An intelligent mod library and visual wardrobe.",
     "Description": "Organises your Penumbra mod library into categories automatically, shows what each mod changes in game, sorts out conflicts with Smart Priority, manages outfits with Glamourer, and can show a gear mod on a different item.\n\nRequires Penumbra. Glamourer is optional (outfits and wearing items).\n\nCommands:\n/wardrobe - open the main window",
     "ApplicableVersion": "any",
@@ -20,9 +20,9 @@
     "LoadPriority": 0,
     "IsTestingExclusive": false,
     "AcceptsFeedback": true,
-    "LastUpdate": 1796489392,
-    "DownloadLinkInstall": "https://github.com/ventechxiv/Wardrobe/releases/download/v0.1.4.0/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/ventechxiv/Wardrobe/releases/download/v0.1.4.0/latest.zip",
-    "DownloadLinkTesting": "https://github.com/ventechxiv/Wardrobe/releases/download/v0.1.4.0/latest.zip"
+    "LastUpdate": 1796491063,
+    "DownloadLinkInstall": "https://github.com/ventechxiv/Wardrobe/releases/download/v0.1.5.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/ventechxiv/Wardrobe/releases/download/v0.1.5.0/latest.zip",
+    "DownloadLinkTesting": "https://github.com/ventechxiv/Wardrobe/releases/download/v0.1.5.0/latest.zip"
   }
 ]

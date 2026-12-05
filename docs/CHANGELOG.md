@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.5.0 — 2026-12-05
 - **Job-based outfit automation.** The lightning bolt on an outfit card opens "Outfit Automation": pick the jobs (grouped like the game: tanks, healers, melee, physical and magical ranged, limited jobs, crafters, gatherers, base classes, with their icons and Select all) and the outfit is worn when you switch to one of them. Options: apply on login, wait until combat ends, and respect outfits you wear by hand until your next job change. Rules belong to a character profile or to every character, and can be turned off without deleting them.
 - Cards show which jobs wear the outfit ("BLM", "PLD, DRK", "All crafters"); hover for the full list.
 - A job belongs to one outfit per profile. Giving it to another outfit asks first ("Black Mage is currently assigned to … Replace with …?").
