@@ -21,16 +21,17 @@ public sealed partial class OutfitsTab
         if (entry.Family is not { } f)
             return;
         ImGui.SetNextItemWidth(width);
-        if (!ImGui.BeginCombo("##variant", ManageVariantsWindow.Label(f, entry.Shown)))
+        var preview = Fit(entry.Shown.Name, width - ImGui.GetFrameHeight() - ImGui.GetStyle().FramePadding.X * 2);
+        if (!ImGui.BeginCombo("##variant", preview))
         {
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip($"{entry.Variants.Count} variants. Choosing one shows it here; Wear This puts it on.");
+                ImGui.SetTooltip($"{entry.Shown.Name}\n{f.Name}: {entry.Variants.Count} variants. Choosing one shows it here; Wear This puts it on.");
             return;
         }
 
         foreach (var v in entry.Variants)
         {
-            var label = ManageVariantsWindow.Label(f, v);
+            var label = v.Name;
             var notes = new List<string>();
             if (v.Id == f.DefaultId)
                 notes.Add("default");
@@ -183,7 +184,7 @@ public sealed partial class OutfitsTab
         groupedView = !prefs.Expanded;
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("On: one card per outfit family with a variant dropdown. Off: every variant on its own card.");
-        ImGui.SameLine();
+        Flow(ButtonWidth("Families…"));
         if (ImGui.Button("Families…"))
             variantsWindow.Open(null);
         if (ImGui.IsItemHovered())

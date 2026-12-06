@@ -1,5 +1,14 @@
 # Progress
 
+## 2026-12-06 — Variant dropdown as card name; toolbar wrapping
+
+### Done
+- Family cards: the variant combo spans the card and replaces the name label (preview = chosen variant's name, family name in the tooltip).
+- Outfits toolbar: `Flow()` puts each item on the same line only if it fits, else on the next line. Build clean, 515 passed / 5 skipped.
+
+### Not verified yet (needs the game)
+- [ ] Card dropdown and toolbar wrapping at small window widths.
+
 ## 2026-12-06 — Background removal, Wardrobe Studio, outfit variants
 
 ### Done

@@ -208,19 +208,19 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
             saveWindow.Open(null);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Saves your Glamourer look and the mods behind it as a new outfit card.");
-        ImGui.SameLine();
+        Flow(ButtonWidth("Import Glamourer Designs…"));
         if (ImGui.Button("Import Glamourer Designs…"))
             importWindow.Open();
-        ImGui.SameLine();
+        Flow(ButtonWidth("Studio"));
         if (ImGui.Button("Studio"))
             studioWindow.Open();
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Wardrobe Studio: consistent framing and backgrounds for outfit cards, presets, and Standardize Portraits.");
-        ImGui.SameLine();
+        Flow(IconWidth(FontAwesomeIcon.Bolt));
         DrawAutomationButton();
         if (outfits.LastApply is { } undo)
         {
-            ImGui.SameLine();
+            Flow(ButtonWidth($"Undo \"{undo.OutfitName}\""));
             var busy = outfits.IsBusy; // read once: starting the undo flips it mid-frame
             if (busy)
                 ImGui.BeginDisabled();
@@ -235,7 +235,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
 
         ImGui.SetNextItemWidth(200 * scale);
         ImGui.InputTextWithHint("##outfitsearch", "Search outfits, tags, mods, items", ref search, 100);
-        ImGui.SameLine();
+        Flow(140 * scale);
         ImGui.SetNextItemWidth(140 * scale);
         if (ImGui.BeginCombo("##outfitcategory", categoryFilter is null ? "All categories" : categoryFilter.Length == 0 ? "No category" : categoryFilter))
         {
@@ -249,10 +249,10 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
             ImGui.EndCombo();
         }
 
-        ImGui.SameLine();
+        Flow(IconWidth(FontAwesomeIcon.Star));
         if (IconToggle(FontAwesomeIcon.Star, favouritesOnly, favouritesOnly ? "Showing favourites only" : "Show favourites only", Star))
             favouritesOnly = !favouritesOnly;
-        ImGui.SameLine();
+        Flow(130 * scale);
         ImGui.SetNextItemWidth(130 * scale);
         if (ImGui.BeginCombo("##outfitsort", SortName(prefs.Sort)))
         {
@@ -262,17 +262,17 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
             ImGui.EndCombo();
         }
 
-        ImGui.SameLine();
+        Flow(IconWidth(FontAwesomeIcon.ThLarge));
         if (IconToggle(FontAwesomeIcon.ThLarge, !prefs.ListView, "Gallery view", null))
             SetPrefs(prefs with { ListView = false });
-        ImGui.SameLine();
+        Flow(IconWidth(FontAwesomeIcon.List));
         if (IconToggle(FontAwesomeIcon.List, prefs.ListView, "List view", null))
             SetPrefs(prefs with { ListView = true });
-        ImGui.SameLine();
+        Flow(CheckboxWidth("Group variants"));
         DrawFamilyToggle();
         if (!prefs.ListView)
         {
-            ImGui.SameLine();
+            Flow(110 * scale);
             var width = prefs.CardWidth;
             ImGui.SetNextItemWidth(110 * scale);
             if (ImGui.SliderFloat("##cardsize", ref width, MinCard, MaxCard, "Size %.0f"))
@@ -281,7 +281,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
                 SetPrefs(prefs);
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip("Card size");
-            ImGui.SameLine();
+            Flow(ButtonWidth("Fill"));
             if (ImGui.SmallButton(prefs.Fill ? "Fill" : "Fit"))
                 SetPrefs(prefs with { Fill = !prefs.Fill });
             if (ImGui.IsItemHovered())
@@ -354,6 +354,30 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         OutfitSort.Category => "By category",
         _ => "Name",
     };
+
+    /// <summary>
+    /// Puts the next toolbar item beside the last one if it fits, otherwise on a new line, so nothing slides out of a narrow window.
+    /// Call it right after an item, where ImGui.SameLine() would go.
+    /// </summary>
+    private static void Flow(float nextWidth)
+    {
+        // Without SameLine the cursor already sits at the start of the next line: its X plus the free width is the window's right edge.
+        var right = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
+        if (ImGui.GetItemRectMax().X + ImGui.GetStyle().ItemSpacing.X + nextWidth <= right)
+            ImGui.SameLine();
+    }
+
+    private static float ButtonWidth(string label) => ImGui.CalcTextSize(label).X + ImGui.GetStyle().FramePadding.X * 2;
+
+    private static float CheckboxWidth(string label) => ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize(label).X;
+
+    private static float IconWidth(FontAwesomeIcon icon)
+    {
+        ImGui.PushFont(UiBuilder.IconFont);
+        var w = ImGui.CalcTextSize(icon.ToIconString()).X;
+        ImGui.PopFont();
+        return w + ImGui.GetStyle().FramePadding.X * 2;
+    }
 
     private static bool IconToggle(FontAwesomeIcon icon, bool on, string tooltip, Vector4? onColour)
     {
@@ -482,16 +506,9 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         var textY = nameY + ImGui.GetStyle().FramePadding.Y;
         if (entry.HasVariants)
         {
-            var label = ManageVariantsWindow.Label(entry.Family!, o);
-            var comboW = MathF.Min((width - pad * 2) * 0.55f, ImGui.CalcTextSize(label).X + ImGui.GetFrameHeight() + ImGui.GetStyle().FramePadding.X * 2);
-            var familyName = Fit(entry.Name, width - pad * 2 - comboW - ImGui.GetStyle().ItemSpacing.X);
-            var total = ImGui.CalcTextSize(familyName).X + ImGui.GetStyle().ItemSpacing.X + comboW;
-            ImGui.SetCursorScreenPos(new Vector2(pos.X + (width - total) / 2, textY));
-            ImGui.TextUnformatted(familyName);
-            if (familyName != entry.Name && ImGui.IsItemHovered())
-                ImGui.SetTooltip(entry.Name);
-            ImGui.SetCursorScreenPos(new Vector2(pos.X + (width - total) / 2 + ImGui.CalcTextSize(familyName).X + ImGui.GetStyle().ItemSpacing.X, nameY));
-            DrawVariantCombo(entry, comboW);
+            // The dropdown is the name: it shows the chosen variant's name and opens the list of variants.
+            ImGui.SetCursorScreenPos(new Vector2(pos.X + pad, nameY));
+            DrawVariantCombo(entry, width - pad * 2);
         }
         else
         {
@@ -689,12 +706,10 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
                 ImGui.SameLine();
             }
 
-            ImGui.TextUnformatted(entry.Name);
             if (entry.HasVariants)
-            {
-                ImGui.SameLine();
-                DrawVariantCombo(entry, 160 * scale);
-            }
+                DrawVariantCombo(entry, 220 * scale);
+            else
+                ImGui.TextUnformatted(entry.Name);
 
             if (applied.Contains(o.Id))
             {

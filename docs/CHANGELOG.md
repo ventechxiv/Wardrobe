@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0.1 — 2026-12-06
+- On a card with variants, the variant dropdown is now the name: it shows the chosen variant's name across the card, without a separate shortened name beside it (also in list view).
+- The Outfits toolbar wraps onto another line when the window is narrow, so the view buttons, Group variants, Families, card size and Fit/Fill no longer disappear off the edge.
+
 ## 1.0.0.0 — 2026-12-06
 - **Remove the background of outfit screenshots.** When you take a screenshot for an outfit, choose "No background" or "Studio background" under Screenshot settings, or right-click any outfit's picture → Remove Background (also a button in Edit Outfit). The character is cut out on your PC (a one-time 168 MB model download that you agree to first; screenshots are never uploaded), using your graphics card when it can. The editor shows the cut-out on a checkerboard with a before view, sensitivity and edge softness sliders, hair-and-tail edge clean-up, Restore and Erase brushes, undo/redo and reset. The original screenshot is always kept, so you can change or undo it later.
 - **Wardrobe Studio.** A Studio button on the Outfits tab gives cards with a cut-out picture the same framing and background: full body, three-quarter, upper body or portrait; feet or heads lined up; optional ground shadow and border. Eight presets (Midnight, Moonlight, Plum, Rose, Ivory, Obsidian, Eorzean Studio, Transparent) plus your own: solid colour, gradient, radial gradient or an image, with opacity, brightness and vignette. Set a default, or a preset per category or character profile. Right-click a picture → Studio Framing to adjust one outfit (zoom, position, its own preset, or no Studio). Studio only changes how cards are drawn, never the screenshots, and can be turned off.
