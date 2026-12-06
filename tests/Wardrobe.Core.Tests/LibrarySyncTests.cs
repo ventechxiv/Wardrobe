@@ -29,6 +29,8 @@ internal sealed class RecordingStore : ILibraryStore
     public readonly Dictionary<ModId, string> Fingerprints = new();
     public Task SyncCategoriesAsync(IReadOnlyList<CategoryDefinition> builtIn, CancellationToken ct = default) => Task.CompletedTask;
     public Task<IReadOnlyList<CategoryDefinition>> GetCategoriesAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<CategoryDefinition>>([]);
+    public Task AddUserCategoryAsync(CategoryDefinition category, CancellationToken ct = default) => Task.CompletedTask;
+    public Task<int> DeleteUserCategoryAsync(string key, CancellationToken ct = default) => Task.FromResult(0);
     public Task<IReadOnlyDictionary<ModId, string>> GetAnalysisFingerprintsAsync(CancellationToken ct = default)
     {
         lock (this) return Task.FromResult<IReadOnlyDictionary<ModId, string>>(new Dictionary<ModId, string>(Fingerprints));

@@ -180,6 +180,56 @@ public sealed class SqliteLibraryStore(WardrobeDatabase db) : ILibraryStore
             return list;
         }, ct);
 
+    public Task AddUserCategoryAsync(CategoryDefinition category, CancellationToken ct = default)
+        => Task.Run(() =>
+        {
+            using var c = db.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "INSERT INTO categories (key, name, parent_key, sort_order, is_builtin) VALUES ($k, $n, $p, $s, 0);";
+            cmd.Parameters.AddWithValue("$k", category.Key);
+            cmd.Parameters.AddWithValue("$n", category.Name);
+            cmd.Parameters.AddWithValue("$p", (object?)category.ParentKey ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$s", category.SortOrder);
+            cmd.ExecuteNonQuery();
+        }, ct);
+
+    public Task<int> DeleteUserCategoryAsync(string key, CancellationToken ct = default)
+        => Task.Run(() =>
+        {
+            using var c = db.Open();
+            using var tx = c.BeginTransaction();
+
+            // The category and every user-made category below it (built-in rows are never removed).
+            var keys = new List<string>();
+            using (var find = c.CreateCommand())
+            {
+                find.Transaction = tx;
+                find.CommandText = """
+                    WITH RECURSIVE sub(key) AS (
+                        SELECT key FROM categories WHERE key = $k AND is_builtin = 0
+                        UNION SELECT categories.key FROM categories JOIN sub ON categories.parent_key = sub.key WHERE categories.is_builtin = 0)
+                    SELECT key FROM sub;
+                    """;
+                find.Parameters.AddWithValue("$k", key);
+                using var r = find.ExecuteReader();
+                while (r.Read())
+                    keys.Add(r.GetString(0));
+            }
+
+            using var del = c.CreateCommand();
+            del.Transaction = tx;
+            del.CommandText = "DELETE FROM user_category_edits WHERE category_key = $k; DELETE FROM categories WHERE key = $k AND is_builtin = 0;";
+            var p = del.Parameters.Add("$k", SqliteType.Text);
+            foreach (var k in keys)
+            {
+                p.Value = k;
+                del.ExecuteNonQuery();
+            }
+
+            tx.Commit();
+            return keys.Count;
+        }, ct);
+
     public Task<IReadOnlyDictionary<ModId, string>> GetAnalysisFingerprintsAsync(CancellationToken ct = default)
         => Task.Run<IReadOnlyDictionary<ModId, string>>(() =>
         {

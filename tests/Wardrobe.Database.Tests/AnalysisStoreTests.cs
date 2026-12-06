@@ -39,6 +39,30 @@ public sealed class AnalysisStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task User_categories_are_added_kept_by_sync_and_deleted_with_their_children_and_assignments()
+    {
+        var (db, store) = Create();
+        using var _ = db;
+        await store.SyncCategoriesAsync(Taxonomy.BuiltIn, Ct);
+        await store.ApplyFullScanAsync([Indexed("a")], 0, DateTimeOffset.Now, Ct);
+        await store.AddUserCategoryAsync(new CategoryDefinition("clothing/tops/u-hoodies", "Hoodies", "clothing/tops", 900), Ct);
+        await store.AddUserCategoryAsync(new CategoryDefinition("clothing/tops/u-hoodies/u-zip", "Zip hoodies", "clothing/tops/u-hoodies", 901), Ct);
+        var edits = new SqliteUserEditStore(db);
+        await edits.SetCategoryEditAsync(new ModId("a"), "clothing/tops/u-zip-placeholder", true, Ct);
+        await edits.SetCategoryEditAsync(new ModId("a"), "clothing/tops/u-hoodies/u-zip", true, Ct);
+        await store.SyncCategoriesAsync(Taxonomy.BuiltIn, Ct);
+        Assert.Equal(Taxonomy.BuiltIn.Count + 2, (await store.GetCategoriesAsync(Ct)).Count);
+
+        Assert.Equal(0, await store.DeleteUserCategoryAsync("clothing/tops", Ct)); // built-in: never deleted
+        Assert.Equal(2, await store.DeleteUserCategoryAsync("clothing/tops/u-hoodies", Ct));
+
+        var all = await store.GetCategoriesAsync(Ct);
+        Assert.Equal(Taxonomy.BuiltIn.Count, all.Count);
+        var left = (await edits.GetUserEditsAsync(Ct))[new ModId("a")].Categories.Select(e => e.CategoryKey).ToList();
+        Assert.Equal(["clothing/tops/u-zip-placeholder"], left);
+    }
+
+    [Fact]
     public async Task Categories_sync_is_idempotent_and_keeps_user_categories()
     {
         var (db, store) = Create();

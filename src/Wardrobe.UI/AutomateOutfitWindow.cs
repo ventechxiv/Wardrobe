@@ -61,7 +61,7 @@ public sealed class AutomateOutfitWindow : Window
         this.pictures = pictures;
         this.textures = textures;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(520, 420), MaximumSize = new Vector2(3000, 3000) };
-        Size = new Vector2(640, 640);
+        Size = new Vector2(720, 820);
         SizeCondition = ImGuiCond.FirstUseEver;
     }
 
@@ -210,16 +210,19 @@ public sealed class AutomateOutfitWindow : Window
     {
         var scale = ImGuiHelpers.GlobalScale;
         var icon = new Vector2(24 * scale);
-        var chipWidth = 78 * scale;
+        var chipWidth = 70 * scale;
         var gap = ImGui.GetStyle().ItemSpacing.X;
         var others = automation.Rules.Where(r => r.Id != ruleId && r.ProfileId == scope && r.Enabled)
             .SelectMany(r => r.JobIds.Select(j => (j, r.OutfitId))).GroupBy(x => x.j).ToDictionary(g => g.Key, g => g.First().OutfitId);
 
+        // Group name and "Select all" sit in a column to the left of the chips, so every group (combat jobs, limited jobs, crafters,
+        // gatherers and base classes without a job stone) fits in the box without scrolling at the usual window size.
+        var labelWidth = 150 * scale;
         foreach (var group in catalog.Jobs.GroupBy(j => j.Group).OrderBy(g => g.Key))
         {
             ImGui.PushID((int)group.Key);
+            ImGui.BeginGroup();
             ImGui.TextColored(Dim, Jobs.GroupName(group.Key));
-            ImGui.SameLine();
             var ids = group.Select(j => j.Id).ToList();
             var all = ids.All(chosen.Contains);
             if (ImGui.SmallButton(all ? "Clear" : "Select all"))
@@ -231,6 +234,10 @@ public sealed class AutomateOutfitWindow : Window
                 RefreshOverlap();
             }
 
+            ImGui.EndGroup();
+            ImGui.SameLine(labelWidth);
+
+            ImGui.BeginGroup();
             var avail = ImGui.GetContentRegionAvail().X;
             var perRow = Math.Max(1, (int)((avail + gap) / (chipWidth + gap)));
             var n = 0;
@@ -241,8 +248,9 @@ public sealed class AutomateOutfitWindow : Window
                 DrawChip(job, icon, chipWidth, others.TryGetValue(job.Id, out var other) ? other : null);
             }
 
+            ImGui.EndGroup();
             ImGui.PopID();
-            ImGui.Spacing();
+            ImGui.Separator();
         }
     }
 

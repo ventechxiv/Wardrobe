@@ -12,7 +12,8 @@ namespace Wardrobe.UI;
 /// The All Mods tab's navigation: a compact sidebar (Library, nine categories, Management) with sub-categories as filter buttons
 /// above the gallery, or an optional collapsible tree; breadcrumb, pins, hide-empty, resizable width. Counts are unique mods,
 /// cached and rebuilt only when mods, classification, the search or import dates change. Preferences are saved in Wardrobe's
-/// settings table. Navigation only groups the stored categories; it never changes them.
+/// settings table. Navigation groups the stored categories; the only change it makes is creating or deleting the user's own categories
+/// ("New category" below the list and on a category's right-click menu).
 /// </summary>
 public sealed class LibraryNavigator
 {
@@ -23,6 +24,15 @@ public sealed class LibraryNavigator
     private readonly ModLibraryService library;
     private readonly IModEngine engine;
     private readonly ISettingsStore settings;
+    private readonly CustomCategories custom;
+
+    private string newName = string.Empty;
+    private string? newParent;
+    private bool openNew;
+    private volatile bool closeNew;
+    private string? deleteKey;
+    private bool openDelete;
+    private Task? categoryTask;
 
     private NavigationPreferences prefs = new();
     private Task? loadingPrefs;
@@ -42,8 +52,9 @@ public sealed class LibraryNavigator
 
     private bool resizing;
 
-    public LibraryNavigator(CategoryIndex categories, ModLibraryService library, IModEngine engine, ISettingsStore settings)
+    public LibraryNavigator(CategoryIndex categories, ModLibraryService library, IModEngine engine, ISettingsStore settings, CustomCategories custom)
     {
+        this.custom = custom;
         this.categories = categories;
         this.library = library;
         this.engine = engine;
@@ -129,6 +140,8 @@ public sealed class LibraryNavigator
                     Row(p, 0, null);
             }
 
+            DrawNewCategoryButton();
+
             Section("Management");
             if (prefs.Layout == NavLayout.Tree)
                 TreeRow(nav.Management);
@@ -136,6 +149,7 @@ public sealed class LibraryNavigator
                 Row(nav.Management, 0, null);
         }
 
+        DrawCategoryPopups();
         ImGui.EndChild();
         ImGui.PopStyleVar();
         DrawSplitter(height);
@@ -210,7 +224,7 @@ public sealed class LibraryNavigator
     }
 
     private bool Hidden(NavNode n)
-        => prefs.HideEmpty && Count(n) == 0 && !Selected.Path.Contains(n) && n.Root.Id is not (LibraryNavigation.All or LibraryNavigation.Review);
+        => prefs.HideEmpty && Count(n) == 0 && !(n.CategoryKey is { } own && CustomCategories.IsUserMade(own)) && !Selected.Path.Contains(n) && n.Root.Id is not (LibraryNavigation.All or LibraryNavigation.Review);
 
     /// <returns>True when the expand chevron was clicked.</returns>
     private bool Row(NavNode node, int depth, bool? expanded, bool pinnedRow = false)
@@ -274,7 +288,136 @@ public sealed class LibraryNavigator
         var pinned = prefs.Pinned.Contains(node.Id);
         if (ImGui.MenuItem(pinned ? "Unpin" : "Pin to the top"))
             Save(prefs with { Pinned = pinned ? prefs.Pinned.Where(p => p != node.Id).ToList() : [.. prefs.Pinned, node.Id] });
+        if (node.CategoryKey is { } key)
+        {
+            ImGui.Separator();
+            if (ImGui.MenuItem($"New category inside \"{node.Name}\"…"))
+                StartNew(key);
+            if (CustomCategories.IsUserMade(key) && ImGui.MenuItem("Delete this category…"))
+            {
+                deleteKey = key;
+                openDelete = true;
+            }
+        }
+
         ImGui.EndPopup();
+    }
+
+    private void StartNew(string? parentKey)
+    {
+        newParent = parentKey;
+        closeNew = false;
+        newName = string.Empty;
+        openNew = true;
+    }
+
+    private void DrawNewCategoryButton()
+    {
+        ImGui.Spacing();
+        ImGui.PushStyleColor(ImGuiCol.Text, Dim);
+        if (ImGui.Selectable("+ New category##navnewcat"))
+            StartNew(null);
+        ImGui.PopStyleColor();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Make a category of your own. To make one inside another category, right-click that category.\n"
+                             + "Put mods in it with Edit categories on the mod.");
+    }
+
+    private void DrawCategoryPopups()
+    {
+        const string NewId = "New category##wardrobenewcat";
+        const string DeleteId = "Delete category##wardrobedelcat";
+        if (openNew)
+        {
+            ImGui.OpenPopup(NewId);
+            openNew = false;
+        }
+
+        if (openDelete)
+        {
+            ImGui.OpenPopup(DeleteId);
+            openDelete = false;
+        }
+
+        var busy = categoryTask is { IsCompleted: false };
+        var open = true;
+        if (ImGui.BeginPopupModal(NewId, ref open, ImGuiWindowFlags.AlwaysAutoResize))
+        {
+            ImGui.TextUnformatted(newParent is null ? "A new top-level category" : $"Inside: {categories.NameOf(newParent)}");
+            if (ImGui.IsWindowAppearing())
+                ImGui.SetKeyboardFocusHere();
+            ImGui.SetNextItemWidth(260 * ImGuiHelpers.GlobalScale);
+            var submit = ImGui.InputTextWithHint("##newcatname", "Category name", ref newName, CustomCategories.MaxNameLength,
+                ImGuiInputTextFlags.EnterReturnsTrue);
+            var problem = newName.Length == 0 ? null : CustomCategories.Problem(newName, newParent, categories.Categories);
+            if (problem is not null)
+                ImGui.TextColored(Warn, problem);
+            else if (custom.LastError is { } err && !busy)
+                ImGui.TextColored(Warn, err);
+            ImGui.TextColored(Dim, "Kept in Wardrobe only; Penumbra is not changed.");
+
+            var canCreate = !busy && newName.Trim().Length > 0 && problem is null;
+            if (!canCreate)
+                ImGui.BeginDisabled();
+            if (ImGui.Button("Create") || (submit && canCreate))
+            {
+                var parent = newParent;
+                categoryTask = CreateAsync(newName, parent);
+            }
+
+            if (!canCreate)
+                ImGui.EndDisabled();
+            ImGui.SameLine();
+            if (ImGui.Button("Cancel"))
+                ImGui.CloseCurrentPopup();
+            if (closeNew)
+            {
+                closeNew = false;
+                ImGui.CloseCurrentPopup();
+            }
+            ImGui.EndPopup();
+        }
+
+        open = true;
+        if (ImGui.BeginPopupModal(DeleteId, ref open, ImGuiWindowFlags.AlwaysAutoResize))
+        {
+            var key = deleteKey ?? string.Empty;
+            var below = categories.Categories.Count(c => c.Key.StartsWith(key + "/", StringComparison.Ordinal));
+            ImGui.TextUnformatted($"Delete \"{categories.NameOf(key)}\"{(below > 0 ? $" and the {below} categories inside it" : string.Empty)}?");
+            ImGui.TextColored(Dim, "Mods in it stay in your library and keep their other categories.");
+            if (busy)
+                ImGui.BeginDisabled();
+            if (ImGui.Button("Delete"))
+            {
+                categoryTask = custom.DeleteAsync(key);
+                if (Selected.CategoryKey is { } sel && (sel == key || sel.StartsWith(key + "/", StringComparison.Ordinal)))
+                    Select(null);
+                ImGui.CloseCurrentPopup();
+            }
+
+            if (busy)
+                ImGui.EndDisabled();
+            ImGui.SameLine();
+            if (ImGui.Button("Cancel"))
+                ImGui.CloseCurrentPopup();
+            ImGui.EndPopup();
+        }
+    }
+
+    /// <summary>Creates the category, opens its parent in the tree, and clears the name and closes the dialog.</summary>
+    private async Task CreateAsync(string name, string? parent)
+    {
+        if (await custom.CreateAsync(name, parent).ConfigureAwait(false) is null)
+            return;
+        newName = string.Empty;
+        closeNew = true;
+        if (parent is not null && nav.AllNodes.FirstOrDefault(n => n.CategoryKey == parent) is { } node)
+        {
+            var expanded = prefs.Expanded.ToList();
+            foreach (var p in node.Path.Where(p => !expanded.Contains(p.Id)))
+                expanded.Add(p.Id);
+            Save(prefs with { Expanded = expanded });
+        }
     }
 
     private void DrawSplitter(float height)

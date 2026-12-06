@@ -56,6 +56,15 @@ public interface ILibraryStore
 
     Task<IReadOnlyList<CategoryDefinition>> GetCategoriesAsync(CancellationToken ct = default);
 
+    /// <summary>Adds a category the user made (is_builtin = 0). Fails if the key exists.</summary>
+    Task AddUserCategoryAsync(CategoryDefinition category, CancellationToken ct = default);
+
+    /// <summary>
+    /// Deletes a user-made category, the user-made categories below it and every mod assignment to them. Built-in categories are never
+    /// deleted. Returns the number of categories removed.
+    /// </summary>
+    Task<int> DeleteUserCategoryAsync(string key, CancellationToken ct = default);
+
     /// <summary>Fingerprint of the last stored analysis per mod (absent = never analysed).</summary>
     Task<IReadOnlyDictionary<ModId, string>> GetAnalysisFingerprintsAsync(CancellationToken ct = default);
 

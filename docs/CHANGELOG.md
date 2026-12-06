@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.12.0 — 2026-12-06
+- **Make your own library categories.** "+ New category" under the category list makes a top-level one; right-click a category for "New category inside …". Put mods in it with Edit categories on the mod. Your categories are kept in Wardrobe (Penumbra is not changed), survive rescans, stay visible while empty, and can be deleted from their right-click menu (their mods stay in the library).
+- **Automation job picker shows every class and job.** Crafters, gatherers, limited jobs and the base classes without a job stone (Gladiator, Arcanist, Rogue…) were in the list but below the fold. Group names now sit beside their jobs and the window opens taller, so all groups fit without scrolling.
+
 ## 0.1.11.0 — 2026-12-05
 - **What's new window.** After Wardrobe updates, a window shows what changed since the version you used last (once per update). Open it any time with `/wardrobe changelog`, which lists every version.
 - Save Outfit has an "Add new category" box under the Category dropdown: type a name and press Add category (or Enter) to put the outfit in a category of your own. It joins the dropdown for other outfits once the outfit is saved.

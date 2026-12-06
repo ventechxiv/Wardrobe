@@ -69,6 +69,7 @@ public sealed class Plugin : IDalamudPlugin
             .AddSingleton<IUserEditStore, SqliteUserEditStore>()
             .AddSingleton(sp => new CategoryIndex(sp.GetRequiredService<ILibraryStore>(), sp.GetRequiredService<LibrarySyncService>(), sp.GetRequiredService<IUserEditStore>()))
             .AddSingleton<ModCorrections>()
+            .AddSingleton<CustomCategories>()
             .AddSingleton<ILibraryReportStore, SqliteReportStore>()
             .AddSingleton<LibraryReportService>()
             .AddSingleton<SqliteImportStore>()

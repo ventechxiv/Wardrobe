@@ -1,5 +1,18 @@
 # Progress
 
+## 2026-12-06 — Custom library categories; automation job picker layout
+
+### Done
+- Custom categories: `ILibraryStore.AddUserCategoryAsync` / `DeleteUserCategoryAsync` (rows with `is_builtin = 0`; delete removes user-made
+  descendants and their `user_category_edits`, never built-in rows). `Core/Library/CustomCategories` validates names (unique among
+  siblings, max 60) and makes path keys with a `u-` prefix (`clothing/tops/u-hoodies`); `Taxonomy.SelfAndAncestors` falls back to the key
+  path for keys not in the built-in list, so counts and filters include them. `NavNode.CategoryKey` marks entries backed by one category.
+  Sidebar: "+ New category" below Categories, right-click "New category inside …" and "Delete this category…" (user-made only); empty
+  user-made categories are not hidden by "hide empty". 4 new tests.
+- Automation job picker: checked the ClassJob sheet with Lumina (base classes, DoH, DoL and limited jobs are all classified and listed);
+  they were below the fold of the job box. Group labels moved to a left column, chips 70 px, default window 720×820.
+  Build clean; tests pass. Neither checked in game.
+
 ## 2026-12-05 — In-game changelog ("What's new")
 
 ### Done

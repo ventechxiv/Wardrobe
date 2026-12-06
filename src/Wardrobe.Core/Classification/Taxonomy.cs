@@ -18,12 +18,18 @@ public static class Taxonomy
 
     public static string NameOf(string key) => ByKey.TryGetValue(key, out var c) ? c.Name : key;
 
-    /// <summary>The key and all its ancestors, most specific first.</summary>
+    /// <summary>
+    /// The key and all its ancestors, most specific first. Categories the user made are not in the built-in list; their keys are paths
+    /// under their parent ("clothing/tops/u-crop-hoodies"), so their parent is the key up to the last '/'.
+    /// </summary>
     public static IEnumerable<string> SelfAndAncestors(string key)
     {
-        for (var k = key; k is not null; k = ByKey.GetValueOrDefault(k)?.ParentKey)
+        for (var k = key; k is not null; k = ByKey.TryGetValue(k, out var def) ? def.ParentKey : PathParent(k))
             yield return k;
     }
+
+    private static string? PathParent(string key)
+        => key.LastIndexOf('/') is var i and > 0 ? key[..i] : null;
 
     private static List<CategoryDefinition> Build()
     {

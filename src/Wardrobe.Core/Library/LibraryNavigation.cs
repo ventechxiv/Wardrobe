@@ -32,6 +32,9 @@ public sealed class NavNode
     public List<NavNode> Children { get; } = [];
     public HashSet<string> Keys { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>The stored category this entry stands for (null for views and groups such as "Face & Makeup"); new categories go under it.</summary>
+    public string? CategoryKey { get; internal set; }
+
     /// <summary>The primary entry this node belongs to (itself for primaries).</summary>
     public NavNode Root => Parent?.Root ?? this;
 
@@ -114,6 +117,7 @@ public sealed class LibraryNavigation
                 return null;
             var n = Node(key, name ?? def.Name, icon, parent);
             n.Keys.Add(key);
+            n.CategoryKey = key;
             foreach (var child in Ordered(byParent[key], order))
                 FromCategory(child.Key, n, icon);
             return n;
@@ -160,6 +164,7 @@ public sealed class LibraryNavigation
             if (rootKey is not null && defs.ContainsKey(rootKey))
             {
                 p.Keys.Add(rootKey);
+                p.CategoryKey = rootKey;
                 placed.Add(rootKey);
             }
 
