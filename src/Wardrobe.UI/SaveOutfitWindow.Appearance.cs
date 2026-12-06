@@ -367,6 +367,9 @@ public sealed partial class SaveOutfitWindow
                 {
                     mods.Add(r.Id);
                     var guess = AppearanceClassifier.FromName(r.Name);
+                    // Idle, pose and emote mods filed under Animations in the library go to "Animations & poses".
+                    if (guess == AppearanceCategory.None && categories.PrimaryFor(r.Id).Any(c => c.CategoryKey == "animations" || c.CategoryKey.StartsWith("animations/", StringComparison.Ordinal)))
+                        guess = AppearanceCategory.Animations;
                     appearance[r.Id] = found.TryGetValue(r.Id, out var x)
                         ? x.ToAppearance() with { Evidence = ModEvidence.Manual }
                         : new ModAppearance(guess == AppearanceCategory.None ? AppearanceCategory.Other : guess, ModEvidence.Manual, 0, []);
@@ -606,7 +609,7 @@ public sealed partial class SaveOutfitWindow
         AppearanceCategory.RacialFeatures => "Ears, tails, horns and other racial features.",
         AppearanceCategory.NailsTeeth => "Nail and teeth mods.",
         AppearanceCategory.Dependencies => "Shared files the captured mods need (frameworks, common textures). Kept on, never switched off for other looks.",
-        AppearanceCategory.Animations => "Animations and poses. Off by default: they are usually not part of a look.",
+        AppearanceCategory.Animations => "Idle, pose and emote mods. Tick this to pair the idle mods you have on with the outfit; off by default.",
         AppearanceCategory.Audio => "Sounds and voices. Off by default.",
         AppearanceCategory.Other => "Effects, UI and anything else on the character.",
         AppearanceCategory.AdvancedDyes => "Glamourer's advanced dyes.",

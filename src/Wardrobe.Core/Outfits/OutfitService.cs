@@ -147,10 +147,10 @@ public static class OutfitPlanner
             return new OutfitPlan(outfit, collection, changes, missing);
         }
 
-        // A complete appearance snapshot replaces the hair, body, face… mods it captured, not only clothing. Which other mods compete is
+        // A complete appearance snapshot replaces the hair, body, face… mods it captured (and idle/pose mods when animations were captured), not only clothing. Which other mods compete is
         // decided by their files: a mod that changes the same files as the outfit in a captured part is offered to be switched off; a mod
         // changing other files (another hairstyle, a framework the outfit's clothing relies on) is left alone.
-        var complete = outfit.Snapshot?.Categories & AppearanceCategory.Physical;
+        var complete = outfit.Snapshot?.Categories & (AppearanceCategory.Physical | AppearanceCategory.Animations);
         var bodyCaptured = complete is { } cc && (cc & (AppearanceCategory.Body | AppearanceCategory.Skin)) != 0;
 
         // Files the outfit needs. Body/skin and other shared files many mods rely on don't make a mod "conflict" with the outfit, unless

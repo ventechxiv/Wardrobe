@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.13.0 — 2026-12-06
+- **Idle mods can be paired with an outfit.** In Save Outfit, tick "Animations & poses" and the idle, pose and emote mods you have on are listed with the look (before, they were never found because animation files don't show among your character's loaded files). Mods filed under Animations that you add by hand go in the same group. Wearing an outfit saved with animations offers to switch off other enabled animation mods that change the same files.
+
 ## 0.1.12.0 — 2026-12-06
 - **Make your own library categories.** "+ New category" under the category list makes a top-level one; right-click a category for "New category inside …". Put mods in it with Edit categories on the mod. Your categories are kept in Wardrobe (Penumbra is not changed), survive rescans, stay visible while empty, and can be deleted from their right-click menu (their mods stay in the library).
 - **Automation job picker shows every class and job.** Crafters, gatherers, limited jobs and the base classes without a job stone (Gladiator, Arcanist, Rogue…) were in the list but below the fold. Group names now sit beside their jobs and the window opens taller, so all groups fit without scrolling.

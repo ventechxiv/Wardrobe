@@ -148,6 +148,32 @@ public sealed class AppearanceCaptureTests
         Assert.DoesNotContain(plan.Changes, c => c.Name == "RivalHair");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Idle_mods_pair_with_an_outfit_when_animations_are_captured(bool animationsCaptured)
+    {
+        const string idle = "chara/human/c1801/animation/a0001/bt_common/resident/idle.pap";
+        Assert.Equal(AppearanceCategory.Animations, AppearanceClassifier.Classify(idle));
+        ModRow Row(string id, bool on) => new(new ModId(id), id, on, 0, false, true);
+        var rows = new[] { Row("OutfitTop", true), Row("OutfitIdle", false), Row("RivalIdle", true) };
+        var paths = new Dictionary<ModId, HashSet<string>>
+        {
+            [new ModId("OutfitTop")] = [TopFile], [new ModId("OutfitIdle")] = [idle], [new ModId("RivalIdle")] = [idle],
+        };
+        var parts = AppearanceCategory.CompleteAppearance | (animationsCaptured ? AppearanceCategory.Animations : AppearanceCategory.None);
+        var outfit = new Outfit(1, "Look",
+            [new OutfitMod(new ModId("OutfitTop"), "OutfitTop", new Dictionary<string, IReadOnlyList<string>>()),
+             new OutfitMod(new ModId("OutfitIdle"), "OutfitIdle", new Dictionary<string, IReadOnlyList<string>>())],
+            OutfitPlanner.DefaultScope, null, null, null, DateTimeOffset.Now, DateTimeOffset.Now,
+            Snapshot: new OutfitSnapshot(CaptureMode.CompleteOutfit, LookParts.EnabledMods, null, [], "Self", parts));
+
+        var plan = OutfitPlanner.Plan(outfit, Coll, rows, new Dictionary<ModId, ModSettings>(), _ => ["animations/idles"], paths);
+
+        Assert.Contains(plan.Changes, c => c.Name == "OutfitIdle" && c.Kind == ChangeKind.Enable);
+        Assert.Equal(animationsCaptured, plan.Changes.Any(c => c.Name == "RivalIdle" && c.Kind == ChangeKind.Disable));
+    }
+
     // ───────────── Customize+ / Simple Heels ─────────────
 
     private sealed class FakeBody : IBodyScaleBridge

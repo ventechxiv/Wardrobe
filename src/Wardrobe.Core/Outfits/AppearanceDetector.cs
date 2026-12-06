@@ -157,6 +157,13 @@ public sealed class AppearanceDetector(IModEngine engine, ModLibraryService libr
                 result.Add(new DetectedMod(mod, names[mod], scaling, ModEvidence.Inferred, 0, [], false,
                     "Changes racial scaling (body proportions) through metadata, which does not show as files."));
             }
+            else if (paths?.Where(p => AppearanceClassifier.Classify(p) == AppearanceCategory.Animations).ToHashSet(StringComparer.Ordinal) is { Count: > 0 } anims)
+            {
+                // Animation files (idles, poses, emotes) are not among the character's loaded model/texture files, so an enabled animation
+                // mod never shows as verified. Offered under "Animations & poses", which is off unless ticked.
+                result.Add(new DetectedMod(mod, names[mod], AppearanceCategory.Animations, ModEvidence.Inferred, 0, Sample(anims), false,
+                    $"Enabled and changes {anims.Count} animation file(s) (idles, poses or emotes). Animations are not listed among your character's loaded files."));
+            }
         }
 
         return new AppearanceDetection(Order(result), true, loadedCount, unattributed.Count, null);

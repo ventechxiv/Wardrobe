@@ -1,5 +1,19 @@
 # Progress
 
+## 2026-12-06 — Idle mods in outfits
+
+### Done
+- `AppearanceDetector.FromCharacter`: enabled mods that own no loaded file but whose active paths include animation files are added as
+  Inferred with `AppearanceCategory.Animations` (Penumbra's character resource list has no .pap/.tmb files, so idle mods were never found).
+  They are only picked when "Animations & poses" is ticked (off in every preset except Select All).
+- Save Outfit, add by hand: a mod whose primary library category is under `animations` is grouped as Animations when its name gives no hint.
+- `OutfitPlanner.Plan`: a snapshot that captured Animations treats them like the physical parts, so other enabled mods changing the same
+  animation files are offered to be switched off. 1 new test (2 cases). Detector change has no unit test (needs Smart Priority's stored
+  contents); build clean, 491 passed / 5 skipped.
+
+### Not verified yet (needs the game)
+- [ ] An enabled idle mod appears under "Animations & poses" in Save Outfit and is switched on when the outfit is worn.
+
 ## 2026-12-06 — Custom library categories; automation job picker layout
 
 ### Done
