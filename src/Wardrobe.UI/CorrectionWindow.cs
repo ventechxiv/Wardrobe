@@ -99,6 +99,18 @@ public sealed class CorrectionWindow : Window
         if (all.Count == 0)
             ImGui.TextColored(Dim, "    none");
 
+        // Long tag lists scroll inside their own box so the categories below stay on screen:
+        // at most 8 rows or a third of the remaining height, whichever is larger.
+        var row = ImGui.GetFrameHeightWithSpacing();
+        var maxHeight = MathF.Max(row * 8, ImGui.GetContentRegionAvail().Y / 3);
+        var listHeight = MathF.Min(all.Count * row + ImGui.GetStyle().WindowPadding.Y * 2, maxHeight);
+        var scrolling = all.Count > 0 && ImGui.BeginChild("##taglist", new Vector2(0, listHeight), true);
+        if (all.Count > 0 && !scrolling)
+        {
+            ImGui.EndChild();
+            all.Clear();
+        }
+
         foreach (var tag in all)
         {
             var isAuto = auto.Any(t => t.Tag == tag);
@@ -114,6 +126,9 @@ public sealed class CorrectionWindow : Window
             else
                 ImGui.TextColored(User, "(hidden by you)");
         }
+
+        if (scrolling)
+            ImGui.EndChild();
 
         ImGui.SetNextItemWidth(200);
         var submit = ImGui.InputTextWithHint("##newtag", "new tag, e.g. favourite", ref newTag, 64, ImGuiInputTextFlags.EnterReturnsTrue);

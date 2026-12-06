@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-05 — Scrolling tags list in the correction window
+
+### Done
+- `CorrectionWindow.DrawTags` draws the tag rows inside a bordered child (`##taglist`) sized to the rows, capped at the larger of 8 rows
+  or a third of the remaining height; the new-tag box stays below it. Build clean; tests pass. Not checked in game.
+
 ## 2026-12-05 — Customize+ restore by template switching (no lock)
 
 ### Done

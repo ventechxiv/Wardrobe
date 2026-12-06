@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.10.0 — 2026-12-05
+- The tags list in "Edit categories & tags" now scrolls in its own box when a mod has many tags, so the categories below stay on screen.
+
 ## 0.1.9.0 — 2026-12-05
 - **Customize+ stays editable.** Wearing an outfit now ticks the templates that were ticked when you saved it, in your own Customize+ profile (and unticks the ones that were unticked), instead of setting a temporary profile. Customize+ no longer shows your character as locked by another plugin, so you can keep editing the profile and its templates; your edits show the next time you wear the outfit. Undo puts the previous ticks back. Only if the saved profile or one of its ticked templates was deleted does Wardrobe fall back to the saved copy as a temporary profile, and it says so. Templates added to the profile after saving are left as they are. If the profile is not the one applied to your character (turned off, or another profile has priority), Wardrobe warns you instead of switching profiles.
 
