@@ -11,6 +11,7 @@
       <Platform Project="x64" />
     </Project>
     <Project Path="src/Wardrobe.Plugin/Wardrobe.Plugin.csproj" />
+    <Project Path="src/Wardrobe.Segmentation/Wardrobe.Segmentation.csproj" />
     <Project Path="src/Wardrobe.UI/Wardrobe.UI.csproj" />
   </Folder>
   <Folder Name="/tests/">

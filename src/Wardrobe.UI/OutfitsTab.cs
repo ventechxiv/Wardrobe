@@ -14,6 +14,7 @@ using Wardrobe.Contracts.Automation;
 using Wardrobe.Core.Automation;
 using Wardrobe.Core.Outfits;
 using Wardrobe.Core.Profiles;
+using Wardrobe.Core.Studio;
 
 namespace Wardrobe.UI;
 
@@ -23,10 +24,11 @@ namespace Wardrobe.UI;
 /// Glamourer designs in the Import Glamourer Designs window. Wear This applies at once unless something needs the user's
 /// attention (missing mods, profile/body warnings, a snapshot that switches mods off, Glamourer missing); Undo reverts the last one.
 /// </summary>
-public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer, ProfileService profiles, SaveOutfitWindow saveWindow,
+public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer, ProfileService profiles, SaveOutfitWindow saveWindow,
     ImportDesignsWindow importWindow, OutfitImages images, ITextureProvider textures, ISettingsStore settings, AutomationService automation,
     AutomateOutfitWindow automateWindow, AutomationWindow automationWindow, IJobCatalog jobCatalog,
-    ScreenshotEditorWindow screenshotEditor, ScreenshotTaker screenshots, PenumbraLinks penumbra)
+    ScreenshotEditorWindow screenshotEditor, ScreenshotTaker screenshots, PenumbraLinks penumbra, StudioService studio, StudioWindow studioWindow,
+    OutfitFamilies families, ManageVariantsWindow variantsWindow, OutfitDeleter deleter)
 {
     private static readonly Vector4 Bolt = new(1f, 0.85f, 0.35f, 1f);
 
@@ -49,7 +51,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
     private static readonly Vector4 WearHover = new(0.29f, 0.55f, 0.38f, 1f);
 
     /// <summary>Remembered between sessions (settings key <see cref="SettingsKey"/>). Card width in unscaled pixels.</summary>
-    private sealed record Prefs(float CardWidth = 240f, bool Fill = false, bool ListView = false, OutfitSort Sort = OutfitSort.Name);
+    private sealed record Prefs(float CardWidth = 240f, bool Fill = false, bool ListView = false, OutfitSort Sort = OutfitSort.Name, bool Expanded = false);
 
     private Prefs prefs = new();
     private Task? prefsLoad;
@@ -71,6 +73,11 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
     private bool loaded;
     private bool pillHovered;
     private Action? openEditor; // set by an import task, run on the next frame
+    private Task? studioLoad;
+    private Task? familiesLoad;
+    private Outfit? variantAnchor; // "Add Variant from Current Look": the outfit whose family the next saved outfit joins
+    private long? pendingDeleteFamily; // Delete on a family card: asks whether to delete the shown variant or the whole family
+    private float studioReference; // tallest character (fraction of its picture) among the cards shown, for Preserve Relative scaling
 
     private IReadOnlySet<long> applied = new HashSet<long>();
     private Task<IReadOnlySet<long>>? appliedCheck;
@@ -83,7 +90,15 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
 
     public void Draw()
     {
-        saveWindow.Saved ??= _ => { Say("Outfit saved", false); RecheckApplied(); };
+        saveWindow.Saved ??= id =>
+        {
+            Say("Outfit saved", false);
+            RecheckApplied();
+            if (Interlocked.Exchange(ref variantAnchor, null) is { } anchor && id != anchor.Id)
+                Run(families.AddAsync(anchor, [id]), $"Saved as a variant of \"{families.FamilyOf(anchor.Id)?.Name ?? anchor.Name}\"");
+        };
+        if (variantAnchor is not null && !saveWindow.IsOpen)
+            variantAnchor = null; // the new variant was not saved
         saveWindow.PreviewRequested ??= o => _ = Wear(o, preview: true);
         importWindow.Wear ??= o => _ = Wear(o, preview: false);
         importWindow.Imported ??= _ => RecheckApplied();
@@ -94,13 +109,17 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         }
 
         LoadPrefs();
+        studioLoad ??= Task.Run(() => studio.LoadAsync());
+        familiesLoad ??= Task.Run(() => families.LoadAsync());
         ScreenshotEditorWindow.GalleryFill = prefs.Fill;
         Interlocked.Exchange(ref openEditor, null)?.Invoke();
         DrawToolbar();
         ImGui.Separator();
         RefreshApplied();
 
-        var visible = OutfitGallery.Apply(outfits.VisibleOutfits(), new GalleryQuery(search, categoryFilter, favouritesOnly, prefs.Sort));
+        var visible = OutfitFamilies.Group(outfits.VisibleOutfits(), families.Loaded ? families.All : [],
+            new GalleryQuery(search, categoryFilter, favouritesOnly, prefs.Sort), !prefs.Expanded, applied);
+        studioReference = visible.Select(e => e.Shown.PictureEdit?.Character?.Height ?? 0f).DefaultIfEmpty(0f).Max();
         if (ImGui.BeginChild("##outfitgallery", new Vector2(0, ImGui.GetContentRegionAvail().Y), false))
         {
             if (visible.Count == 0)
@@ -115,6 +134,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         files.Draw();
         DrawApplyPopup();
         DrawDeletePopup();
+        DrawAddExistingPopup();
         DrawProfilePopup();
     }
 
@@ -192,6 +212,11 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         if (ImGui.Button("Import Glamourer Designs…"))
             importWindow.Open();
         ImGui.SameLine();
+        if (ImGui.Button("Studio"))
+            studioWindow.Open();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Wardrobe Studio: consistent framing and backgrounds for outfit cards, presets, and Standardize Portraits.");
+        ImGui.SameLine();
         DrawAutomationButton();
         if (outfits.LastApply is { } undo)
         {
@@ -243,6 +268,8 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         ImGui.SameLine();
         if (IconToggle(FontAwesomeIcon.List, prefs.ListView, "List view", null))
             SetPrefs(prefs with { ListView = true });
+        ImGui.SameLine();
+        DrawFamilyToggle();
         if (!prefs.ListView)
         {
             ImGui.SameLine();
@@ -354,7 +381,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
 
     // ───────────── Gallery ─────────────
 
-    private void DrawGallery(IReadOnlyList<Outfit> list)
+    private void DrawGallery(IReadOnlyList<GalleryEntry> list)
     {
         var scale = ImGuiHelpers.GlobalScale;
         var style = ImGui.GetStyle();
@@ -364,7 +391,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         var columns = GalleryLayout.Columns(avail, width, gap);
         var pad = 6f * scale;
         var imageHeight = MathF.Round(width * ImageRatio);
-        var cardHeight = imageHeight + pad + ImGui.GetTextLineHeight() + pad + ImGui.GetFrameHeight() * 2 + style.ItemSpacing.Y + pad;
+        var cardHeight = imageHeight + pad + ImGui.GetFrameHeight() + pad + ImGui.GetFrameHeight() * 2 + style.ItemSpacing.Y + pad;
         var busy = outfits.IsBusy || !outfits.CanApply;
 
         for (var start = 0; start < list.Count; start += columns)
@@ -382,8 +409,9 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         }
     }
 
-    private void DrawCard(Outfit o, Vector2 pos, float width, float imageHeight, float cardHeight, float pad, bool busy)
+    private void DrawCard(GalleryEntry entry, Vector2 pos, float width, float imageHeight, float cardHeight, float pad, bool busy)
     {
+        var o = entry.Shown;
         var scale = ImGuiHelpers.GlobalScale;
         var draw = ImGui.GetWindowDrawList();
         var isApplied = applied.Contains(o.Id);
@@ -399,7 +427,15 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         var imageSize = new Vector2(width, imageHeight);
         draw.AddRectFilled(imageMin, imageMin + imageSize, ImGui.GetColorU32(ImageBg), rounding, ImDrawFlags.RoundCornersTop);
         var tex = Picture(o);
-        if (tex is not null)
+        if (tex is not null && studio.Loaded && studio.Applies(o) && o.PictureEdit?.Character is { } character)
+        {
+            var (preset, _) = studio.Resolve(o.PictureEdit.Studio?.PresetId, entry.Category, o.ProfileId);
+            var bgImage = preset.Background is { Kind: StudioBackgroundKind.Image, ImageFile: { } bgFile } && images.PathOf(bgFile) is { } bgPath
+                ? textures.GetFromFile(bgPath).GetWrapOrDefault()
+                : null;
+            StudioPainter.Draw(draw, tex, character, imageMin, imageSize, preset, o.PictureEdit.Studio, studioReference, rounding, bgImage);
+        }
+        else if (tex is not null)
             DrawPicture(draw, tex, imageMin, imageSize, prefs.Fill, rounding);
         else
         {
@@ -421,12 +457,12 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         ImGui.PushFont(UiBuilder.IconFont);
         var starSize = ImGui.CalcTextSize(FontAwesomeIcon.Star.ToIconString());
         draw.AddRectFilled(imageMin + new Vector2(pad * 0.5f), imageMin + new Vector2(pad * 1.5f) + starSize, ImGui.GetColorU32(new Vector4(0, 0, 0, 0.45f)), rounding);
-        ImGui.TextColored(o.Favourite ? Star : new Vector4(1, 1, 1, 0.45f), FontAwesomeIcon.Star.ToIconString());
+        ImGui.TextColored(entry.Favourite ? Star : new Vector4(1, 1, 1, 0.45f), FontAwesomeIcon.Star.ToIconString());
         ImGui.PopFont();
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(o.Favourite ? "Favourite (click to remove)" : "Add to favourites");
+            ImGui.SetTooltip(entry.Favourite ? "Favourite (click to remove)" : "Add to favourites");
         if (ImGui.IsItemClicked())
-            Run(outfits.SetFavouriteAsync(o.Id, !o.Favourite), null);
+            Run(entry.Family is { } fam ? families.SetFavouriteAsync(fam.Id, !fam.Favourite) : outfits.SetFavouriteAsync(o.Id, !o.Favourite), null);
         pillHovered = false;
         var badgeTop = pad;
         if (automation.RulesFor(o.Id) is { Count: > 0 } rules)
@@ -441,17 +477,34 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
             draw.AddText(min + new Vector2(pad, pad * 0.3f), ImGui.GetColorU32(new Vector4(0.75f, 1f, 0.8f, 1f)), label);
         }
 
-        // Name, centred under the picture.
-        var name = Fit(o.Name, width - pad * 2);
+        // Name, centred under the picture; a family's card adds its compact variant dropdown: "Autumn Vibes [Outdoor ▼]".
         var nameY = imageMin.Y + imageHeight + pad;
-        ImGui.SetCursorScreenPos(new Vector2(pos.X + (width - ImGui.CalcTextSize(name).X) / 2, nameY));
-        ImGui.TextUnformatted(name);
-        if (name != o.Name && ImGui.IsItemHovered())
-            ImGui.SetTooltip(o.Name);
+        var textY = nameY + ImGui.GetStyle().FramePadding.Y;
+        if (entry.HasVariants)
+        {
+            var label = ManageVariantsWindow.Label(entry.Family!, o);
+            var comboW = MathF.Min((width - pad * 2) * 0.55f, ImGui.CalcTextSize(label).X + ImGui.GetFrameHeight() + ImGui.GetStyle().FramePadding.X * 2);
+            var familyName = Fit(entry.Name, width - pad * 2 - comboW - ImGui.GetStyle().ItemSpacing.X);
+            var total = ImGui.CalcTextSize(familyName).X + ImGui.GetStyle().ItemSpacing.X + comboW;
+            ImGui.SetCursorScreenPos(new Vector2(pos.X + (width - total) / 2, textY));
+            ImGui.TextUnformatted(familyName);
+            if (familyName != entry.Name && ImGui.IsItemHovered())
+                ImGui.SetTooltip(entry.Name);
+            ImGui.SetCursorScreenPos(new Vector2(pos.X + (width - total) / 2 + ImGui.CalcTextSize(familyName).X + ImGui.GetStyle().ItemSpacing.X, nameY));
+            DrawVariantCombo(entry, comboW);
+        }
+        else
+        {
+            var name = Fit(entry.Name, width - pad * 2);
+            ImGui.SetCursorScreenPos(new Vector2(pos.X + (width - ImGui.CalcTextSize(name).X) / 2, textY));
+            ImGui.TextUnformatted(name);
+            if (name != entry.Name && ImGui.IsItemHovered())
+                ImGui.SetTooltip(entry.Name);
+        }
 
-        // Actions: Wear This (main), then Edit and Delete.
+        // Actions: Wear This (main), then Edit and Delete — for the variant shown.
         var inner = width - pad * 2;
-        ImGui.SetCursorScreenPos(new Vector2(pos.X + pad, nameY + ImGui.GetTextLineHeight() + pad));
+        ImGui.SetCursorScreenPos(new Vector2(pos.X + pad, nameY + ImGui.GetFrameHeight() + pad));
         var wearingThis = wearing == o.Id;
         if (busy)
             ImGui.BeginDisabled();
@@ -471,7 +524,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
             saveWindow.Open(o);
         ImGui.SameLine();
         if (ImGui.Button("Delete", new Vector2(half, 0)))
-            pendingDelete = o.Id;
+            RequestDelete(entry);
 
         // Hover on the picture (not on a button or the star): a short summary; details are in Edit.
         if (!pillHovered && !ImGui.IsAnyItemHovered() && ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(imageMin, imageMin + imageSize))
@@ -480,7 +533,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         // Right-click on the picture: screenshot actions.
         if (ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(imageMin, imageMin + imageSize) && ImGui.IsMouseClicked(ImGuiMouseButton.Right))
             ImGui.OpenPopup("picturemenu");
-        DrawPictureMenu(o);
+        DrawPictureMenu(entry);
 
         ImGui.PopID();
     }
@@ -610,14 +663,15 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
 
     // ───────────── List view (optional) ─────────────
 
-    private void DrawList(IReadOnlyList<Outfit> list)
+    private void DrawList(IReadOnlyList<GalleryEntry> list)
     {
         var scale = ImGuiHelpers.GlobalScale;
         var thumb = new Vector2(54 * scale, 72 * scale);
         var busy = outfits.IsBusy || !outfits.CanApply;
         var buttons = 230 * scale;
-        foreach (var o in list)
+        foreach (var entry in list)
         {
+            var o = entry.Shown;
             ImGui.PushID($"outfitrow{o.Id}");
             var start = ImGui.GetCursorScreenPos();
             var draw = ImGui.GetWindowDrawList();
@@ -627,7 +681,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
             ImGui.Dummy(thumb);
             ImGui.SameLine();
             ImGui.BeginGroup();
-            if (o.Favourite)
+            if (entry.Favourite)
             {
                 ImGui.PushFont(UiBuilder.IconFont);
                 ImGui.TextColored(Star, FontAwesomeIcon.Star.ToIconString());
@@ -635,7 +689,13 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
                 ImGui.SameLine();
             }
 
-            ImGui.TextUnformatted(o.Name);
+            ImGui.TextUnformatted(entry.Name);
+            if (entry.HasVariants)
+            {
+                ImGui.SameLine();
+                DrawVariantCombo(entry, 160 * scale);
+            }
+
             if (applied.Contains(o.Id))
             {
                 ImGui.SameLine();
@@ -662,7 +722,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
                 saveWindow.Open(o);
             ImGui.SameLine();
             if (ImGui.Button("Delete"))
-                pendingDelete = o.Id;
+                RequestDelete(entry);
             if (automation.RulesFor(o.Id) is { Count: > 0 } rules)
             {
                 ImGui.SetCursorPosX(ImGui.GetCursorPosX() + thumb.X + ImGui.GetStyle().ItemSpacing.X);
@@ -698,13 +758,21 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         }, 1, SaveOutfitWindow.ScreenshotFolder(), false);
     }
 
-    private void DrawPictureMenu(Outfit o)
+    private void DrawPictureMenu(GalleryEntry entry)
     {
+        var o = entry.Shown;
         if (!ImGui.BeginPopup("picturemenu"))
             return;
         var hasPicture = o.OriginalImage is { } f && images.PathOf(f) is not null;
         if (hasPicture && ImGui.MenuItem("Edit Screenshot…"))
             EditPicture(o);
+        var masked = o.PictureEdit?.Mask is { Enabled: true };
+        if (hasPicture && ImGui.MenuItem(masked ? "Background Removal…" : "Remove Background…"))
+            EditPicture(o, new BackgroundRequest(true, BackgroundRemover.HintFor(o.PictureEdit)));
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Cuts the character out of the original screenshot on this PC (the original is kept). You can fine-tune the edges before applying.");
+        if (masked && ImGui.MenuItem("Studio Framing…"))
+            studioWindow.OpenFor(o);
         if (ImGui.MenuItem(hasPicture ? "Replace Screenshot…" : "Add Screenshot…"))
             PickPicture(o);
         if (ImGui.MenuItem(hasPicture ? "Retake Screenshot" : "Take Screenshot", false, !screenshots.Capture.IsActive))
@@ -718,6 +786,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
                 ImGui.SetTooltip("Opens the outfit with your current hair, body, face… mods added for review. Nothing is saved until you press Save Outfit.");
         }
 
+        DrawVariantMenu(entry);
         ImGui.EndPopup();
     }
 
@@ -741,7 +810,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
     {
         var id = o.Id;
         var title = o.Name;
-        if (!screenshots.Take(file =>
+        if (!screenshots.Take((file, player) =>
             {
                 void Cleanup()
                 {
@@ -749,9 +818,9 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
                         TryDeletePicture(file);
                 }
 
-                if (screenshots.Options.OpenEditor)
+                if (screenshots.Options.OpenEditor || screenshots.Options.Background != BackgroundMode.Original)
                     screenshotEditor.Open(file, null, title, r => Run(SetPictureAsync(id, r), "Screenshot updated"), Cleanup,
-                        () => { Cleanup(); TakePicture(o); });
+                        () => { Cleanup(); TakePicture(o); }, screenshots.BackgroundFor(player));
                 else
                     Run(SetPictureAsync(id, new PictureResult(file, null)), "Screenshot updated");
             }, e => Say(e, true)))
@@ -759,7 +828,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
     }
 
     /// <summary>Re-crops the outfit's picture from its original screenshot.</summary>
-    private void EditPicture(Outfit o)
+    private void EditPicture(Outfit o, BackgroundRequest? background = null)
     {
         if (o.OriginalImage is not { } source || images.PathOf(source) is null)
         {
@@ -768,7 +837,7 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
         }
 
         var id = o.Id;
-        screenshotEditor.Open(source, o.PictureEdit, o.Name, r => Run(SetPictureAsync(id, r), "Screenshot updated"));
+        screenshotEditor.Open(source, o.PictureEdit, o.Name, r => Run(SetPictureAsync(id, r), "Screenshot updated"), background: background);
     }
 
     /// <summary>
@@ -1085,30 +1154,48 @@ public sealed class OutfitsTab(OutfitService outfits, IGlamourerBridge glamourer
             ImGui.TextColored(Warn, $"Its automation ({AutomationText(rules)}) is removed too; those jobs will no longer change your outfit.");
         if (automation.Settings.DefaultOutfitId == o?.Id && o is not null)
             ImGui.TextColored(Warn, "It is the default outfit for jobs without an assignment; that setting goes back to \"Keep what I am wearing\".");
-        if (ImGui.Button("Delete") && o is not null)
+        var family = pendingDeleteFamily is { } fid ? families.Find(fid) : null;
+        var all = family?.Variants.Where(v => outfits.Outfits.Any(x => x.Id == v)).ToList() ?? [];
+        if (family is not null && all.Count > 1)
         {
-            Run(DeleteOutfitAsync(o.Id, o.PictureFiles.ToList()), "Outfit deleted");
-            pendingDelete = null;
-            ImGui.CloseCurrentPopup();
+            ImGui.Spacing();
+            ImGui.TextColored(Dim, $"\"{o?.Name}\" is one of {all.Count} variants of \"{family.Name}\".");
+            if (ImGui.Button("Delete This Variant") && o is not null)
+                Close(DeleteAsync([o.Id]), "Variant deleted");
+            ImGui.SameLine();
+            ImGui.PushStyleColor(ImGuiCol.Text, Bad);
+            if (ImGui.Button($"Delete the Whole Family ({all.Count} outfits)"))
+                Close(DeleteAsync(all), "Outfit family deleted");
+            ImGui.PopStyleColor();
+            if (all.Any(v => v != o?.Id && automation.RulesFor(v).Count > 0))
+                ImGui.TextColored(Warn, "Other variants have automation too; deleting the whole family removes it.");
         }
+        else if (ImGui.Button("Delete") && o is not null)
+            Close(DeleteAsync([o.Id]), "Outfit deleted");
 
         ImGui.SameLine();
         if (ImGui.Button("Cancel"))
         {
             pendingDelete = null;
+            pendingDeleteFamily = null;
             ImGui.CloseCurrentPopup();
         }
 
         ImGui.EndPopup();
+
+        void Close(Task task, string done)
+        {
+            Run(task, done);
+            pendingDelete = null;
+            pendingDeleteFamily = null;
+            ImGui.CloseCurrentPopup();
+        }
     }
 
-    /// <summary>Removes the outfit's automation first (so no rule points at a missing outfit), then the outfit and its unused picture.</summary>
-    private async Task DeleteOutfitAsync(long id, IReadOnlyList<string> pictures)
+    private async Task DeleteAsync(IReadOnlyList<long> ids)
     {
-        await automation.RemoveForOutfitAsync(id).ConfigureAwait(false);
-        await outfits.DeleteAsync(id).ConfigureAwait(false);
-        foreach (var picture in pictures.Where(p => !outfits.PictureInUse(p)))
-            TryDeletePicture(picture);
+        await deleter.DeleteAsync(ids).ConfigureAwait(false);
+        RecheckApplied();
     }
 
     private void Report(ApplyOutcome r, string what, IReadOnlyList<string>? notes = null)

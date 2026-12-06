@@ -16,7 +16,7 @@ namespace Wardrobe.Plugin;
 /// <c>IGameGui.GameUiHidden</c>.
 /// </summary>
 public sealed class DalamudCaptureHost(ITextureProvider textures, ITextureReadbackProvider readback, IGameGui gameGui, IKeyState keys,
-    IGameStateSource state, OutfitImages images) : ICaptureHost
+    IGameStateSource state, OutfitImages images, IObjectTable objects) : ICaptureHost
 {
     // DXGI_FORMAT_B8G8R8A8_UNORM
     private const int Bgra8 = 87;
@@ -26,6 +26,9 @@ public sealed class DalamudCaptureHost(ITextureProvider textures, ITextureReadba
 
     /// <summary>The main viewport id, refreshed by the plugin every drawn frame (ImGui is only read while drawing).</summary>
     public static uint MainViewportId { get; set; }
+
+    /// <summary>The main viewport's size in pixels, refreshed with <see cref="MainViewportId"/>.</summary>
+    public static System.Numerics.Vector2 MainViewportSize { get; set; }
 
     public bool HudHidden => gameGui.GameUiHidden;
 
@@ -44,6 +47,27 @@ public sealed class DalamudCaptureHost(ITextureProvider textures, ITextureReadba
     public bool CanCapture => (state.Blocks & (GameBlock.NotLoggedIn | GameBlock.BetweenAreas | GameBlock.Loading)) == 0;
 
     public void PlayShutterSound() => UIGlobals.PlayChatSoundEffect(ShutterSound);
+
+    /// <summary>
+    /// The player's feet and a point well above the head projected with <c>IGameGui.WorldToScreen</c> (Dalamud API 15) from
+    /// <c>IObjectTable.LocalPlayer.Position</c>. The height above the feet (2.6 yalms) is generous on purpose: it only tells background
+    /// removal where to look, and covers tall races and hats; the width is taken from that height.
+    /// </summary>
+    public Wardrobe.Core.Imaging.NormalRect? PlayerOnScreen()
+    {
+        var size = MainViewportSize;
+        if (objects.LocalPlayer is not { } me || size.X <= 0 || size.Y <= 0)
+            return null;
+        var feet = me.Position;
+        if (!gameGui.WorldToScreen(feet, out var f) | !gameGui.WorldToScreen(feet + new System.Numerics.Vector3(0, 2.6f, 0), out var top))
+            return null;
+        var height = Math.Max(8f, f.Y - top.Y);
+        var width = height * 0.8f;
+        var x = (f.X - width / 2) / size.X;
+        var y = top.Y / size.Y;
+        var r = new Wardrobe.Core.Imaging.NormalRect(Math.Clamp(x, 0, 1), Math.Clamp(y, 0, 1), width / size.X, (height * 1.06f) / size.Y);
+        return r.Width > 0.01f && r.Height > 0.02f ? r : null;
+    }
 
     public Task<string> GrabAsync(CancellationToken ct)
     {

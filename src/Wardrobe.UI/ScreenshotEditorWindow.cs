@@ -5,12 +5,16 @@ using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin.Services;
 using Wardrobe.Contracts.Outfits;
+using Wardrobe.Core.Imaging;
 using Wardrobe.Core.Outfits;
 
 namespace Wardrobe.UI;
 
 /// <summary>The outcome of the screenshot editor: the picture to show and how it was made (null = the original as imported).</summary>
 public sealed record PictureResult(string ImageFile, PictureEdit? Edit);
+
+/// <summary>Background removal asked for when the editor opens (from the screenshot capture's background mode).</summary>
+public sealed record BackgroundRequest(bool Remove, NormalRect? Hint, bool Decontaminate = true, StudioChoice? Studio = null);
 
 /// <summary>
 /// "Edit Outfit Screenshot": crop, turn and mirror an outfit's screenshot, with a live preview of its outfit card. The crop is drawn
@@ -31,6 +35,40 @@ public sealed class ScreenshotEditorWindow : Window
     private readonly OutfitImages images;
     private readonly ITextureProvider textures;
     private readonly PictureRenderer renderer;
+    private readonly BackgroundRemover remover;
+
+    // Background removal (non-destructive: the mask is a separate file, brush work a list of dabs).
+    private enum Brush
+    {
+        None,
+        Restore,
+        Erase,
+    }
+
+    private PictureMask? mask;
+    private bool removeBackground;
+    private NormalRect? hint;
+    private bool decontaminateDefault = true;
+    private StudioChoice? requestedStudio;
+    private Task<PictureMask>? masking;
+    private CancellationTokenSource? maskCts;
+    private volatile string maskProgress = string.Empty;
+    private string? maskError;
+    private readonly List<string> createdMasks = [];
+    private bool showBefore;
+    private Brush brush;
+    private float brushSize = 26f;
+    private readonly List<IReadOnlyList<MaskStroke>> undo = [];
+    private readonly List<IReadOnlyList<MaskStroke>> redo = [];
+    private List<MaskStroke>? stroke;
+    private PixelImage? previewImage;
+    private AlphaMask? previewMask;
+    private (int W, int H) originalSize;
+    private string? previewSource;
+    private Task? previewTask;
+    private bool previewDirty;
+    private IDalamudTextureWrap? cutoutTex;
+    private IDalamudTextureWrap? nextTex;
 
     private string original = string.Empty;
     private PictureEdit? saved;
@@ -54,19 +92,20 @@ public sealed class ScreenshotEditorWindow : Window
     private Vector2 dragMouse;
     private bool panning;
 
-    private Task<string>? rendering;
+    private Task<RenderedPicture>? rendering;
     private PictureResult? rendered; // finished by the render task, handed over on the next frame
     private string? error;
 
     /// <summary>Whether the gallery fills cards (crops the picture to the card) or fits pictures whole; set by the Outfits tab.</summary>
     public static bool GalleryFill { get; set; }
 
-    public ScreenshotEditorWindow(OutfitImages images, ITextureProvider textures, PictureRenderer renderer)
+    public ScreenshotEditorWindow(OutfitImages images, ITextureProvider textures, PictureRenderer renderer, BackgroundRemover remover)
         : base("Edit Outfit Screenshot###WardrobeScreenshotEditor", ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse)
     {
         this.images = images;
         this.textures = textures;
         this.renderer = renderer;
+        this.remover = remover;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(720, 520), MaximumSize = new Vector2(4000, 3000) };
         Size = new Vector2(980, 680);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -78,7 +117,7 @@ public sealed class ScreenshotEditorWindow : Window
     /// Use Original; <paramref name="onCancelled"/> when the window is closed without either.
     /// </summary>
     public void Open(string originalFile, PictureEdit? current, string title, Action<PictureResult> onApplied, Action? onCancelled = null,
-        Action? onRetake = null)
+        Action? onRetake = null, BackgroundRequest? background = null)
     {
         if (IsOpen && !done)
             cancelled?.Invoke(); // a different picture replaces an unfinished edit
@@ -93,6 +132,7 @@ public sealed class ScreenshotEditorWindow : Window
         error = null;
         LoadSaved();
         ResetView();
+        ResetBackground(background);
         WindowName = $"Edit Outfit Screenshot: {title}###WardrobeScreenshotEditor";
         IsOpen = true;
         BringToFront();
@@ -103,9 +143,17 @@ public sealed class ScreenshotEditorWindow : Window
         // Closed in the frame a crop finished: that picture is not used.
         if (Interlocked.Exchange(ref rendered, null) is { } late)
             TryDelete(late.ImageFile);
+        cutoutTex?.Dispose();
+        cutoutTex = null;
+        Interlocked.Exchange(ref nextTex, null)?.Dispose();
         if (!done)
+        {
             cancelled?.Invoke();
+            DeleteUnusedMasks(null);
+        }
+
         done = true;
+        maskCts?.Cancel();
         applied = null;
         cancelled = null;
         retake = null;
@@ -152,6 +200,14 @@ public sealed class ScreenshotEditorWindow : Window
             Finish(result);
             return;
         }
+
+        if (Interlocked.Exchange(ref nextTex, null) is { } fresh)
+        {
+            cutoutTex?.Dispose();
+            cutoutTex = fresh;
+        }
+
+        PollMasking();
 
         var scale = ImGuiHelpers.GlobalScale;
         var path = images.PathOf(original);
@@ -225,8 +281,11 @@ public sealed class ScreenshotEditorWindow : Window
         var grab = new Vector2(9 * scale) / size;
 
         // Mouse: drag a handle or the crop; pan with empty space, right or middle button.
-        var handle = dragging != CropHandle.None ? dragging : hovered && !panning ? PictureCrop.HitTest(crop, norm, grab) : CropHandle.None;
-        if (hovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+        var painting = brush != Brush.None && mask is not null && !showBefore;
+        if (painting)
+            Paint(hovered, norm, size, draw, mouse, scale);
+        var handle = painting ? CropHandle.None : dragging != CropHandle.None ? dragging : hovered && !panning ? PictureCrop.HitTest(crop, norm, grab) : CropHandle.None;
+        if (!painting && hovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
         {
             if (handle != CropHandle.None)
             {
@@ -262,6 +321,13 @@ public sealed class ScreenshotEditorWindow : Window
         // Drawing.
         draw.PushClipRect(canvasMin, canvasMax, true);
         var (tl, tr, br, bl) = PictureCrop.CornerUvs(CropRect.Full, rotation, flipH, flipV);
+        var cutout = mask is { Enabled: true } && !showBefore ? cutoutTex : null;
+        if (cutout is not null)
+        {
+            Checkerboard(draw, imgMin, imgMin + size, 10f * scale);
+            tex = cutout;
+        }
+
         draw.AddImageQuad(tex.Handle, imgMin, imgMin + new Vector2(size.X, 0), imgMin + size, imgMin + new Vector2(0, size.Y), tl, tr, br, bl);
 
         var cMin = imgMin + crop.Min * size;
@@ -299,6 +365,56 @@ public sealed class ScreenshotEditorWindow : Window
                      (new Vector2(cMin.X, mid.Y), CropHandle.Left), (new Vector2(cMax.X, mid.Y), CropHandle.Right),
                  })
             draw.AddRectFilled(p - new Vector2(edge), p + new Vector2(edge), handle == h ? ImGui.GetColorU32(Accent) : white);
+        if (painting && hovered)
+            draw.AddCircle(mouse, brushSize * scale / 2, ImGui.GetColorU32(brush == Brush.Restore ? Good : Bad), 32, 1.5f * scale);
+        if (stroke is { Count: > 0 })
+            foreach (var dab in stroke)
+            {
+                var at = imgMin + PictureCrop.ToDisplay(new Vector2(dab.X, dab.Y), rotation, flipH, flipV) * size;
+                var r = dab.Radius * MathF.Max(size.X, size.Y);
+                draw.AddCircleFilled(at, r, ImGui.GetColorU32(dab.Restore ? Good with { W = 0.35f } : Bad with { W = 0.35f }), 20);
+            }
+
+        draw.PopClipRect();
+    }
+
+    /// <summary>Restore/Erase brush: left-drag lays dabs (in the original's coordinates); the preview is remade when the stroke ends.</summary>
+    private void Paint(bool hovered, Vector2 norm, Vector2 size, ImDrawListPtr draw, Vector2 mouse, float scale)
+    {
+        if (hovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+            stroke = [];
+        if (stroke is null)
+            return;
+        if (!ImGui.IsMouseDown(ImGuiMouseButton.Left))
+        {
+            if (stroke.Count > 0 && mask is { } m)
+            {
+                undo.Add(m.Strokes ?? []);
+                redo.Clear();
+                mask = m with { Strokes = [.. m.Strokes ?? [], .. stroke] };
+                RequestPreview();
+            }
+
+            stroke = null;
+            return;
+        }
+
+        var radius = brushSize * scale / 2 / MathF.Max(size.X, size.Y);
+        var src = PictureCrop.ToSource(Vector2.Clamp(norm, Vector2.Zero, Vector2.One), rotation, flipH, flipV);
+        if (stroke.Count == 0 || Vector2.Distance(new Vector2(stroke[^1].X, stroke[^1].Y), src) > radius * 0.35f)
+            stroke.Add(new MaskStroke(src.X, src.Y, radius, brush == Brush.Restore));
+    }
+
+    private static void Checkerboard(ImDrawListPtr draw, Vector2 min, Vector2 max, float cell)
+    {
+        draw.PushClipRect(min, max, true);
+        draw.AddRectFilled(min, max, ImGui.GetColorU32(new Vector4(0.42f, 0.42f, 0.45f, 1f)));
+        var dark = ImGui.GetColorU32(new Vector4(0.3f, 0.3f, 0.33f, 1f));
+        var start = new Vector2(MathF.Floor(min.X / cell) * cell, MathF.Floor(min.Y / cell) * cell);
+        for (var y = start.Y; y < max.Y; y += cell)
+        for (var x = start.X; x < max.X; x += cell)
+            if (((int)MathF.Round(x / cell) + (int)MathF.Round(y / cell)) % 2 == 0)
+                draw.AddRectFilled(new Vector2(x, y), new Vector2(x + cell, y + cell), dark);
         draw.PopClipRect();
     }
 
@@ -332,6 +448,8 @@ public sealed class ScreenshotEditorWindow : Window
                 ? "The gallery fills each card, so a picture with another shape is trimmed at the edges. Crop to Wardrobe Card to choose exactly what shows."
                 : "The gallery fits whole pictures into the cards, so a picture with another shape gets empty bars. Crop to Wardrobe Card to fill the card.");
         DrawCardPreview(tex, dw, dh, width, scale);
+
+        DrawBackground(width, scale);
 
         ImGui.Spacing();
         ImGui.TextUnformatted("Aspect ratio");
@@ -454,6 +572,12 @@ public sealed class ScreenshotEditorWindow : Window
         var start = ImGui.GetCursorScreenPos() + new Vector2((width - box.X) / 2, 0);
         var draw = ImGui.GetWindowDrawList();
         draw.AddRectFilled(start, start + box, ImGui.GetColorU32(ImageBg), 6f * scale);
+        if (mask is { Enabled: true } && cutoutTex is not null && tex is not null)
+        {
+            Checkerboard(draw, start, start + box, 8f * scale);
+            tex = cutoutTex;
+        }
+
         if (tex is not null)
         {
             var cw = crop.Width * dw;
@@ -479,6 +603,303 @@ public sealed class ScreenshotEditorWindow : Window
     {
         var (tl, tr, br, bl) = PictureCrop.CornerUvs(part, rotation, flipH, flipV);
         draw.AddImageQuad(tex.Handle, min, min + new Vector2(size.X, 0), min + size, min + new Vector2(0, size.Y), tl, tr, br, bl);
+    }
+
+    // ───────────── Background removal ─────────────
+
+    private void ResetBackground(BackgroundRequest? request)
+    {
+        maskCts?.Cancel();
+        maskCts = null;
+        masking = null;
+        maskError = null;
+        maskProgress = string.Empty;
+        createdMasks.Clear();
+        undo.Clear();
+        redo.Clear();
+        stroke = null;
+        brush = Brush.None;
+        showBefore = false;
+        previewImage = null;
+        previewMask = null;
+        previewSource = null;
+        mask = saved?.Mask;
+        removeBackground = mask is { Enabled: true } || request?.Remove == true;
+        hint = request?.Hint ?? BackgroundRemover.HintFor(saved);
+        decontaminateDefault = request?.Decontaminate ?? true;
+        requestedStudio = request?.Studio;
+        cutoutTex?.Dispose();
+        cutoutTex = null;
+        if (mask is not null)
+            RequestPreview();
+        else if (removeBackground && remover.ModelReady)
+            StartMasking();
+    }
+
+    private void StartMasking()
+    {
+        if (masking is { IsCompleted: false })
+            return;
+        maskError = null;
+        maskCts = new CancellationTokenSource();
+        var progress = new Progress<string>(m => maskProgress = m);
+        var forFile = original;
+        var task = remover.CreateMaskAsync(original, hint, decontaminateDefault, progress, maskCts.Token);
+        masking = task;
+        task.ContinueWith(t =>
+        {
+            if (t.IsCompletedSuccessfully && (done || forFile != original))
+                TryDelete(t.Result.MaskFile);
+        }, TaskScheduler.Default);
+    }
+
+    // Takes a finished removal on the drawing thread.
+    private void PollMasking()
+    {
+        if (masking is not { IsCompleted: true } t)
+            return;
+        masking = null;
+        if (t.IsCompletedSuccessfully)
+        {
+            createdMasks.Add(t.Result.MaskFile);
+            // A new mask keeps the user's earlier settings, not their brush work (it belonged to the old mask).
+            mask = mask is { } old ? t.Result with { Sensitivity = old.Sensitivity, Feather = old.Feather, Decontaminate = old.Decontaminate } : t.Result;
+            undo.Clear();
+            redo.Clear();
+            RequestPreview();
+        }
+        else if (!t.IsCanceled)
+            maskError = t.Exception?.GetBaseException().Message ?? "Background removal failed.";
+    }
+
+    private void RequestPreview()
+    {
+        previewDirty = true;
+        if (previewTask is { IsCompleted: false })
+            return;
+        StartPreview();
+    }
+
+    // Remakes the checkerboard preview (a copy of at most 1400 px) off the framework thread; the full-quality picture is made on Apply.
+    private void StartPreview()
+    {
+        if (mask is not { } m)
+            return;
+        previewDirty = false;
+        var forFile = original;
+        previewTask = Task.Run(async () =>
+        {
+            try
+            {
+                if (previewImage is null || previewMask is null || previewSource != m.MaskFile)
+                {
+                    var image = await renderer.LoadAsync(forFile).ConfigureAwait(false);
+                    var full = await renderer.LoadMaskAsync(m.MaskFile, image.Width, image.Height).ConfigureAwait(false);
+                    var f = Math.Min(1f, 1400f / Math.Max(image.Width, image.Height));
+                    var (w, h) = (Math.Max(1, (int)(image.Width * f)), Math.Max(1, (int)(image.Height * f)));
+                    previewImage = PixelOps.Resize(image, w, h);
+                    previewMask = MaskOps.Resize(full, w, h);
+                    originalSize = (image.Width, image.Height);
+                    previewSource = m.MaskFile;
+                }
+
+                var pm = previewMask!;
+                var refined = PictureRenderer.Refined(pm, m, pm.Width / (float)originalSize.W);
+                var painted = MaskOps.ApplyStrokes(refined, m.Strokes, null, originalSize.W, originalSize.H);
+                var cut = MaskOps.Cutout(previewImage!, painted, m.Decontaminate);
+                if (done || forFile != original)
+                    return;
+                Interlocked.Exchange(ref nextTex, renderer.Texture(cut))?.Dispose();
+            }
+            catch (Exception e)
+            {
+                maskError = e.GetBaseException().Message;
+            }
+        }).ContinueWith(_ =>
+        {
+            if (previewDirty && !done)
+                StartPreview();
+        }, TaskScheduler.Default);
+    }
+
+    private void DrawBackground(float width, float scale)
+    {
+        ImGui.Spacing();
+        ImGui.TextUnformatted("Background");
+        var half = (width - ImGui.GetStyle().ItemSpacing.X) / 2;
+        if (Toggle("Keep", !removeBackground, half))
+        {
+            removeBackground = false;
+            if (mask is { } m)
+                mask = m with { Enabled = false };
+            brush = Brush.None;
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("The screenshot as taken, with its scene.");
+        ImGui.SameLine();
+        if (Toggle("Remove", removeBackground, half))
+        {
+            removeBackground = true;
+            if (mask is { } m)
+            {
+                mask = m with { Enabled = true };
+                RequestPreview();
+            }
+            else if (remover.ModelReady)
+                StartMasking();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Cut the character out with real transparency, on your PC (nothing is uploaded). The original is kept.");
+        if (!removeBackground)
+            return;
+
+        if (mask is null && !remover.ModelReady)
+        {
+            DrawModelDownload(width);
+            return;
+        }
+
+        if (masking is { IsCompleted: false })
+        {
+            ImGui.TextColored(Good, maskProgress.Length > 0 ? maskProgress : "Removing the background…");
+            if (ImGui.Button("Cancel##maskcancel", new Vector2(width, 0)))
+                maskCts?.Cancel();
+            return;
+        }
+
+        if (maskError is { } err)
+            ImGui.TextColored(Bad, err);
+        if (mask is not { } current)
+        {
+            if (ImGui.Button("Remove background", new Vector2(width, 0)))
+                StartMasking();
+            return;
+        }
+
+        var before = showBefore;
+        if (ImGui.Checkbox("Before (original background)", ref before))
+            showBefore = before;
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Compare with the screenshot as taken. Nothing changes.");
+
+        var sens = current.Sensitivity;
+        ImGui.SetNextItemWidth(width);
+        if (ImGui.SliderFloat("##maskSens", ref sens, 0f, 1f, $"Sensitivity {sens * 100:0}%"))
+        {
+            mask = current with { Sensitivity = sens };
+            RequestPreview();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Higher keeps more of uncertain edges (fine hair, lace, see-through cloth); lower removes more leftover background.");
+        var feather = current.Feather;
+        ImGui.SetNextItemWidth(width);
+        if (ImGui.SliderFloat("##maskFeather", ref feather, 0f, 8f, $"Feather {feather:0.0} px"))
+        {
+            mask = (mask ?? current) with { Feather = feather };
+            RequestPreview();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Softens the cut edge (in pixels of the screenshot).");
+        var clean = current.Decontaminate;
+        if (ImGui.Checkbox("Refine hair and tail edges", ref clean))
+        {
+            mask = (mask ?? current) with { Decontaminate = clean };
+            RequestPreview();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Takes the old background's colour out of soft edges, so no light or dark fringe shows on a new background.");
+
+        if (Toggle("Restore brush", brush == Brush.Restore, half))
+            brush = brush == Brush.Restore ? Brush.None : Brush.Restore;
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Paint back parts that were removed by mistake (ears, tail, hair, accessories). Click again to go back to cropping.");
+        ImGui.SameLine();
+        if (Toggle("Erase brush", brush == Brush.Erase, half))
+            brush = brush == Brush.Erase ? Brush.None : Brush.Erase;
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Paint away leftover background. Click again to go back to cropping.");
+        ImGui.SetNextItemWidth(width);
+        ImGui.SliderFloat("##brushSize", ref brushSize, 4f, 160f, $"Brush size {brushSize:0} px", ImGuiSliderFlags.Logarithmic);
+
+        var third = (width - ImGui.GetStyle().ItemSpacing.X * 2) / 3;
+        if (undo.Count == 0)
+            ImGui.BeginDisabled();
+        if (ImGui.Button("Undo##mask", new Vector2(third, 0)) && mask is { } mu)
+        {
+            redo.Add(mu.Strokes ?? []);
+            mask = mu with { Strokes = undo[^1] };
+            undo.RemoveAt(undo.Count - 1);
+            RequestPreview();
+        }
+
+        if (undo.Count == 0)
+            ImGui.EndDisabled();
+        ImGui.SameLine();
+        if (redo.Count == 0)
+            ImGui.BeginDisabled();
+        if (ImGui.Button("Redo##mask", new Vector2(third, 0)) && mask is { } mr)
+        {
+            undo.Add(mr.Strokes ?? []);
+            mask = mr with { Strokes = redo[^1] };
+            redo.RemoveAt(redo.Count - 1);
+            RequestPreview();
+        }
+
+        if (redo.Count == 0)
+            ImGui.EndDisabled();
+        ImGui.SameLine();
+        if (ImGui.Button("Reset##mask", new Vector2(third, 0)) && mask is { } mz)
+        {
+            undo.Add(mz.Strokes ?? []);
+            redo.Clear();
+            mask = mz with { Strokes = null, Sensitivity = 0.5f, Feather = 1f };
+            RequestPreview();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Removes all brush work and sets sensitivity and feather back (undo brings them back).");
+        if (ImGui.Button("Find the character again", new Vector2(width, 0)))
+            StartMasking();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Runs background removal again on the original screenshot (brush work is cleared).");
+        if (remover.Device is { } device)
+            ImGui.TextColored(Dim, $"Processed locally on the {device}.");
+    }
+
+    private void DrawModelDownload(float width)
+    {
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + width);
+        ImGui.TextColored(Dim, $"Background removal needs a one-time download of its model: {IsnetModel.FileName}, {IsnetModel.Bytes / 1024 / 1024} MB, "
+                               + $"from {IsnetModel.Source} ({IsnetModel.License}). It runs on your PC; screenshots are never uploaded.");
+        ImGui.PopTextWrapPos();
+        if (remover.Downloading)
+        {
+            var (doneBytes, total) = remover.DownloadProgress ?? (0, IsnetModel.Bytes);
+            ImGui.ProgressBar(total > 0 ? doneBytes / (float)total : 0, new Vector2(width, 0), $"{doneBytes / 1024 / 1024} / {total / 1024 / 1024} MB");
+            return;
+        }
+
+        if (remover.DownloadError is { } e)
+            ImGui.TextColored(Bad, e);
+        if (ImGui.Button("Download model", new Vector2(width, 0)))
+            remover.DownloadAsync().ContinueWith(t =>
+            {
+                if (t.IsCompletedSuccessfully && removeBackground && mask is null && !done)
+                    StartMasking();
+            }, TaskScheduler.Default);
+    }
+
+    // Masks made in this session that the outfit does not end up using.
+    private void DeleteUnusedMasks(string? keep)
+    {
+        foreach (var file in createdMasks.Where(f => f != keep && f != saved?.Mask?.MaskFile))
+            TryDelete(file);
+        createdMasks.Clear();
     }
 
     // ───────────── Footer ─────────────
@@ -551,13 +972,14 @@ public sealed class ScreenshotEditorWindow : Window
     {
         var (dw, dh) = PictureCrop.DisplaySize(tex.Width, tex.Height, rotation);
         var c = PictureCrop.Clamp(crop, dw, dh);
-        if (PictureCrop.IsIdentity(c, rotation, flipH, flipV))
+        if (PictureCrop.IsIdentity(c, rotation, flipH, flipV) && mask is not { Enabled: true })
         {
             Finish(new PictureResult(original, null));
             return;
         }
 
-        var edit = new PictureEdit(original, c.X, c.Y, c.Width, c.Height, aspect, swapped, rotation, flipH, flipV, (saved?.Revision ?? 0) + 1);
+        var edit = new PictureEdit(original, c.X, c.Y, c.Width, c.Height, aspect, swapped, rotation, flipH, flipV, (saved?.Revision ?? 0) + 1,
+            mask, null, saved?.Studio ?? requestedStudio);
         error = null;
         var forFile = original;
         var task = renderer.RenderAsync(edit);
@@ -568,12 +990,12 @@ public sealed class ScreenshotEditorWindow : Window
             {
                 // The editor was closed or moved on to another picture: this result is not used.
                 if (t.IsCompletedSuccessfully)
-                    TryDelete(t.Result);
+                    TryDelete(t.Result.File);
                 return;
             }
 
             if (t.IsCompletedSuccessfully)
-                Interlocked.Exchange(ref rendered, new PictureResult(t.Result, edit));
+                Interlocked.Exchange(ref rendered, new PictureResult(t.Result.File, edit with { Character = t.Result.Character }));
             else
                 error = t.Exception?.GetBaseException().Message ?? "The cropped picture could not be made.";
         }, TaskScheduler.Default);
@@ -581,6 +1003,7 @@ public sealed class ScreenshotEditorWindow : Window
 
     private void Finish(PictureResult result)
     {
+        DeleteUnusedMasks(result.Edit?.Mask?.MaskFile);
         var callback = applied;
         done = true;
         IsOpen = false;

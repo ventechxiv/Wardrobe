@@ -15,6 +15,8 @@ public sealed class ScreenshotCaptureTests
 
     private sealed class Host : ICaptureHost
     {
+        public Wardrobe.Core.Imaging.NormalRect? PlayerOnScreen() => null;
+
         public bool HudHidden { get; set; }
         public List<bool> HudCalls { get; } = [];
         public bool CancelKeyDown { get; set; }

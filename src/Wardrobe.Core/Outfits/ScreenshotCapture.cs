@@ -7,7 +7,11 @@ public sealed record ScreenshotSettings(
     bool HideHud = true,
     bool OpenEditor = true,
     bool PlaySound = true,
-    bool Remember = true)
+    bool Remember = true,
+    Wardrobe.Contracts.Outfits.BackgroundMode Background = Wardrobe.Contracts.Outfits.BackgroundMode.Original,
+    bool AutoFrame = true,
+    bool RefineEdges = true,
+    bool GroundShadow = false)
 {
     public static readonly IReadOnlyList<int> Delays = [0, 3, 5, 10];
 
@@ -32,6 +36,12 @@ public interface ICaptureHost
     void PlayShutterSound();
 
     /// <summary>
+    /// Roughly where the player's character is on screen (fractions 0–1 of the screen), or null when it cannot be told. Read on the
+    /// framework thread just before the frame is taken; used to find the character for background removal.
+    /// </summary>
+    Imaging.NormalRect? PlayerOnScreen();
+
+    /// <summary>
     /// Captures the rendered game scene (without plugin windows) at full resolution into Wardrobe's outfit-images folder and returns the
     /// new file name. Started on the framework thread. Throws with a readable message on failure (also for a black frame).
     /// </summary>
@@ -47,7 +57,7 @@ public enum CaptureStage
 }
 
 /// <summary>The end of a screenshot: the new file in outfit-images, or why there is none (Cancelled = the user stopped it).</summary>
-public sealed record CaptureResult(string? File, string? Error, bool Cancelled = false)
+public sealed record CaptureResult(string? File, string? Error, bool Cancelled = false, Imaging.NormalRect? Player = null)
 {
     public bool Ok => File is not null;
 }
@@ -77,6 +87,7 @@ public sealed class ScreenshotCapture(ICaptureHost host, TimeProvider? clock = n
     private bool hidHud;
     private bool cancelWasDown;
     private Task<string>? grab;
+    private Imaging.NormalRect? player;
     private CancellationTokenSource? cts;
 
     public CaptureStage Stage { get; private set; } = CaptureStage.Idle;
@@ -162,6 +173,7 @@ public sealed class ScreenshotCapture(ICaptureHost host, TimeProvider? clock = n
                 deadline = now + Timeout;
                 try
                 {
+                    player = host.PlayerOnScreen();
                     grab = host.GrabAsync(cts!.Token);
                 }
                 catch (Exception ex)
@@ -189,7 +201,7 @@ public sealed class ScreenshotCapture(ICaptureHost host, TimeProvider? clock = n
                 {
                     if (settings.PlaySound)
                         host.PlayShutterSound();
-                    Finish(new CaptureResult(grab.Result, null));
+                    Finish(new CaptureResult(grab.Result, null, Player: player));
                 }
                 else
                     Finish(new CaptureResult(null, grab.Exception?.GetBaseException().Message ?? "The screenshot could not be taken."));

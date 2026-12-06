@@ -32,6 +32,7 @@ public sealed partial class SaveOutfitWindow : Window
     private readonly ProfileService profiles;
     private readonly ScreenshotEditorWindow editor;
     private readonly ScreenshotTaker screenshots;
+    private readonly StudioWindow studioWindow;
     private readonly PenumbraLinks penumbra;
     private readonly FileDialogManager files = new();
 
@@ -60,6 +61,7 @@ public sealed partial class SaveOutfitWindow : Window
     private sealed record LookChange(string File, LookCapture Current);
     private Action? openEditor; // set by the import task, run on the next frame (windows are only touched while drawing)
     private readonly List<string> importedThisTime = [];
+    private Wardrobe.Core.Imaging.NormalRect? capturedPlayer; // where the player was on screen in the last screenshot (background removal hint)
     private string? error;
     private bool saving;
     private Outfit? editing;
@@ -73,7 +75,7 @@ public sealed partial class SaveOutfitWindow : Window
 
     public SaveOutfitWindow(OutfitService outfits, OutfitImages images, ITextureProvider textures, ModLibraryService library, CategoryIndex categories,
         ProfileService profiles, ScreenshotEditorWindow editor, ScreenshotTaker screenshots,
-        PenumbraLinks penumbra)
+        PenumbraLinks penumbra, StudioWindow studioWindow)
         : base("Save Outfit###WardrobeSaveOutfit")
     {
         this.outfits = outfits;
@@ -85,6 +87,7 @@ public sealed partial class SaveOutfitWindow : Window
         this.editor = editor;
         this.screenshots = screenshots;
         this.penumbra = penumbra;
+        this.studioWindow = studioWindow;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(700, 520), MaximumSize = new Vector2(3000, 3000) };
         Size = new Vector2(820, 640);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -260,6 +263,18 @@ public sealed partial class SaveOutfitWindow : Window
             EditPicture();
         if (has && ImGui.IsItemHovered())
             ImGui.SetTooltip("Crop, turn or mirror the picture. The original screenshot is kept, so you can change the crop any time.");
+        if (has && ImGui.Button(edit?.Mask is { Enabled: true } ? "Background Removal" : "Remove Background", new Vector2(box.X, 0))
+            && (edit?.OriginalFile ?? image) is { } original)
+            OpenEditor(original, edit, new BackgroundRequest(true, BackgroundRemover.HintFor(edit)));
+        if (has && ImGui.IsItemHovered())
+            ImGui.SetTooltip("Cuts the character out of the screenshot on this PC, for a transparent picture or a Wardrobe Studio background. "
+                             + "The original screenshot is kept.");
+        if (has && image is { } shown && edit is { Mask.Enabled: true } masked && ImGui.Button("Studio Framing", new Vector2(box.X, 0)))
+            studioWindow.OpenFor(shown, masked, name.Trim().Length > 0 ? name.Trim() : "New outfit", category.Length > 0 ? category : null, profileId, c =>
+            {
+                if (image == shown && edit is { } now)
+                    edit = now with { Studio = c };
+            });
         if (has && ImGui.Button("Remove Screenshot", new Vector2(box.X, 0)))
             (image, edit) = (null, null);
 
@@ -279,8 +294,9 @@ public sealed partial class SaveOutfitWindow : Window
             error = "A screenshot is already being taken.";
     }
 
-    private void OnCaptured(string file)
+    private void OnCaptured(string file, Wardrobe.Core.Imaging.NormalRect? player)
     {
+        capturedPlayer = player;
         if (!IsOpen)
         {
             TryDelete(file); // the dialog was closed meanwhile
@@ -308,8 +324,8 @@ public sealed partial class SaveOutfitWindow : Window
     /// <summary>The screenshot is ready: crop it (if chosen) or use it as it is.</summary>
     private void AfterCapture(string file)
     {
-        if (screenshots.Options.OpenEditor)
-            OpenEditor(file, null);
+        if (screenshots.Options.OpenEditor || screenshots.Options.Background != BackgroundMode.Original)
+            OpenEditor(file, null, screenshots.BackgroundFor(capturedPlayer));
         else
             (image, edit) = (file, null);
     }
@@ -387,7 +403,7 @@ public sealed partial class SaveOutfitWindow : Window
             OpenEditor(source, edit);
     }
 
-    private void OpenEditor(string source, PictureEdit? current)
+    private void OpenEditor(string source, PictureEdit? current, BackgroundRequest? background = null)
     {
         editorOpen = true;
         editor.Open(source, current, name.Trim().Length > 0 ? name.Trim() : "New outfit", r =>
@@ -403,9 +419,11 @@ public sealed partial class SaveOutfitWindow : Window
 
             if (r.ImageFile != source)
                 importedThisTime.Add(r.ImageFile); // made now: removed again unless the outfit is saved with it
+            if (r.Edit?.Mask?.MaskFile is { } maskFile && maskFile != current?.Mask?.MaskFile)
+                importedThisTime.Add(maskFile);
             image = r.ImageFile;
             edit = r.Edit;
-        }, () => editorOpen = false, TakeScreenshot);
+        }, () => editorOpen = false, TakeScreenshot, background);
     }
 
     /// <summary>The game's screenshot folder (Documents\My Games\FINAL FANTASY XIV - A Realm Reborn\screenshots) when it exists.</summary>

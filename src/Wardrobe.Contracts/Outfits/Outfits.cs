@@ -100,8 +100,8 @@ public sealed record Outfit(
     /// <summary>The untouched screenshot the picture comes from (ImageFile itself when it was never edited).</summary>
     public string? OriginalImage => PictureEdit?.OriginalFile ?? ImageFile;
 
-    /// <summary>Every picture file this outfit uses (the shown picture and its original).</summary>
-    public IEnumerable<string> PictureFiles => new[] { ImageFile, PictureEdit?.OriginalFile }.OfType<string>().Distinct();
+    /// <summary>Every picture file this outfit uses (the shown picture, its original and its background removal mask).</summary>
+    public IEnumerable<string> PictureFiles => new[] { ImageFile, PictureEdit?.OriginalFile, PictureEdit?.Mask?.MaskFile }.OfType<string>().Distinct();
 }
 
 /// <summary>User-owned outfits. Only explicit user actions write here.</summary>
@@ -227,6 +227,7 @@ public enum PictureAspect
 /// clockwise, then mirrored (<see cref="FlipH"/>, <see cref="FlipV"/>, as seen on screen); the crop (<see cref="X"/>, <see cref="Y"/>,
 /// <see cref="Width"/>, <see cref="Height"/>, 0–1) is taken from that turned and mirrored image. <see cref="Swapped"/> turns a
 /// preset's shape to the other orientation (portrait ↔ landscape). <see cref="Revision"/> counts how often it was edited.
+/// <see cref="Mask"/>, <see cref="Character"/> and <see cref="Studio"/> are optional: outfits saved before them read as null.
 /// </summary>
 public sealed record PictureEdit(
     string OriginalFile,
@@ -239,4 +240,10 @@ public sealed record PictureEdit(
     int Rotation,
     bool FlipH,
     bool FlipV,
-    int Revision);
+    int Revision,
+    // Background removal (null = the screenshot as taken). The mask belongs to the original, so it survives re-cropping.
+    PictureMask? Mask = null,
+    // Where the character is in the shown picture (measured from its transparency when the picture was made).
+    CharacterBox? Character = null,
+    // This outfit's own Wardrobe Studio choice (null = inherit from category, profile or the global default).
+    StudioChoice? Studio = null);

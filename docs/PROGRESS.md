@@ -1,5 +1,47 @@
 # Progress
 
+## 2026-12-06 — Background removal, Wardrobe Studio, outfit variants
+
+### Done
+- **Background removal** (approved: ONNX Runtime DirectML 1.24.4 with CPU fallback; ISNet anime model downloaded on first use with consent,
+  pinned revision + SHA-256). New project `Wardrobe.Segmentation` (`OnnxSegmenter`: lazy session, unloaded after 90 s idle, natives loaded by
+  full path, telemetry off). Core `Imaging`: `MaskOps` (refine, feather, strokes, cutout with colour decontamination, measure),
+  `CharacterCutout` (whole-picture pass, centre pass for wide scenes, closer pass; keeps the main character's regions), `ModelDownloader`.
+  The mask is stored next to the original (`PictureEdit.Mask`); the shown picture becomes a PNG with alpha. Player's on-screen position
+  (WorldToScreen) is the hint for new screenshots, the saved crop for existing ones.
+- Capture panel "Background mode" (Original / No background / Studio), Auto-center, Refine edges, Ground shadow. Editor section with
+  consent + download progress, progress/cancel, before view, sensitivity, feather, decontamination, restore/erase brushes, undo/redo/reset.
+  Right-click "Remove Background…" on cards and a button in Edit Outfit.
+- **Wardrobe Studio**: `StudioLayout` (framing, alignment, uniform / preserve-relative scaling, warnings), `StudioService` (8 built-in
+  presets, custom presets, outfit → category → profile → default), `StudioPainter` (render-time compositing: solid/linear/radial/image
+  backgrounds, vignette, soft shadow, border). Gallery cards with a measured character use it. `StudioWindow`: preset list and editor,
+  assignment to categories/profiles, live preview + mini gallery + before view, per-outfit framing (Apply/Cancel), Standardize Portraits
+  (`PortraitBatch`: scope, untick list, progress, cancel, per-picture errors, Undo/Keep).
+- **Outfit variants**: `OutfitFamilies` (settings key `outfits.families`; outfits unchanged, so existing ones stay standalone; one family per
+  outfit, no nesting; ids of deleted outfits pruned; default/selection always valid), `Group` (one card per family, search/category over all
+  variants, worn variant shown), name `Suggest`ions. Card dropdown, picture-menu actions, family-aware delete, Group variants toggle,
+  `ManageVariantsWindow` (rename, drag/arrow reorder, default, edit, duplicate, add existing, make standalone, delete, ungroup).
+  `OutfitDeleter` shares the delete path (automation first, unused pictures, family prune).
+- Tests: `StudioTests` (mask ops, layout, presets) and `OutfitFamilyTests` (9). Build clean (Debug and Release); 520 tests, 515 passed,
+  5 skipped. Release zip 36.9 MB (ONNX Runtime + DirectML natives).
+
+### Verified outside the game
+- The model runs through ONNX Runtime + DirectML on this PC's GPU (test harness on real screenshots): ~7 s first start, 0.08–1 s per picture.
+
+### Not verified yet (needs the game)
+- [ ] The plugin loads with the new natives; model download, removal and Apply from the editor in game.
+- [ ] Transparent PNGs keep alpha through Dalamud's saver (read from Dalamud's source, not seen at runtime).
+- [ ] Player on-screen hint (WorldToScreen) points at the character, also in GPose.
+- [ ] Studio cards, Studio window, Standardize Portraits and Undo.
+- [ ] Variant dropdown, picture-menu actions, Manage Variants (drag reorder), family delete choices, Add Variant from Current Look.
+
+### Known limitations
+- Busy scenes without a hint (an imported screenshot with no crop) can keep parts of the background; crop closer and remove again.
+- Studio draws only pictures whose background was removed (others look as before). Framing presets use adult body proportions.
+- No multi-select in the gallery: Standardize Portraits uses scope + an untick list instead of "selected outfits".
+- A variant's Studio preset falls back to the family's category (there is no separate family-level preset).
+- Native character-only rendering and chroma key were not built (they need render hooks; separate approval).
+
 ## 2026-12-06 — Idle mods in outfits
 
 ### Done

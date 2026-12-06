@@ -103,6 +103,39 @@ public static class PixelOps
         return PixelImage.Tight(width, height, output);
     }
 
+    /// <summary>
+    /// <see cref="Resize"/> for pictures with transparency: colours are weighted by their alpha while averaging, so the see-through
+    /// background's colour (often black) does not bleed into the edges as a dark halo.
+    /// </summary>
+    public static PixelImage ResizeTransparent(PixelImage image, int width, int height)
+    {
+        var packed = Pack(image);
+        if (width >= packed.Width && height >= packed.Height)
+            return packed;
+        var pre = (byte[])packed.Pixels.Clone();
+        for (var i = 0; i < pre.Length; i += 4)
+        {
+            var a = pre[i + 3];
+            pre[i] = (byte)((pre[i] * a + 127) / 255);
+            pre[i + 1] = (byte)((pre[i + 1] * a + 127) / 255);
+            pre[i + 2] = (byte)((pre[i + 2] * a + 127) / 255);
+        }
+
+        var small = Resize(PixelImage.Tight(packed.Width, packed.Height, pre), width, height);
+        var px = small.Pixels;
+        for (var i = 0; i < px.Length; i += 4)
+        {
+            var a = px[i + 3];
+            if (a == 0)
+                continue;
+            px[i] = (byte)Math.Min(255, (px[i] * 255 + a / 2) / a);
+            px[i + 1] = (byte)Math.Min(255, (px[i + 1] * 255 + a / 2) / a);
+            px[i + 2] = (byte)Math.Min(255, (px[i + 2] * 255 + a / 2) / a);
+        }
+
+        return small;
+    }
+
     /// <summary>Copies the picture without row padding.</summary>
     public static PixelImage Pack(PixelImage image)
     {

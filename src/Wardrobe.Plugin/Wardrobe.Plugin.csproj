@@ -1,7 +1,7 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
 
   <PropertyGroup>
-    <Version>0.1.13.0</Version>
+    <Version>1.0.0.0</Version>
     <AssemblyName>Wardrobe</AssemblyName>
     <RootNamespace>Wardrobe.Plugin</RootNamespace>
     <Description>Intelligent mod library, visual wardrobe and outfit manager.</Description>
@@ -21,6 +21,19 @@
     <ProjectReference Include="..\Wardrobe.Database\Wardrobe.Database.csproj" />
     <ProjectReference Include="..\Wardrobe.GameData\Wardrobe.GameData.csproj" />
     <ProjectReference Include="..\Wardrobe.Integrations.Glamourer\Wardrobe.Integrations.Glamourer.csproj" />
+    <ProjectReference Include="..\Wardrobe.Segmentation\Wardrobe.Segmentation.csproj" />
   </ItemGroup>
+
+  <!-- ONNX Runtime / DirectML bring debug builds, symbols, import libraries, ARM/x86 copies and a second copy of onnxruntime.dll that the
+       game never uses. Wardrobe loads runtimes/win-x64/native/onnxruntime.dll and DirectML.dll by full path (OnnxSegmenter). -->
+  <Target Name="TrimNativeExtras" AfterTargets="Build" BeforeTargets="DefaultDalamudPackagerDebug;DefaultDalamudPackagerRelease">
+    <ItemGroup>
+      <NativeExtra Include="$(OutputPath)DirectML.Debug.dll;$(OutputPath)DirectML.Debug.pdb;$(OutputPath)DirectML.pdb" />
+      <NativeExtra Include="$(OutputPath)onnxruntime.dll;$(OutputPath)onnxruntime_providers_shared.dll" />
+      <NativeExtra Include="$(OutputPath)runtimes\**\*.lib" />
+      <NativeExtra Include="$(OutputPath)runtimes\win-arm64\native\onnxruntime*;$(OutputPath)runtimes\win-x86\native\onnxruntime*" />
+    </ItemGroup>
+    <Delete Files="@(NativeExtra)" />
+  </Target>
 
 </Project>

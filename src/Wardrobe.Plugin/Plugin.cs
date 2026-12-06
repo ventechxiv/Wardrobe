@@ -136,14 +136,24 @@ public sealed class Plugin : IDalamudPlugin
                 sp.GetRequiredService<IUserNotifier>()))
             .AddSingleton(sp => new AutomationPump(framework, sp.GetRequiredService<AutomationService>()))
             .AddSingleton(sp => new PictureRenderer(sp.GetRequiredService<OutfitImages>(), textures, textureReadback))
+            .AddSingleton(_ => new Wardrobe.Core.Imaging.ModelDownloader(Path.Combine(pi.ConfigDirectory.FullName, "models")))
+            .AddSingleton<Wardrobe.Core.Imaging.ISegmenter>(sp => new Wardrobe.Segmentation.OnnxSegmenter(sp.GetRequiredService<Wardrobe.Core.Imaging.ModelDownloader>(),
+                pi.AssemblyLocation.DirectoryName ?? AppContext.BaseDirectory, m => log.Info(m)))
+            .AddSingleton<BackgroundRemover>()
+            .AddSingleton<Wardrobe.Core.Studio.StudioService>()
             .AddSingleton<ScreenshotEditorWindow>()
             .AddSingleton<ICaptureHost>(sp => new DalamudCaptureHost(textures, textureReadback, gameGui, keyState, sp.GetRequiredService<IGameStateSource>(),
-                sp.GetRequiredService<OutfitImages>()))
+                sp.GetRequiredService<OutfitImages>(), objectTable))
             .AddSingleton(sp => new ScreenshotCapture(sp.GetRequiredService<ICaptureHost>()))
             .AddSingleton<ScreenshotTaker>()
             .AddSingleton<OutfitPictures>()
             .AddSingleton<AutomateOutfitWindow>()
             .AddSingleton<AutomationWindow>()
+            .AddSingleton<PortraitBatch>()
+            .AddSingleton<StudioWindow>()
+            .AddSingleton<Wardrobe.Core.Outfits.OutfitFamilies>()
+            .AddSingleton<OutfitDeleter>()
+            .AddSingleton<ManageVariantsWindow>()
             .AddSingleton<OutfitsTab>()
             .AddSingleton<LibraryNavigator>()
             .AddSingleton<PanelLayout>()
@@ -160,6 +170,8 @@ public sealed class Plugin : IDalamudPlugin
         windows.AddWindow(services.GetRequiredService<AutomateOutfitWindow>());
         windows.AddWindow(services.GetRequiredService<AutomationWindow>());
         windows.AddWindow(services.GetRequiredService<ScreenshotEditorWindow>());
+        windows.AddWindow(services.GetRequiredService<StudioWindow>());
+        windows.AddWindow(services.GetRequiredService<ManageVariantsWindow>());
         var whatsNew = services.GetRequiredService<WhatsNewWindow>();
         windows.AddWindow(whatsNew);
         services.GetRequiredService<AutomationPump>();
@@ -264,6 +276,7 @@ public sealed class Plugin : IDalamudPlugin
     private void DrawUi()
     {
         DalamudCaptureHost.MainViewportId = Dalamud.Bindings.ImGui.ImGui.GetMainViewport().ID;
+        DalamudCaptureHost.MainViewportSize = Dalamud.Bindings.ImGui.ImGui.GetMainViewport().Size;
         if (!capture.HidesWardrobe)
             windows.Draw();
         screenshots.DrawOverlay();

@@ -3,6 +3,8 @@ using System.Text.Json;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
 using Wardrobe.Contracts.Imports;
+using Wardrobe.Contracts.Outfits;
+using Wardrobe.Core.Imaging;
 using Wardrobe.Core.Outfits;
 
 namespace Wardrobe.UI;
@@ -63,19 +65,60 @@ public sealed class ScreenshotTaker(ScreenshotCapture capture, ISettingsStore se
     /// Takes a screenshot with the current options. <paramref name="onFile"/> gets the new file in outfit-images, <paramref name="onError"/>
     /// the reason it failed (not called when the user cancelled). Both run on the framework thread. False when one is already running.
     /// </summary>
-    public bool Take(Action<string> onFile, Action<string> onError)
+    public bool Take(Action<string, NormalRect?> onFile, Action<string> onError)
         => capture.Start(Options, r =>
         {
             if (r.File is { } f)
-                onFile(f);
+                onFile(f, r.Player);
             else if (!r.Cancelled)
                 onError(r.Error ?? "The screenshot could not be taken.");
         });
 
-    /// <summary>The compact settings panel (delay and switches), for the Save Outfit window.</summary>
+    /// <summary>
+    /// What the crop editor should do with a new screenshot, from the background settings: remove the background (with the player's
+    /// screen position as the hint) and which Studio presentation the outfit gets.
+    /// </summary>
+    public BackgroundRequest? BackgroundFor(NormalRect? player)
+    {
+        var s = Options;
+        if (s.Background == BackgroundMode.Original)
+            return null;
+        var studio = new StudioChoice(
+            PresetId: s.Background == BackgroundMode.Transparent ? "transparent" : null,
+            Framing: s.AutoFrame ? null : StudioFraming.Custom,
+            Shadow: s.GroundShadow ? true : null);
+        return new BackgroundRequest(true, player, s.RefineEdges, studio);
+    }
+
+    /// <summary>The compact settings panel (background, delay and switches), for the Save Outfit window.</summary>
     public void DrawSettings(float width)
     {
         var s = Options;
+        ImGui.TextUnformatted("Background mode");
+        foreach (var (mode, label, tip) in new[]
+                 {
+                     (BackgroundMode.Original, "Original screenshot", "Keep the scene behind your character."),
+                     (BackgroundMode.Transparent, "No background",
+                         "Cut your character out with real transparency (on your PC; nothing is uploaded). The card shows no backdrop."),
+                     (BackgroundMode.Studio, "Studio background", "Cut your character out and show it on your Wardrobe Studio backdrop."),
+                 })
+        {
+            if (ImGui.RadioButton(label, s.Background == mode))
+                Set(s = s with { Background = mode });
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip(tip);
+        }
+
+        if (s.Background != BackgroundMode.Original)
+        {
+            Check("Auto-center character", s.AutoFrame, v => s with { AutoFrame = v },
+                "Frame the character automatically on the card (full body, feet on a common line, centred). Off: shown as cropped.");
+            Check("Refine hair and tail edges", s.RefineEdges, v => s with { RefineEdges = v },
+                "Take the old background's colour out of soft edges, so no fringe shows on the new background.");
+            Check("Add ground shadow", s.GroundShadow, v => s with { GroundShadow = v }, "A soft shadow under the feet on the card (display only).");
+        }
+
+        ImGui.Separator();
         ImGui.TextUnformatted("Capture delay");
         ImGui.SetNextItemWidth(width);
         if (ImGui.BeginCombo("##capturedelay", DelayName(s.DelaySeconds)))
