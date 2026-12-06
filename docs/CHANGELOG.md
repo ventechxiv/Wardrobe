@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.11.0 — 2026-12-05
+- **What's new window.** After Wardrobe updates, a window shows what changed since the version you used last (once per update). Open it any time with `/wardrobe changelog`, which lists every version.
+- Save Outfit has an "Add new category" box under the Category dropdown: type a name and press Add category (or Enter) to put the outfit in a category of your own. It joins the dropdown for other outfits once the outfit is saved.
+
 ## 0.1.10.0 — 2026-12-05
 - The tags list in "Edit categories & tags" now scrolls in its own box when a mod has many tags, so the categories below stay on screen.
 
@@ -29,38 +33,38 @@
 - Wardrobe's windows now stay open in GPose, so you can take screenshots there.
 - Note: ReShade effects are probably not included in the picture (the frame is taken before plugin overlays are drawn, and ReShade usually applies its effects later). The game's own effects, GPose filters and depth of field are included.
 
-## 0.1.6.0 â€” 2026-12-05
+## 0.1.6.0 — 2026-12-05
 - **Fix:** notes such as "made for another body type", "belongs to another profile" or "not analysed yet" no longer stop Wear This or job automation. The outfit is worn straight away and the note is shown in the message. Only missing mods, a snapshot that would switch mods off, or Glamourer not running still ask first.
 - **Screenshot editor.** Importing a screenshot (Save Outfit, Edit, or a card) now opens "Edit Outfit Screenshot": drag the crop box around your character, resize it by its corners and edges, zoom with the mouse wheel, move the picture, turn it left or right and mirror it, with a rule-of-thirds grid and the area outside the crop darkened. A live preview shows exactly how the outfit card will look. Apply Crop, Use Original (skip cropping) or Cancel (keeps the previous picture).
 - Crop shapes: Wardrobe Card (the default, the exact shape of the card picture), Freeform, Original, 3:4, 2:3, 4:5, 1:1 and 16:9, with portrait/landscape where it makes sense.
 - Cropping is non-destructive: the original screenshot is kept at full resolution and every crop is made again from it, so you can re-crop any time (Edit Screenshot in the Save Outfit and Edit windows, or right-click a card's picture) without importing again or losing quality. Crops are remembered across restarts.
 - Editing a screenshot changes only the picture, never the outfit's look, dyes, mods, priorities or automation.
 
-## 0.1.5.0 â€” 2026-12-05
+## 0.1.5.0 — 2026-12-05
 - **Job-based outfit automation.** The lightning bolt on an outfit card opens "Outfit Automation": pick the jobs (grouped like the game: tanks, healers, melee, physical and magical ranged, limited jobs, crafters, gatherers, base classes, with their icons and Select all) and the outfit is worn when you switch to one of them. Options: apply on login, wait until combat ends, and respect outfits you wear by hand until your next job change. Rules belong to a character profile or to every character, and can be turned off without deleting them.
 - Cards show which jobs wear the outfit ("BLM", "PLD, DRK", "All crafters"); hover for the full list.
-- A job belongs to one outfit per profile. Giving it to another outfit asks first ("Black Mage is currently assigned to â€¦ Replace with â€¦?").
+- A job belongs to one outfit per profile. Giving it to another outfit asks first ("Black Mage is currently assigned to … Replace with …?").
 - The bolt in the Outfits toolbar opens the Automation Rules window: every job assignment with its outfit and profile, filters by profile and role, Edit and Remove, a global on/off and pause, Resume, and what happens on jobs without an outfit (keep what you're wearing, wear a default outfit, or restore your look from before automation).
 - Automation uses the same steps as Wear This (and Undo still works). It waits while you're loading, zoning, in a cutscene or (if chosen) in combat, and never changes your real gear or gearsets. Outfits that would need a look first (missing mods and similar) are not applied; you're told why.
 - If Glamourer's own automation covers the same jobs, Wardrobe says so. It never changes Glamourer's automation and never fights it.
 - Deleting an outfit warns that its automation goes with it.
 
-## 0.1.4.0 â€” 2026-12-05
+## 0.1.4.0 — 2026-12-05
 - The Outfits tab is now a picture gallery: every outfit is a card with its screenshot, name, and its own Wear This, Edit and Delete buttons. Cards rearrange as you resize the window; card size, Fit/Fill pictures, sorting and a list view are in the toolbar, along with search, category and favourite filters.
-- Wear This puts the outfit on with one click. It only stops to ask when something needs you (missing mods, a snapshot that would switch mods off, Glamourer not runningâ€¦). Undo still reverts it.
+- Wear This puts the outfit on with one click. It only stops to ask when something needs you (missing mods, a snapshot that would switch mods off, Glamourer not running…). Undo still reverts it.
 - An "Applied" badge shows on the outfit you're wearing, once Wardrobe has checked its mods and look are really in place.
-- Glamourer designs moved to "Import Glamourer Designsâ€¦".
-- Edit shows each mod's saved priority and options, the changed items and "Preview changesâ€¦". Renaming an outfit or changing its picture no longer replaces its saved mod settings.
+- Glamourer designs moved to "Import Glamourer Designs…".
+- Edit shows each mod's saved priority and options, the changed items and "Preview changes…". Renaming an outfit or changing its picture no longer replaces its saved mod settings.
 
-## 0.1.3.0 â€” 2026-12-05
-- New **Save Outfit** window (Outfits â†’ "Save current lookâ€¦" / "Edit"): picture from a screenshot, name, category, tags, capture mode (Complete Outfit, Appearance Only, Full Collection Snapshot), which parts of the look to keep (gear, customization, dyes, advanced dyes, mods, priorities, options, changed items) and personal notes.
+## 0.1.3.0 — 2026-12-05
+- New **Save Outfit** window (Outfits → "Save current look…" / "Edit"): picture from a screenshot, name, category, tags, capture mode (Complete Outfit, Appearance Only, Full Collection Snapshot), which parts of the look to keep (gear, customization, dyes, advanced dyes, mods, priorities, options, changed items) and personal notes.
 - Outfits now save your complete Glamourer look and each mod's priority. Wearing one puts back exactly the parts you ticked, with the usual preview and Undo.
 - The outfit page shows its picture, category, tags, what it restores and the items its mods change.
 
-## 0.1.2.0 â€” 2026-12-01
+## 0.1.2.0 — 2026-12-01
 - Saved copies ("Save as new mod", "Wear for everyone") now *move* the item: the copy no longer changes the original item (its model, materials, textures and metadata are taken out of every option), so it doesn't conflict with another mod on that item. The rest of the mod is unchanged. Wear for everyone warns when the original mod is still on.
 
-## 0.1.1.0 â€” 2026-12-01
+## 0.1.1.0 — 2026-12-01
 - Outfits only switch off mods that change the same files as the outfit's mods (shared body/skin files don't count); everything else stays on, and the outfit's mods are raised above what remains.
 - Downloads: archives (.zip, and now .7z and .rar) holding mod packages are imported whole: every package inside, each disabled. "Only this" still imports one.
 - "Save as new mod" / "Wear for everyone" save the whole mod (all its options) plus a "Wardrobe: <item>" option, instead of only the changed item.
@@ -69,11 +73,11 @@
 - "Change item" can save the change as a new mod (.pmp) to keep or share, and optionally import it into Penumbra (disabled). The package credits the original author; share it only where the author allows.
 - Fix: the inspector's buttons wrap to the next line instead of being cut off.
 - "Change item" can now apply: the mod shows on the chosen item in your current collection through a temporary mod (the mod and Penumbra's files are untouched), Wardrobe checks what Penumbra loads, re-applies it after Penumbra restarts, and removes it on request. "Change and Wear" also puts the item on with Glamourer and restores your previous look when removed.
-- Library navigation redesign: a short sidebar (Library: All, Favourites, Recently Added, Enabled; nine categories with icons and right-aligned counts; Unclassified / Needs Review) with sub-categories as filter buttons above the mods (Clothing â†’ Tops â†’ Shirts â€¦), a clickable breadcrumb, an optional collapsible folder tree (accordion option), pins, "hide empty", and a resizable sidebar. The old "Other" category is split into Weapons & Effects, Minions, Mounts, Audio and Utilities. Counts are unique mods and follow the search. Choices are remembered. Stored categories and your corrections are unchanged.
+- Library navigation redesign: a short sidebar (Library: All, Favourites, Recently Added, Enabled; nine categories with icons and right-aligned counts; Unclassified / Needs Review) with sub-categories as filter buttons above the mods (Clothing → Tops → Shirts …), a clickable breadcrumb, an optional collapsible folder tree (accordion option), pins, "hide empty", and a resizable sidebar. The old "Other" category is split into Weapons & Effects, Minions, Mounts, Audio and Utilities. Counts are unique mods and follow the search. Choices are remembered. Stored categories and your corrections are unchanged.
 - Items and Equipment are one tab: "Gear (all items)" is the equipment browser (now also says which mod shows), the other kinds list what your mods change (weapons, mounts, minions, fashion accessories, emotes).
-- "Change itemâ€¦" in the inspector: preview showing a gear mod on another item in the same slot â€” every file, the metadata, which races get the mod's model, other items on that model, mods and reservations already on it. Preview only; nothing is changed.
+- "Change item…" in the inspector: preview showing a gear mod on another item in the same slot — every file, the metadata, which races get the mod's model, other items on that model, mods and reservations already on it. Preview only; nothing is changed.
 - Equipment tab: every gear item with the mods that change its model, items that share the model, status (available, has mods, in use, conflict, reserved), "free items in this slot", and reservations.
-- Conflicts tab: every pair of enabled mods that change the same files, who wins, undecided ties, mods that change nothing, protected mods losing files, with a suggestion and one-click "Make â€¦ win" / "Disableâ€¦" / "Ask Penumbra who shows".
+- Conflicts tab: every pair of enabled mods that change the same files, who wins, undecided ties, mods that change nothing, protected mods losing files, with a suggestion and one-click "Make … win" / "Disable…" / "Ask Penumbra who shows".
 - Outfits tab lists your Glamourer designs: see the mods each design links, apply a design as an outfit (preview, undo, Smart Priority), or save it as an outfit.
 - "Save current look" preselects only the mods that change the items you are wearing (from Glamourer).
 - Fix: clicking "Wear this" broke the window's layout state (ImGui disabled-stack mismatch) and did nothing; it now always reports what happened and keeps your dyes.
@@ -99,8 +103,8 @@
 - Search finds mods by the game item they change.
 - Categories: Mounts, Minions and Fashion accessories from game data; the "Props" guess is gone (those were minion replacements).
 - Fix: weapon and monster base IDs were not parsed (regex escape lost).
-- Metadata classification: mod names, tags and option names refine clothing styles (skirts, boots, crop tops, â€¦) where the game files support it.
-- Derived tags for body frameworks (Bibo+, YAB, Rue, TBSE, Gen3, â€¦) and Au Ra scales, searchable, with evidence.
+- Metadata classification: mod names, tags and option names refine clothing styles (skirts, boots, crop tops, …) where the game files support it.
+- Derived tags for body frameworks (Bibo+, YAB, Rue, TBSE, Gen3, …) and Au Ra scales, searchable, with evidence.
 - Categories column shows the most specific category.
 - Manual corrections: right-click (or double-click) a mod to fix its categories and tags. Corrections survive rescans and rule changes; "Reset to automatic" undoes them.
 - "Needs review" list in the sidebar: mods with no category or low confidence, until corrected or marked reviewed.

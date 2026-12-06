@@ -1,5 +1,21 @@
 # Progress
 
+## 2026-12-05 — In-game changelog ("What's new")
+
+### Done
+- `docs/CHANGELOG.md` is embedded in Wardrobe.Core (`Wardrobe.CHANGELOG.md`); `Core/About/ReleaseNotes` parses the released sections
+  (Unreleased is skipped) and picks those newer than the last version seen. `UI/WhatsNewWindow` opens once after an update (key
+  `whatsnew.last_seen_version` in the settings store, checked after the database is ready); with nothing stored it shows only the current
+  version. `/wardrobe changelog` shows all versions. Repaired double-encoded dashes, ellipses and arrows in older CHANGELOG sections.
+  6 new tests. Build clean; tests pass. Not checked in game.
+
+## 2026-12-05 — "Add new category" in Save Outfit
+
+### Done
+- `SaveOutfitWindow.DrawFields`: a text box and "Add category" button under the Category combo set the outfit's category (matching an
+  existing name case-insensitively). Custom categories come from saved outfits (`OutfitService.Categories()`), so nothing new is stored.
+  Build clean; tests pass. Not checked in game.
+
 ## 2026-12-05 — Scrolling tags list in the correction window
 
 ### Done

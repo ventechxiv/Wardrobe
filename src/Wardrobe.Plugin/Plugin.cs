@@ -147,6 +147,7 @@ public sealed class Plugin : IDalamudPlugin
             .AddSingleton<LibraryNavigator>()
             .AddSingleton<PanelLayout>()
             .AddSingleton<MainWindow>()
+            .AddSingleton<WhatsNewWindow>()
             .BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
 
         mainWindow = services.GetRequiredService<MainWindow>();
@@ -158,11 +159,19 @@ public sealed class Plugin : IDalamudPlugin
         windows.AddWindow(services.GetRequiredService<AutomateOutfitWindow>());
         windows.AddWindow(services.GetRequiredService<AutomationWindow>());
         windows.AddWindow(services.GetRequiredService<ScreenshotEditorWindow>());
+        var whatsNew = services.GetRequiredService<WhatsNewWindow>();
+        windows.AddWindow(whatsNew);
         services.GetRequiredService<AutomationPump>();
 
-        commands.AddHandler(Command, new CommandInfo((_, _) => mainWindow.Toggle())
+        commands.AddHandler(Command, new CommandInfo((_, args) =>
         {
-            HelpMessage = "Open the Wardrobe window.",
+            if (args.Trim().Equals("changelog", StringComparison.OrdinalIgnoreCase))
+                whatsNew.ShowAll();
+            else
+                mainWindow.Toggle();
+        })
+        {
+            HelpMessage = "Open the Wardrobe window. /wardrobe changelog shows what changed in each version.",
         });
         commands.AddHandler(OutfitsCommand, new CommandInfo((_, _) => mainWindow.ShowOutfits())
         {
@@ -208,6 +217,10 @@ public sealed class Plugin : IDalamudPlugin
                     await services.GetRequiredService<AutomationService>().LoadAsync().ConfigureAwait(false);
                 }
                 catch (Exception ex) { log.Warning(ex, "Could not start the download watcher."); }
+
+                // After an update, shows what changed (once per version; the last version seen is kept in Wardrobe's settings).
+                try { await whatsNew.ShowIfUpdatedAsync(typeof(Plugin).Assembly.GetName().Version ?? new Version(0, 0)).ConfigureAwait(false); }
+                catch (Exception ex) { log.Warning(ex, "Could not check for release notes."); }
             }
 
             // Game data loads in parallel (it can take seconds); the mod list does not wait for it.

@@ -38,6 +38,7 @@ public sealed partial class SaveOutfitWindow : Window
     private long id;
     private string name = string.Empty;
     private string category = string.Empty;
+    private string newCategory = string.Empty;
     private string tags = string.Empty;
     private string notes = string.Empty;
     private CaptureMode mode = CaptureMode.CompleteOutfit;
@@ -105,6 +106,7 @@ public sealed partial class SaveOutfitWindow : Window
             id = 0;
             name = string.Empty;
             category = string.Empty;
+            newCategory = string.Empty;
             tags = string.Empty;
             notes = string.Empty;
             mode = CaptureMode.CompleteOutfit;
@@ -124,6 +126,7 @@ public sealed partial class SaveOutfitWindow : Window
             id = existing.Id;
             name = existing.Name;
             category = existing.Category ?? string.Empty;
+            newCategory = string.Empty;
             tags = string.Join(", ", existing.Tags ?? []);
             notes = existing.Note ?? string.Empty;
             mode = existing.Snapshot?.Mode ?? CaptureMode.CompleteOutfit;
@@ -434,6 +437,25 @@ public sealed partial class SaveOutfitWindow : Window
                     category = c;
             ImGui.EndCombo();
         }
+
+        // A custom category: typed here, it becomes the outfit's category and joins the dropdown once the outfit is saved.
+        Label(string.Empty, labelWidth);
+        var addWidth = ImGui.CalcTextSize("Add category").X + ImGui.GetStyle().FramePadding.X * 2;
+        ImGui.SetNextItemWidth(Math.Max(80 * scale, fieldWidth - addWidth - ImGui.GetStyle().ItemSpacing.X));
+        var submit = ImGui.InputTextWithHint("##addcategory", "Add new category", ref newCategory, 60, ImGuiInputTextFlags.EnterReturnsTrue);
+        ImGui.SameLine();
+        var trimmed = newCategory.Trim();
+        if (trimmed.Length == 0)
+            ImGui.BeginDisabled();
+        if ((ImGui.Button("Add category") || submit) && trimmed.Length > 0)
+        {
+            category = outfits.Categories().FirstOrDefault(c => string.Equals(c, trimmed, StringComparison.OrdinalIgnoreCase)) ?? trimmed;
+            newCategory = string.Empty;
+        }
+        if (trimmed.Length == 0)
+            ImGui.EndDisabled();
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip("Makes a new category and puts this outfit in it.\nIt appears in the dropdown for other outfits once this one is saved.");
 
         Label("Tags", labelWidth);
         ImGui.SetNextItemWidth(fieldWidth);

@@ -18,6 +18,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Shown in game by the "What's new" window. -->
+    <EmbeddedResource Include="..\..\docs\CHANGELOG.md" LogicalName="Wardrobe.CHANGELOG.md" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Wardrobe.Core.Tests" />
   </ItemGroup>
 
