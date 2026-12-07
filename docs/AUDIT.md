@@ -22,16 +22,18 @@ Outfits tab variants and toolbar), capture hint (`DalamudCaptureHost.PlayerOnScr
 | 7 | Low | Closing the Studio window silently kept a Standardize Portraits run, so its Undo disappeared. | Undo stays until Keep, the next run, or Wardrobe unloading (`PortraitBatch` is disposed by the container and keeps then). |
 | 8 | Low | Studio Framing opened from a family card previewed the variant's own category preset, while the card uses the family's category. | Window gets the card's category. |
 
-### Open (accepted for now)
+### Fixed after 1.0.0.2 (open findings 9–14)
 
-| # | Severity | Finding |
-|---|---|---|
-| 9 | Low | "Delete the Whole Family" deletes every variant, including ones of another character profile that the card doesn't show (the count shown includes them). Only possible when a family mixes profiles via Move to Outfit Family. |
-| 10 | Low | Grouped view uses the family's favourite star; variants' own stars are not shown or filtered on until the view is expanded. |
-| 11 | Low | If the screenshot editor is closed and reopened on the same picture while a removal is still finishing (cancel too late), that mask file is left unused in outfit-images. |
-| 12 | Low | A Studio background image that is replaced stays in outfit-images (small; not referenced). |
-| 13 | Low | A family change made in the few milliseconds before families finish loading would be overwritten by the load (the gallery shows no family actions' results until then, so practically unreachable). |
-| 14 | Low (pre-existing) | Other settings writers (`ui.outfits` preferences, panel layout, screenshot settings…) use the same unordered write pattern as #2; impact is a preference reverting after very quick changes. |
+| # | Severity | Finding | Fix |
+|---|---|---|---|
+| 9 | Low | "Delete the Whole Family" deleted every variant, including ones of another character profile that the card doesn't show (the count shown included them). Only possible when a family mixes profiles via Move to Outfit Family. | The card's popup and Manage Variants delete only the variants visible for the current profile and say how many of another profile stay. Manage Variants marks those rows with the profile's name. |
+| 10 | Low | Grouped view used only the family's favourite star; variants' own stars were not shown or filtered on until the view was expanded. | A family card is a favourite if the family or any variant is. Behaviour change: un-starring a family card also clears its variants' stars (otherwise the star could not be turned off). Test `A_starred_variant_stars_its_family_card` (fails on the old code). |
+| 11 | Low | If the screenshot editor was closed and reopened on the same picture while a removal was still finishing, that mask file was left unused in outfit-images. | Resetting the editor deletes the mask of a removal that finishes after it was dropped. |
+| 12 | Low | A Studio background image that was replaced stayed in outfit-images. | Replaced or deleted presets' images are deleted once no preset, the current draft or an outfit uses them. Behaviour change: closing the Studio window discards unsaved preset edits (needed so the draft's image is not kept by a closed window). |
+| 13 | Low | A family change made before families finished loading would be overwritten by the load. | `LoadAsync` is shared (retried after a failure) and every change waits for it. Test `A_change_made_while_families_load_keeps_the_stored_families` (fails on the old code). |
+| 14 | Low (pre-existing) | Other settings writers (`ui.outfits` preferences, panel layout, screenshot settings…) used the same unordered write pattern as #2. | Fixed in the store for every key: `SqliteImportStore.SetAsync` takes a ticket per call and skips a write that a newer one for the same key has overtaken; writes run one at a time. Test `Rapid_settings_writes_end_with_the_newest_value` (real SQLite store; fails on the old code). |
+
+Not run in game: the delete popup note, Manage Variants marks, Studio close/background cleanup.
 
 ### Checked, no finding
 
@@ -46,4 +48,4 @@ Outfits tab variants and toolbar), capture hint (`DalamudCaptureHost.PlayerOnScr
 - Families never nest and an outfit is in at most one (normalised on load: duplicates, empty families, invalid default/selection).
 - Licences: ONNX Runtime (MIT), DirectML redistributable, ISNet model (Apache-2.0, not redistributed) are listed in `LICENSE_NOTICES.md`.
 
-Build clean; 522 tests, 517 passed, 5 skipped (opt-in real-library tests).
+Build clean; 522 tests, 517 passed, 5 skipped (opt-in real-library tests). After fixing 9–14: 525 tests, 520 passed, 5 skipped.

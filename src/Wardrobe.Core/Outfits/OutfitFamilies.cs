@@ -13,7 +13,8 @@ public sealed record GalleryEntry(Outfit Shown, OutfitFamily? Family, IReadOnlyL
 
     public bool HasVariants => Family is not null && Variants.Count > 1;
 
-    public bool Favourite => Family?.Favourite ?? Shown.Favourite;
+    /// <summary>Starred: the family, or any of its variants (a variant starred before it joined keeps the card starred).</summary>
+    public bool Favourite => Family is null ? Shown.Favourite : Family.Favourite || Variants.Any(v => v.Favourite);
 
     public string? Category => Family is null ? Shown.Category : Family.Category ?? Shown.Category;
 }
@@ -30,6 +31,8 @@ public sealed class OutfitFamilies(ISettingsStore settings)
     private static readonly JsonSerializerOptions Json = new();
     private readonly Lock gate = new();
     private readonly SemaphoreSlim writes = new(1, 1);
+    private readonly Lock loadGate = new();
+    private Task? loading;
     private List<OutfitFamily> families = [];
 
     public bool Loaded { get; private set; }
@@ -43,7 +46,33 @@ public sealed class OutfitFamilies(ISettingsStore settings)
         }
     }
 
-    public async Task LoadAsync(CancellationToken ct = default)
+    /// <summary>
+    /// Reads the saved families, once; every change waits for this first, so a change made while loading is not overwritten by the load
+    /// (and a save never replaces families it has not read yet). A failed read is tried again on the next call.
+    /// </summary>
+    public Task LoadAsync(CancellationToken ct = default)
+    {
+        lock (loadGate)
+        {
+            if (loading is null || loading.IsFaulted || loading.IsCanceled)
+                loading = LoadCoreAsync(ct);
+            return loading;
+        }
+    }
+
+    private async Task AfterLoad(Func<Task> change)
+    {
+        await LoadAsync().ConfigureAwait(false);
+        await change().ConfigureAwait(false);
+    }
+
+    private async Task<T> AfterLoad<T>(Func<Task<T>> change)
+    {
+        await LoadAsync().ConfigureAwait(false);
+        return await change().ConfigureAwait(false);
+    }
+
+    private async Task LoadCoreAsync(CancellationToken ct)
     {
         try
         {
@@ -76,9 +105,12 @@ public sealed class OutfitFamilies(ISettingsStore settings)
 
     /// <summary>Makes a new family from outfits (each leaves any family it was in). The first is the default.</summary>
     public Task<OutfitFamily> CreateAsync(string name, IReadOnlyList<long> outfitIds, string? category = null, bool favourite = false)
+        => outfitIds.Count == 0
+            ? throw new ArgumentException("A family needs at least one outfit.", nameof(outfitIds))
+            : AfterLoad(() => CreateCore(name, outfitIds, category, favourite));
+
+    private Task<OutfitFamily> CreateCore(string name, IReadOnlyList<long> outfitIds, string? category, bool favourite)
     {
-        if (outfitIds.Count == 0)
-            throw new ArgumentException("A family needs at least one outfit.", nameof(outfitIds));
         OutfitFamily created;
         lock (gate)
         {
@@ -104,11 +136,13 @@ public sealed class OutfitFamilies(ISettingsStore settings)
     /// Adds outfits to a family (moving them out of any other family). When <paramref name="outfitId"/>'s own family is gone, the
     /// family is made around <paramref name="anchor"/>: adding a variant to a standalone outfit turns it into a family named after it.
     /// </summary>
-    public Task<OutfitFamily> AddAsync(Outfit anchor, IReadOnlyList<long> outfitIds)
+    public Task<OutfitFamily> AddAsync(Outfit anchor, IReadOnlyList<long> outfitIds) => AfterLoad(() => AddCore(anchor, outfitIds));
+
+    private Task<OutfitFamily> AddCore(Outfit anchor, IReadOnlyList<long> outfitIds)
     {
         var family = FamilyOf(anchor.Id);
         if (family is null)
-            return CreateAsync(anchor.Name, [anchor.Id, .. outfitIds.Where(i => i != anchor.Id)], anchor.Category, anchor.Favourite);
+            return CreateCore(anchor.Name, [anchor.Id, .. outfitIds.Where(i => i != anchor.Id)], anchor.Category, anchor.Favourite);
         OutfitFamily updated;
         lock (gate)
         {
@@ -123,7 +157,9 @@ public sealed class OutfitFamilies(ISettingsStore settings)
     }
 
     /// <summary>Moves an outfit into another family (or out of all of them with <paramref name="familyId"/> null).</summary>
-    public Task MoveAsync(long outfitId, long? familyId)
+    public Task MoveAsync(long outfitId, long? familyId) => AfterLoad(() => MoveCore(outfitId, familyId));
+
+    private Task MoveCore(long outfitId, long? familyId)
     {
         lock (gate)
         {
@@ -162,7 +198,9 @@ public sealed class OutfitFamilies(ISettingsStore settings)
         });
 
     /// <summary>Removes the grouping only: every variant becomes a standalone outfit again.</summary>
-    public Task UngroupAsync(long familyId)
+    public Task UngroupAsync(long familyId) => AfterLoad(() => UngroupCore(familyId));
+
+    private Task UngroupCore(long familyId)
     {
         lock (gate)
             families.RemoveAll(f => f.Id == familyId);
@@ -170,7 +208,9 @@ public sealed class OutfitFamilies(ISettingsStore settings)
     }
 
     /// <summary>Drops ids of outfits that no longer exist (after a delete). Returns true if anything changed.</summary>
-    public async Task<bool> PruneAsync(IReadOnlyCollection<long> existing)
+    public Task<bool> PruneAsync(IReadOnlyCollection<long> existing) => AfterLoad(() => PruneCore(existing));
+
+    private async Task<bool> PruneCore(IReadOnlyCollection<long> existing)
     {
         bool changed;
         lock (gate)
@@ -319,7 +359,9 @@ public sealed class OutfitFamilies(ISettingsStore settings)
             families[i] = Fix(updated);
     }
 
-    private Task Update(long familyId, Func<OutfitFamily, OutfitFamily> change)
+    private Task Update(long familyId, Func<OutfitFamily, OutfitFamily> change) => AfterLoad(() => UpdateCore(familyId, change));
+
+    private Task UpdateCore(long familyId, Func<OutfitFamily, OutfitFamily> change)
     {
         lock (gate)
         {

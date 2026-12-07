@@ -142,6 +142,23 @@ public sealed class ImportStoreTests : IDisposable
         Assert.Equal("[2]", await store.GetAsync("imports.folders", Ct));
     }
 
+    [Fact]
+    public async Task Rapid_settings_writes_end_with_the_newest_value()
+    {
+        using var db = new WardrobeDatabase(Path.Combine(dir.FullName, "r.db"));
+        db.Initialize();
+        var store = new SqliteImportStore(db);
+        for (var round = 0; round < 20; round++)
+        {
+            // Started without waiting, like UI changes in quick succession; the thread pool may run them in any order.
+            var writes = Enumerable.Range(0, 50).Select(i => store.SetAsync("outfits.families", $"{round}:{i}", Ct)).ToList();
+            await store.SetAsync("other", $"{round}", Ct);
+            await Task.WhenAll(writes);
+            Assert.Equal($"{round}:49", await store.GetAsync("outfits.families", Ct));
+            Assert.Equal($"{round}", await store.GetAsync("other", Ct));
+        }
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();

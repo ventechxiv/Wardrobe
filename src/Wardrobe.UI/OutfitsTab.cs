@@ -486,7 +486,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(entry.Favourite ? "Favourite (click to remove)" : "Add to favourites");
         if (ImGui.IsItemClicked())
-            Run(entry.Family is { } fam ? families.SetFavouriteAsync(fam.Id, !fam.Favourite) : outfits.SetFavouriteAsync(o.Id, !o.Favourite), null);
+            Run(entry.Family is { } fam ? ToggleFamilyFavouriteAsync(entry, fam) : outfits.SetFavouriteAsync(o.Id, !o.Favourite), null);
         pillHovered = false;
         var badgeTop = pad;
         if (automation.RulesFor(o.Id) is { Count: > 0 } rules)
@@ -1170,11 +1170,16 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         if (automation.Settings.DefaultOutfitId == o?.Id && o is not null)
             ImGui.TextColored(Warn, "It is the default outfit for jobs without an assignment; that setting goes back to \"Keep what I am wearing\".");
         var family = pendingDeleteFamily is { } fid ? families.Find(fid) : null;
-        var all = family?.Variants.Where(v => outfits.Outfits.Any(x => x.Id == v)).ToList() ?? [];
+        // Only the variants this card shows (the current character's): a family can hold another profile's outfits, which stay.
+        var visible = outfits.VisibleOutfits().Select(x => x.Id).ToHashSet();
+        var all = family?.Variants.Where(visible.Contains).ToList() ?? [];
+        var elsewhere = family?.Variants.Count(v => !visible.Contains(v) && outfits.Outfits.Any(x => x.Id == v)) ?? 0;
         if (family is not null && all.Count > 1)
         {
             ImGui.Spacing();
             ImGui.TextColored(Dim, $"\"{o?.Name}\" is one of {all.Count} variants of \"{family.Name}\".");
+            if (elsewhere > 0)
+                ImGui.TextColored(Dim, $"{elsewhere} more variant(s) belong to another character profile; they are not deleted.");
             if (ImGui.Button("Delete This Variant") && o is not null)
                 Close(DeleteAsync([o.Id]), "Variant deleted");
             ImGui.SameLine();

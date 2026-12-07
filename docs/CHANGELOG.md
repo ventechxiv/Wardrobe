@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0.3 — 2026-12-07
+- "Delete the Whole Family" deletes only your current character's variants; variants that belong to another character profile stay, and the confirmation says how many. Manage Variants marks those variants with their profile's name.
+- A starred variant stars its family's card, and Favourites shows it. Un-starring a family card clears the stars of its variants too.
+- Quick changes to any setting (outfit view, panel layout, screenshot settings…) always keep the last change after a restart.
+- Replaced Studio background images, and masks from a background removal that finished after the editor was closed, no longer stay behind in Wardrobe's picture folder.
+- Closing the Studio window discards preset edits you didn't save.
+- A family change made while Wardrobe is still starting up is no longer lost.
+
 ## 1.0.0.2 — 2026-12-07
 - "Add Variant from Current Look" could occasionally save the outfit without adding it to the family; it now always joins.
 - A family made from a favourite outfit keeps its star.

@@ -207,4 +207,48 @@ public sealed class OutfitFamilyTests
         Assert.True(f.Favourite);
         Assert.Single(OutfitFamilies.Group(Wardrobe, families.All, new GalleryQuery(FavouritesOnly: true), grouped: true));
     }
+
+    /// <summary>A settings store whose reads are slow, like the database on startup.</summary>
+    private sealed class SlowRead(ISettingsStore inner) : ISettingsStore
+    {
+        public async Task<string?> GetAsync(string key, CancellationToken ct = default)
+        {
+            await Task.Delay(150, ct);
+            return await inner.GetAsync(key, ct);
+        }
+
+        public Task SetAsync(string key, string value, CancellationToken ct = default) => inner.SetAsync(key, value, ct);
+    }
+
+    [Fact]
+    public async Task A_change_made_while_families_load_keeps_the_stored_families()
+    {
+        var store = new MemorySettings();
+        var first = new OutfitFamilies(store);
+        await first.LoadAsync(TestContext.Current.CancellationToken);
+        var autumn = await first.AddAsync(Wardrobe[0], [2]);
+
+        var families = new OutfitFamilies(new SlowRead(store));
+        var loading = families.LoadAsync(TestContext.Current.CancellationToken);
+        var beach = await families.AddAsync(Wardrobe[3], [3]); // before the load has finished
+        await loading;
+        Assert.Equal(2, families.All.Count);
+        Assert.Equal([1L, 2L], families.Find(autumn.Id)!.Variants);
+        Assert.NotEqual(autumn.Id, beach.Id);
+
+        var reloaded = new OutfitFamilies(store);
+        await reloaded.LoadAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, reloaded.All.Count);
+    }
+
+    [Fact]
+    public async Task A_starred_variant_stars_its_family_card()
+    {
+        var outfits = Wardrobe.Select(o => o.Id == 2 ? o with { Favourite = true } : o).ToList();
+        var families = new OutfitFamilies(new MemorySettings());
+        await families.AddAsync(outfits[0], [2]);
+        var cards = OutfitFamilies.Group(outfits, families.All, new GalleryQuery(), grouped: true);
+        Assert.True(Assert.Single(cards, c => c.HasVariants).Favourite);
+        Assert.Contains(OutfitFamilies.Group(outfits, families.All, new GalleryQuery(FavouritesOnly: true), grouped: true), c => c.HasVariants);
+    }
 }

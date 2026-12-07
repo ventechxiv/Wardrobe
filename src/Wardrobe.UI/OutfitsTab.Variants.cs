@@ -49,6 +49,19 @@ public sealed partial class OutfitsTab
         ImGui.EndCombo();
     }
 
+    /// <summary>
+    /// The family card's star: on stars the family; off clears the family and its variants' own stars, since any of them keeps the
+    /// card starred.
+    /// </summary>
+    private async Task ToggleFamilyFavouriteAsync(GalleryEntry entry, OutfitFamily family)
+    {
+        var on = !entry.Favourite;
+        await families.SetFavouriteAsync(family.Id, on).ConfigureAwait(false);
+        if (!on)
+            foreach (var v in entry.Variants.Where(v => v.Favourite))
+                await outfits.SetFavouriteAsync(v.Id, false).ConfigureAwait(false);
+    }
+
     private void RequestDelete(GalleryEntry entry)
     {
         pendingDelete = entry.Shown.Id;

@@ -9,6 +9,10 @@ namespace Wardrobe.Database;
 /// <summary>Import history and settings (schema v7).</summary>
 public sealed class SqliteImportStore(WardrobeDatabase db) : IImportHistoryStore, ISettingsStore
 {
+    private readonly Lock settingsGate = new();
+    private readonly Dictionary<string, long> latestSetting = [];
+    private long settingsSequence;
+
     private const string Columns = """
         id, source_path, file_name, size, last_write, sha256, kind, info_json, nested_json, state, message,
         baseline, detected_at, updated_at, installed_mod, chosen_entry
@@ -116,16 +120,34 @@ public sealed class SqliteImportStore(WardrobeDatabase db) : IImportHistoryStore
             return cmd.ExecuteScalar() as string;
         }, ct);
 
+    /// <summary>
+    /// Saves a setting off the calling thread. Writes run one at a time, and a write that has been overtaken by a newer one for the same
+    /// key is skipped, so quick successive changes always end with the newest value stored (thread-pool work does not keep its order).
+    /// </summary>
     public Task SetAsync(string key, string value, CancellationToken ct = default)
-        => Task.Run(() =>
+    {
+        long ticket;
+        lock (settingsGate)
         {
-            using var c = db.Open();
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "INSERT INTO settings (key, value) VALUES ($k, $v) ON CONFLICT(key) DO UPDATE SET value = excluded.value;";
-            cmd.Parameters.AddWithValue("$k", key);
-            cmd.Parameters.AddWithValue("$v", value);
-            cmd.ExecuteNonQuery();
+            ticket = ++settingsSequence;
+            latestSetting[key] = ticket;
+        }
+
+        return Task.Run(() =>
+        {
+            lock (settingsGate)
+            {
+                if (latestSetting.GetValueOrDefault(key) != ticket)
+                    return; // a newer value for this key is stored by its own write
+                using var c = db.Open();
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = "INSERT INTO settings (key, value) VALUES ($k, $v) ON CONFLICT(key) DO UPDATE SET value = excluded.value;";
+                cmd.Parameters.AddWithValue("$k", key);
+                cmd.Parameters.AddWithValue("$v", value);
+                cmd.ExecuteNonQuery();
+            }
         }, ct);
+    }
 
     private Task<IReadOnlyList<ImportRecord>> Query(string sql, Action<SqliteParameterCollection> bind, CancellationToken ct)
         => Task.Run<IReadOnlyList<ImportRecord>>(() =>

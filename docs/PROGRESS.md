@@ -1,5 +1,16 @@
 # Progress
 
+## 2026-12-07 — Open audit findings 9–14 fixed
+
+### Done
+- Delete Whole Family limited to the current profile's variants (card popup and Manage Variants); variant stars count for the family card;
+  orphan masks and replaced Studio backgrounds cleaned up; family changes wait for the load; settings writes ordered per key in
+  `SqliteImportStore`. Details in `docs/AUDIT.md`. 3 new tests, each fails on the old code. Build clean, 525 tests, 520 passed, 5 skipped.
+
+### Not verified yet (needs the game)
+- [ ] Delete Whole Family note with a mixed-profile family; Manage Variants profile marks; star toggle on a family card.
+- [ ] Replacing a Studio background image removes the old file; closing Studio discards unsaved preset edits.
+
 ## 2026-12-07 — Audit of 1.0.0.x
 
 ### Done

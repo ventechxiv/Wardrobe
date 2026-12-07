@@ -5,6 +5,7 @@ using Dalamud.Interface.Windowing;
 using Wardrobe.Contracts.Outfits;
 using Wardrobe.Core.Automation;
 using Wardrobe.Core.Outfits;
+using Wardrobe.Core.Profiles;
 
 namespace Wardrobe.UI;
 
@@ -30,6 +31,7 @@ public sealed class ManageVariantsWindow : Window
     private readonly OutfitPictures pictures;
     private readonly SaveOutfitWindow saveWindow;
     private readonly OutfitDeleter deleter;
+    private readonly ProfileService profiles;
 
     private long? familyId;
     private long? renamingId;
@@ -43,7 +45,7 @@ public sealed class ManageVariantsWindow : Window
     private bool messageIsError;
 
     public ManageVariantsWindow(OutfitFamilies families, OutfitService outfits, AutomationService automation, OutfitPictures pictures,
-        SaveOutfitWindow saveWindow, OutfitDeleter deleter)
+        SaveOutfitWindow saveWindow, OutfitDeleter deleter, ProfileService profiles)
         : base("Manage Variants###WardrobeVariants")
     {
         this.families = families;
@@ -52,6 +54,7 @@ public sealed class ManageVariantsWindow : Window
         this.pictures = pictures;
         this.saveWindow = saveWindow;
         this.deleter = deleter;
+        this.profiles = profiles;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(560, 420), MaximumSize = new Vector2(3000, 3000) };
         Size = new Vector2(720, 680);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -137,6 +140,7 @@ public sealed class ManageVariantsWindow : Window
         ImGui.Separator();
         ImGui.TextColored(Dim, "Drag a row (or use the arrows) to reorder. Choosing a variant here or on the card never puts it on.");
         var variants = f.Variants.Select(v => outfits.Outfits.FirstOrDefault(o => o.Id == v)).OfType<Outfit>().ToList();
+        var shown = outfits.VisibleOutfits().Select(o => o.Id).ToHashSet(); // the current character's outfits
         var thumb = new Vector2(42 * scale, 56 * scale);
         for (var i = 0; i < variants.Count; i++)
         {
@@ -185,6 +189,8 @@ public sealed class ManageVariantsWindow : Window
                 marks.Add("default");
             if (o.Id == (f.SelectedId ?? f.DefaultId))
                 marks.Add("shown on the card");
+            if (!shown.Contains(o.Id) && o.ProfileId is { } pid)
+                marks.Add($"{profiles.Profiles.FirstOrDefault(p => p.Id == pid)?.Name ?? "another character"}'s");
             ImGui.TextColored(Dim, string.Join(" · ", marks));
             if (automation.RulesFor(o.Id) is { Count: > 0 } rules)
             {
@@ -247,7 +253,15 @@ public sealed class ManageVariantsWindow : Window
         ImGui.SameLine();
         ImGui.PushStyleColor(ImGuiCol.Text, Bad);
         if (ImGui.Button("Delete Whole Family…"))
-            pendingDelete = (variants.Select(v => v.Id).ToList(), $"the family \"{f.Name}\" and all {variants.Count} of its outfits");
+        {
+            // Only the current character's variants (as on the card); another profile's variants stay.
+            var visible = outfits.VisibleOutfits().Select(o => o.Id).ToHashSet();
+            var mine = variants.Where(v => visible.Contains(v.Id)).Select(v => v.Id).ToList();
+            var others = variants.Count - mine.Count;
+            pendingDelete = (mine, others == 0
+                ? $"the family \"{f.Name}\" and all {mine.Count} of its outfits"
+                : $"this character's {mine.Count} outfit(s) of \"{f.Name}\" ({others} of another character profile stay)");
+        }
         ImGui.PopStyleColor();
     }
 

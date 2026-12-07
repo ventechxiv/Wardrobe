@@ -52,7 +52,9 @@ public sealed class StudioWindow : Window
     private string? message;
     private bool messageIsError;
     private Task? load;
-    private volatile string? pendingSelect; // a preset saved, duplicated or renamed in the background: selected on the next frame
+    private volatile string? pendingSelect;
+    private volatile string? pendingImage; // a background image just imported, put into the draft on the next frame
+    private readonly HashSet<string> backgroundCandidates = []; // background images that may no longer be used (drawing thread only) // a preset saved, duplicated or renamed in the background: selected on the next frame
 
     // Standardize Portraits
     private int scopeKind; // 0 all, 1 favourites, 2 category, 3 profile
@@ -117,7 +119,13 @@ public sealed class StudioWindow : Window
     }
 
     // Closing the window keeps Standardize Portraits' Undo available (it is kept for good at the next run or when Wardrobe unloads).
-    public override void OnClose() => target = null;
+    // Unsaved preset changes are discarded on close (and an image only they used is removed).
+    public override void OnClose()
+    {
+        target = null;
+        if (studio.Loaded)
+            Select(selectedId);
+    }
 
     public override void Draw()
     {
@@ -130,6 +138,7 @@ public sealed class StudioWindow : Window
 
         if (Interlocked.Exchange(ref pendingSelect, null) is { } next)
             Select(next);
+        TakeImportedImage();
         draft ??= studio.Find(selectedId) ?? studio.Default;
         var scale = ImGuiHelpers.GlobalScale;
         var on = studio.Assignments.Enabled;
@@ -188,6 +197,7 @@ public sealed class StudioWindow : Window
         draft = studio.Find(id) ?? studio.Default;
         dirty = false;
         renaming = false;
+        CleanBackgrounds(); // an unsaved image of the previous draft is no longer used
     }
 
     private void DrawPresets(float width)
@@ -232,6 +242,8 @@ public sealed class StudioWindow : Window
 
         if (ImGui.Button("Delete", new Vector2(w, 0)) && selected is not null)
         {
+            if (selected.Background.ImageFile is { } deletedImage)
+                backgroundCandidates.Add(deletedImage);
             Run(studio.DeleteAsync(selected.Id), $"Deleted \"{selected.Name}\"; anything that used it now uses the next preset down");
             Select(studio.Default.Id == selected.Id ? StudioService.DefaultPresetId : studio.Default.Id);
         }
@@ -388,15 +400,53 @@ public sealed class StudioWindow : Window
         {
             if (!ok || picked.Count == 0)
                 return;
-            Run(images.ImportAsync(picked[0]).ContinueWith(t =>
-            {
-                if (draft is not null)
-                {
-                    draft = draft with { Background = draft.Background with { ImageFile = t.Result } };
-                    dirty = true;
-                }
-            }, TaskContinuationOptions.OnlyOnRanToCompletion), "Background image added (Wardrobe keeps its own copy)");
+            Run(images.ImportAsync(picked[0]).ContinueWith(t => pendingImage = t.Result, TaskContinuationOptions.OnlyOnRanToCompletion),
+                "Background image added (Wardrobe keeps its own copy)");
         }, 1, null, false);
+
+    /// <summary>Puts an imported background image into the preset being edited (on the drawing thread).</summary>
+    private void TakeImportedImage()
+    {
+        if (Interlocked.Exchange(ref pendingImage, null) is not { } file)
+            return;
+        backgroundCandidates.Add(file);
+        if (draft is null)
+        {
+            CleanBackgrounds();
+            return;
+        }
+
+        if (draft.Background.ImageFile is { } previous)
+            backgroundCandidates.Add(previous);
+        draft = draft with { Background = draft.Background with { ImageFile = file } };
+        dirty = true;
+    }
+
+    /// <summary>
+    /// Removes Wardrobe's copies of background images that were replaced, discarded or belonged to a deleted preset, once no preset, the
+    /// preset being edited or an outfit uses them.
+    /// </summary>
+    private void CleanBackgrounds()
+    {
+        foreach (var file in backgroundCandidates.ToList())
+        {
+            if (draft?.Background.ImageFile == file || studio.Presets.Any(p => p.Background.ImageFile == file))
+                continue;
+            backgroundCandidates.Remove(file);
+            if (outfits.PictureInUse(file))
+                continue;
+            try
+            {
+                images.Delete(file);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+    }
 
     // ───────────── One outfit ─────────────
 

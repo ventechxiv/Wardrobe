@@ -611,6 +611,12 @@ public sealed class ScreenshotEditorWindow : Window
     {
         maskCts?.Cancel();
         maskCts = null;
+        // A removal still running (or finished but not taken yet) belongs to the previous edit: if it still produces a mask, nothing uses it.
+        masking?.ContinueWith(t =>
+        {
+            if (t.IsCompletedSuccessfully)
+                TryDelete(t.Result.MaskFile);
+        }, TaskScheduler.Default);
         masking = null;
         maskError = null;
         maskProgress = string.Empty;
