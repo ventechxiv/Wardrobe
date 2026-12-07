@@ -55,7 +55,18 @@ public sealed class OnnxSegmenter : ISegmenter, IDisposable
                 using var options = new RunOptions();
                 using var cancel = ct.Register(() => options.Terminate = true);
                 using var input = OrtValue.CreateTensorValueFromMemory(tensor, [1, 3, IsnetModel.Size, IsnetModel.Size]);
-                using var results = s.Run(options, [IsnetModel.InputName], [input], s.OutputNames);
+                IDisposableReadOnlyCollection<OrtValue> results;
+                try
+                {
+                    results = s.Run(options, [IsnetModel.InputName], [input], s.OutputNames);
+                }
+                catch (OnnxRuntimeException) when (ct.IsCancellationRequested)
+                {
+                    // Terminate makes the run fail; report it as the cancellation it is, not as an error.
+                    throw new OperationCanceledException(ct);
+                }
+
+                using var _ = results;
                 ct.ThrowIfCancellationRequested();
                 return IsnetModel.ToMask(results[0].GetTensorDataAsSpan<float>(), box, image.Width, image.Height);
             }, ct).ConfigureAwait(false);
@@ -77,7 +88,8 @@ public sealed class OnnxSegmenter : ISegmenter, IDisposable
 
         try
         {
-            var dml = new SessionOptions { EnableMemoryPattern = false, ExecutionMode = ExecutionMode.ORT_SEQUENTIAL };
+            // The session copies its options, so they are released right after (it is made again after every idle unload).
+            using var dml = new SessionOptions { EnableMemoryPattern = false, ExecutionMode = ExecutionMode.ORT_SEQUENTIAL };
             dml.AppendExecutionProvider_DML(0);
             var s = new InferenceSession(model.PathOf, dml);
             Device = "GPU (DirectML)";
@@ -89,7 +101,7 @@ public sealed class OnnxSegmenter : ISegmenter, IDisposable
             log?.Invoke($"DirectML is not available ({ex.Message}); using the CPU.");
         }
 
-        var cpu = new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL };
+        using var cpu = new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL };
         var session2 = new InferenceSession(model.PathOf, cpu);
         Device = "CPU";
         log?.Invoke("Background removal model loaded on the CPU.");

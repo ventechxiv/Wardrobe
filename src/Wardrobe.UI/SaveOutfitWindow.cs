@@ -759,8 +759,9 @@ public sealed partial class SaveOutfitWindow : Window
                 TryDelete(f);
             originalImage = image;
             originalEdit = keptEdit;
-            IsOpen = false;
+            // Report the save before closing: the Outfits tab drops a pending "add as variant" once this window is closed.
             Saved?.Invoke(t.Result);
+            IsOpen = false;
         }, TaskScheduler.Default);
     }
 

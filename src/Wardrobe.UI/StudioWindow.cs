@@ -87,7 +87,7 @@ public sealed class StudioWindow : Window
     }
 
     /// <summary>Opens Studio for one saved outfit (its own framing and preset are saved on Apply).</summary>
-    public void OpenFor(Outfit o)
+    public void OpenFor(Outfit o, string? category = null)
     {
         if (o.ImageFile is not { } image || o.PictureEdit is not { } edit)
         {
@@ -97,7 +97,7 @@ public sealed class StudioWindow : Window
         }
 
         var id = o.Id;
-        OpenFor(image, edit, o.Name, o.Category, o.ProfileId, c =>
+        OpenFor(image, edit, o.Name, category ?? o.Category, o.ProfileId, c =>
         {
             if (outfits.Outfits.FirstOrDefault(x => x.Id == id) is { ImageFile: { } now, PictureEdit: { } e })
                 Run(outfits.SetImageAsync(id, now, e with { Studio = c }), "Studio settings saved for this outfit");
@@ -116,12 +116,8 @@ public sealed class StudioWindow : Window
         BringToFront();
     }
 
-    public override void OnClose()
-    {
-        if (!batch.Running)
-            batch.Keep();
-        target = null;
-    }
+    // Closing the window keeps Standardize Portraits' Undo available (it is kept for good at the next run or when Wardrobe unloads).
+    public override void OnClose() => target = null;
 
     public override void Draw()
     {

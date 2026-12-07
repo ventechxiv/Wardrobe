@@ -17,6 +17,7 @@ public sealed class StudioService(ISettingsStore settings)
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
 
+    private readonly SemaphoreSlim writes = new(1, 1);
     private List<StudioPreset> custom = [];
 
     public static IReadOnlyList<StudioPreset> BuiltIn { get; } =
@@ -163,11 +164,26 @@ public sealed class StudioService(ISettingsStore settings)
                 return $"{name} {i}";
     }
 
-    private Task SavePresetsAsync() => settings.SetAsync(PresetsKey, JsonSerializer.Serialize(custom, Json));
+    // Writes one at a time in the order they were made (the JSON is taken on the caller's thread; the settings store writes on the
+    // thread pool, so two quick changes could otherwise be stored in the wrong order and keep the older one).
+    private Task SavePresetsAsync() => WriteAsync(PresetsKey, JsonSerializer.Serialize(custom, Json));
 
     private Task SaveAssignmentsAsync(StudioAssignments a)
     {
         Assignments = a;
-        return settings.SetAsync(AssignmentsKey, JsonSerializer.Serialize(a, Json));
+        return WriteAsync(AssignmentsKey, JsonSerializer.Serialize(a, Json));
+    }
+
+    private async Task WriteAsync(string key, string json)
+    {
+        await writes.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await settings.SetAsync(key, json).ConfigureAwait(false);
+        }
+        finally
+        {
+            writes.Release();
+        }
     }
 }

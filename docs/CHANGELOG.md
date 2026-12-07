@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0.2 — 2026-12-07
+- "Add Variant from Current Look" could occasionally save the outfit without adding it to the family; it now always joins.
+- A family made from a favourite outfit keeps its star.
+- Reordering variants quickly, or changing Studio presets quickly, could come back in an older order after a restart; the last change is now the one kept.
+- Cancelling background removal just stops, instead of showing an error.
+- Closing the Studio window no longer takes away Standardize Portraits' Undo; it stays until you press Keep, run it again, or restart.
+- Studio Framing opened from a family card previews the same preset the card uses.
+
 ## 1.0.0.1 — 2026-12-06
 - On a card with variants, the variant dropdown is now the name: it shows the chosen variant's name across the card, without a separate shortened name beside it (also in list view).
 - The Outfits toolbar wraps onto another line when the window is narrow, so the view buttons, Group variants, Families, card size and Fit/Fill no longer disappear off the edge.

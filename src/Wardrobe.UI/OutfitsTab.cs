@@ -787,7 +787,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Cuts the character out of the original screenshot on this PC (the original is kept). You can fine-tune the edges before applying.");
         if (masked && ImGui.MenuItem("Studio Framing…"))
-            studioWindow.OpenFor(o);
+            studioWindow.OpenFor(o, entry.Category); // a variant inherits through its family's category, as on the card
         if (ImGui.MenuItem(hasPicture ? "Replace Screenshot…" : "Add Screenshot…"))
             PickPicture(o);
         if (ImGui.MenuItem(hasPicture ? "Retake Screenshot" : "Take Screenshot", false, !screenshots.Capture.IsActive))

@@ -6,10 +6,18 @@ namespace Wardrobe.UI;
 /// <summary>
 /// "Standardize Portraits": removes the background of many outfit pictures in one go so Wardrobe Studio can frame them alike. One picture
 /// at a time, off the framework thread, cancellable. Each outfit keeps its original screenshot, its crop and its own Studio settings;
-/// only its shown picture and mask change. The run can be undone until it is kept (the replaced pictures stay on disk until then).
+/// only its shown picture and mask change. The run can be undone until it is kept (the replaced pictures stay on disk until then): by
+/// Keep, by the next run, or when Wardrobe unloads.
 /// </summary>
-public sealed class PortraitBatch(OutfitService outfits, BackgroundRemover remover, PictureRenderer renderer, OutfitImages images)
+public sealed class PortraitBatch(OutfitService outfits, BackgroundRemover remover, PictureRenderer renderer, OutfitImages images) : IDisposable
 {
+    public void Dispose()
+    {
+        Cancel();
+        if (!Running)
+            Keep();
+    }
+
     public sealed record Change(long Id, string Name, string? OldImage, PictureEdit? OldEdit, string NewImage, PictureEdit NewEdit);
 
     private readonly Lock gate = new();

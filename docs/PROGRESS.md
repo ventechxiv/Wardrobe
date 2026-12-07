@@ -1,5 +1,15 @@
 # Progress
 
+## 2026-12-07 — Audit of 1.0.0.x
+
+### Done
+- Audited background removal, Studio, variants and the 1.0.0.1 UI changes; log in `docs/AUDIT.md`. Fixed 8 findings (2 Medium: lost
+  "Add Variant from Current Look" race, out-of-order settings writes; 6 Low). 2 new tests that fail on the old code. Build clean,
+  522 tests, 517 passed, 5 skipped. 6 Low findings left open with reasons.
+
+### Not verified yet (needs the game)
+- [ ] Cancel during background removal ends quietly; Standardize Portraits Undo after reopening the Studio window.
+
 ## 2026-12-06 — Variant dropdown as card name; toolbar wrapping
 
 ### Done

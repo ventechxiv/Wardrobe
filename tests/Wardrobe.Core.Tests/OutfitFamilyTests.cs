@@ -159,4 +159,52 @@ public sealed class OutfitFamilyTests
         Assert.Equal("Plum Night", renamed!.Name);
         Assert.Null(await studio.RenameAsync("plum", "Not allowed")); // built-in presets keep their names
     }
+
+    /// <summary>A settings store with one slow write, like a thread-pool write that is overtaken by the next one.</summary>
+    private sealed class SlowFirstWrite(int slow = 1) : ISettingsStore
+    {
+        private int writes;
+        public Dictionary<string, string> Values { get; } = [];
+        public Task<string?> GetAsync(string key, CancellationToken ct = default) => Task.FromResult(Values.GetValueOrDefault(key));
+
+        public async Task SetAsync(string key, string value, CancellationToken ct = default)
+        {
+            if (Interlocked.Increment(ref writes) == slow)
+                await Task.Delay(150, ct);
+            lock (Values)
+                Values[key] = value;
+        }
+    }
+
+    [Fact]
+    public async Task Quick_changes_are_stored_in_order_so_the_latest_wins()
+    {
+        var store = new SlowFirstWrite(slow: 2); // the first reorder (write 1 is the family itself)
+        var families = new OutfitFamilies(store);
+        var f = await families.CreateAsync("Autumn Vibes", [1, 2, 4]);
+        var first = families.ReorderAsync(f.Id, 0, 2); // [2, 4, 1], slow write
+        var second = families.ReorderAsync(f.Id, 0, 1); // [4, 2, 1]
+        await Task.WhenAll(first, second);
+        var reloaded = new OutfitFamilies(store);
+        await reloaded.LoadAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([4L, 2L, 1L], reloaded.Find(f.Id)!.Variants);
+
+        var studioStore = new SlowFirstWrite();
+        var studio = new StudioService(studioStore);
+        var a = studio.SetDefaultAsync("plum"); // slow write
+        var b = studio.SetDefaultAsync("ivory");
+        await Task.WhenAll(a, b);
+        var studio2 = new StudioService(studioStore);
+        await studio2.LoadAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("ivory", studio2.Default.Id);
+    }
+
+    [Fact]
+    public async Task A_family_made_from_a_favourite_outfit_stays_a_favourite()
+    {
+        var families = new OutfitFamilies(new MemorySettings());
+        var f = await families.AddAsync(Wardrobe[2], [4]); // Ball Gown is a favourite
+        Assert.True(f.Favourite);
+        Assert.Single(OutfitFamilies.Group(Wardrobe, families.All, new GalleryQuery(FavouritesOnly: true), grouped: true));
+    }
 }

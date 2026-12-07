@@ -29,6 +29,7 @@ public sealed class OutfitFamilies(ISettingsStore settings)
 
     private static readonly JsonSerializerOptions Json = new();
     private readonly Lock gate = new();
+    private readonly SemaphoreSlim writes = new(1, 1);
     private List<OutfitFamily> families = [];
 
     public bool Loaded { get; private set; }
@@ -84,11 +85,19 @@ public sealed class OutfitFamilies(ISettingsStore settings)
             var ids = outfitIds.Distinct().ToList();
             families = families.Select(f => Without(f, ids)).OfType<OutfitFamily>().ToList();
             var id = families.Count == 0 ? 1 : families.Max(f => f.Id) + 1;
-            created = new OutfitFamily(id, string.IsNullOrWhiteSpace(name) ? "Outfit family" : name.Trim(), ids, ids[0], ids[0], category);
+            created = new OutfitFamily(id, string.IsNullOrWhiteSpace(name) ? "Outfit family" : name.Trim(), ids, ids[0], ids[0], category,
+                Favourite: favourite);
             families.Add(created);
         }
 
-        return SaveAsync().ContinueWith(_ => created, TaskContinuationOptions.OnlyOnRanToCompletion);
+        return Saved(created);
+    }
+
+    // The saved value, or the store's own error (a ContinueWith would turn a failed save into a bare "task was cancelled").
+    private async Task<OutfitFamily> Saved(OutfitFamily family)
+    {
+        await SaveAsync().ConfigureAwait(false);
+        return family;
     }
 
     /// <summary>
@@ -103,13 +112,14 @@ public sealed class OutfitFamilies(ISettingsStore settings)
         OutfitFamily updated;
         lock (gate)
         {
-            var add = outfitIds.Where(i => !family.Variants.Contains(i)).Distinct().ToList();
-            families = families.Select(f => f.Id == family.Id ? f : Without(f, add)).OfType<OutfitFamily>().ToList();
-            updated = family with { Variants = [.. family.Variants, .. add] };
+            var current = families.FirstOrDefault(f => f.Id == family.Id) ?? family;
+            var add = outfitIds.Where(i => !current.Variants.Contains(i)).Distinct().ToList();
+            families = families.Select(f => f.Id == current.Id ? f : Without(f, add)).OfType<OutfitFamily>().ToList();
+            updated = current with { Variants = [.. current.Variants, .. add] };
             Replace(updated);
         }
 
-        return SaveAsync().ContinueWith(_ => updated, TaskContinuationOptions.OnlyOnRanToCompletion);
+        return Saved(updated);
     }
 
     /// <summary>Moves an outfit into another family (or out of all of them with <paramref name="familyId"/> null).</summary>
@@ -321,11 +331,21 @@ public sealed class OutfitFamilies(ISettingsStore settings)
         return SaveAsync();
     }
 
-    private Task SaveAsync()
+    // One write at a time, each taking the families as they are when it starts: the settings store runs writes on the thread pool, so
+    // two quick changes (dragging a variant past several rows) could otherwise be stored in the wrong order and keep an older list.
+    private async Task SaveAsync()
     {
-        string json;
-        lock (gate)
-            json = JsonSerializer.Serialize(families, Json);
-        return settings.SetAsync(SettingsKey, json);
+        await writes.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            string json;
+            lock (gate)
+                json = JsonSerializer.Serialize(families, Json);
+            await settings.SetAsync(SettingsKey, json).ConfigureAwait(false);
+        }
+        finally
+        {
+            writes.Release();
+        }
     }
 }
