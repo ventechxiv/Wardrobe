@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.0.4 — 2026-12-09
+- Choosing a variant in a card's dropdown now switches the card, even while you're wearing another variant of that family. A new family shows the variant you're wearing until you choose one.
+
 ## 1.0.0.3 — 2026-12-07
 - "Delete the Whole Family" deletes only your current character's variants; variants that belong to another character profile stay, and the confirmation says how many. Manage Variants marks those variants with their profile's name.
 - A starred variant stars its family's card, and Favourites shows it. Un-starring a family card clears the stars of its variants too.

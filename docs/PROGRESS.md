@@ -1,5 +1,15 @@
 # Progress
 
+## 2026-12-09 — Variant dropdown didn't switch while a variant was worn
+
+### Done
+- Reported in game: choosing another variant did nothing. Cause: the card showed the worn variant before the chosen one. Order is now
+  chosen → worn → default; new families start with no choice. Audit #15. New test fails on the old code. Build clean, 526 tests,
+  521 passed, 5 skipped.
+
+### Not verified yet (needs the game)
+- [ ] Switching variants on a card while wearing one of them.
+
 ## 2026-12-07 — Open audit findings 9–14 fixed
 
 ### Done

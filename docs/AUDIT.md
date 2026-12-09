@@ -35,6 +35,12 @@ Outfits tab variants and toolbar), capture hint (`DalamudCaptureHost.PlayerOnScr
 
 Not run in game: the delete popup note, Manage Variants marks, Studio close/background cleanup.
 
+### After the 1.0.0.3 in-game report (2026-12-09)
+
+| # | Severity | Finding | Fix |
+|---|---|---|---|
+| 15 | Medium | Choosing another variant in a card's dropdown did nothing while a variant of that family was worn: the gallery showed the worn variant before the chosen one. (Missed by the audit: the only test covered the worn case alone.) | The chosen variant comes first, then the worn one, then the default. New families start with no choice (they had the first variant chosen, which would have hidden the worn one). Test `Choosing_a_variant_switches_the_card_even_while_another_is_worn` (fails on the old code). |
+
 ### Checked, no finding
 
 - Model download: pinned Hugging Face revision, size cap while streaming, SHA-256 checked before the file is moved into place, partial file

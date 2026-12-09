@@ -76,6 +76,20 @@ public sealed class OutfitFamilyTests
     }
 
     [Fact]
+    public async Task Choosing_a_variant_switches_the_card_even_while_another_is_worn()
+    {
+        var families = new OutfitFamilies(new MemorySettings());
+        var f = await families.CreateAsync("Autumn Vibes", [1, 2]);
+        var worn = new HashSet<long> { 1 };
+        await families.SelectAsync(f.Id, 2);
+        var card = OutfitFamilies.Group(Wardrobe, families.All, new GalleryQuery(), grouped: true, worn).Single(c => c.Family is not null);
+        Assert.Equal(2, card.Shown.Id);
+        await families.SelectAsync(f.Id, 1);
+        card = OutfitFamilies.Group(Wardrobe, families.All, new GalleryQuery(), grouped: true, worn).Single(c => c.Family is not null);
+        Assert.Equal(1, card.Shown.Id);
+    }
+
+    [Fact]
     public async Task Search_and_category_match_any_variant()
     {
         var families = new OutfitFamilies(new MemorySettings());

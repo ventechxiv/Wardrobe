@@ -117,7 +117,7 @@ public sealed class OutfitFamilies(ISettingsStore settings)
             var ids = outfitIds.Distinct().ToList();
             families = families.Select(f => Without(f, ids)).OfType<OutfitFamily>().ToList();
             var id = families.Count == 0 ? 1 : families.Max(f => f.Id) + 1;
-            created = new OutfitFamily(id, string.IsNullOrWhiteSpace(name) ? "Outfit family" : name.Trim(), ids, ids[0], ids[0], category,
+            created = new OutfitFamily(id, string.IsNullOrWhiteSpace(name) ? "Outfit family" : name.Trim(), ids, ids[0], null, category,
                 Favourite: favourite);
             families.Add(created);
         }
@@ -231,8 +231,8 @@ public sealed class OutfitFamilies(ISettingsStore settings)
 
     /// <summary>
     /// Gallery cards. Grouped: one card per family (search matches the family or any variant's name, tags, mods…; the category filter
-    /// matches the family's or any variant's category; sorting uses the family's name and category), showing the worn variant when one is
-    /// worn, else the chosen one, else the default. Expanded: every outfit on its own card, as before families.
+    /// matches the family's or any variant's category; sorting uses the family's name and category), showing the variant chosen in its
+    /// dropdown, else the worn one, else the default. Expanded: every outfit on its own card, as before families.
     /// </summary>
     public static IReadOnlyList<GalleryEntry> Group(IReadOnlyList<Outfit> visible, IReadOnlyList<OutfitFamily> families, GalleryQuery q, bool grouped,
         IReadOnlySet<long>? worn = null)
@@ -249,8 +249,9 @@ public sealed class OutfitFamilies(ISettingsStore settings)
             if (variants.Count == 0)
                 continue;
             inFamily.UnionWith(variants.Select(v => v.Id));
-            var shown = variants.FirstOrDefault(v => worn?.Contains(v.Id) == true)
-                        ?? variants.FirstOrDefault(v => v.Id == f.SelectedId)
+            // The dropdown choice wins: showing the worn variant first made choosing another one do nothing while one was worn.
+            var shown = variants.FirstOrDefault(v => v.Id == f.SelectedId)
+                        ?? variants.FirstOrDefault(v => worn?.Contains(v.Id) == true)
                         ?? variants.FirstOrDefault(v => v.Id == f.DefaultId)
                         ?? variants[0];
             entries.Add((new GalleryEntry(shown, f, variants), variants.Min(v => v.CreatedAt), variants.Max(v => v.UpdatedAt)));
