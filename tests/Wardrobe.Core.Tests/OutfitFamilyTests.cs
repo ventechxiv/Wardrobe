@@ -90,6 +90,19 @@ public sealed class OutfitFamilyTests
     }
 
     [Fact]
+    public async Task A_chosen_variant_that_leaves_the_family_hands_the_card_back_to_the_worn_one()
+    {
+        var families = new OutfitFamilies(new MemorySettings());
+        var f = await families.CreateAsync("Autumn Vibes", [1, 2, 4]);
+        await families.SelectAsync(f.Id, 4);
+        await families.MoveAsync(4, null);
+        Assert.Null(families.Find(f.Id)!.SelectedId);
+        var card = OutfitFamilies.Group(Wardrobe, families.All, new GalleryQuery(), grouped: true, new HashSet<long> { 2 })
+            .Single(c => c.Family is not null);
+        Assert.Equal(2, card.Shown.Id);
+    }
+
+    [Fact]
     public async Task Search_and_category_match_any_variant()
     {
         var families = new OutfitFamilies(new MemorySettings());

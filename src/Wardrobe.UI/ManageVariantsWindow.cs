@@ -187,8 +187,9 @@ public sealed class ManageVariantsWindow : Window
             var marks = new List<string>();
             if (o.Id == f.DefaultId)
                 marks.Add("default");
-            if (o.Id == (f.SelectedId ?? f.DefaultId))
-                marks.Add("shown on the card");
+            // Only a dropdown choice is certain to be on the card: without one, the card shows the worn variant before the default.
+            if (o.Id == f.SelectedId)
+                marks.Add("chosen on the card");
             if (!shown.Contains(o.Id) && o.ProfileId is { } pid)
                 marks.Add($"{profiles.Profiles.FirstOrDefault(p => p.Id == pid)?.Name ?? "another character"}'s");
             ImGui.TextColored(Dim, string.Join(" · ", marks));

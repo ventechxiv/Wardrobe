@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-09 — Audit of 1.0.0.4
+
+### Done
+- Variant switch while worn confirmed in game by the user. Audited the change (`docs/AUDIT.md`): fixed #16 (Manage Variants mark),
+  accepted #17 (older families keep their stored choice). 1 new test. Build clean, 527 tests, 522 passed, 5 skipped.
+
 ## 2026-12-09 — Variant dropdown didn't switch while a variant was worn
 
 ### Done
@@ -8,7 +14,7 @@
   521 passed, 5 skipped.
 
 ### Not verified yet (needs the game)
-- [ ] Switching variants on a card while wearing one of them.
+- [x] Switching variants on a card while wearing one of them (confirmed 2026-12-09).
 
 ## 2026-12-07 — Open audit findings 9–14 fixed
 

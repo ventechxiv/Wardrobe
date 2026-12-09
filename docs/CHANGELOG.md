@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.0.5 — 2026-12-09
+- Manage Variants marks the variant you chose in the card's dropdown as "chosen on the card", instead of sometimes naming a variant the card wasn't showing.
+
 ## 1.0.0.4 — 2026-12-09
 - Choosing a variant in a card's dropdown now switches the card, even while you're wearing another variant of that family. A new family shows the variant you're wearing until you choose one.
 

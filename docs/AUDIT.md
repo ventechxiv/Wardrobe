@@ -41,6 +41,36 @@ Not run in game: the delete popup note, Manage Variants marks, Studio close/back
 |---|---|---|---|
 | 15 | Medium | Choosing another variant in a card's dropdown did nothing while a variant of that family was worn: the gallery showed the worn variant before the chosen one. (Missed by the audit: the only test covered the worn case alone.) | The chosen variant comes first, then the worn one, then the default. New families start with no choice (they had the first variant chosen, which would have hidden the worn one). Test `Choosing_a_variant_switches_the_card_even_while_another_is_worn` (fails on the old code). |
 
+## 2026-12-09 — Audit of 1.0.0.4 (variant choice before worn)
+
+Scope: `OutfitFamilies.Group` order and `CreateCore`, every reader of `SelectedId`/`DefaultId` (`ManageVariantsWindow`, card dropdown,
+picture menu), wear paths (card Wear This, list Wear This, automation Resume), `Fix`/`Normalize`/`PruneCore`. Fix confirmed in game by
+the user (switching variants while one is worn).
+
+### Fixed
+
+| # | Severity | Finding | Fix |
+|---|---|---|---|
+| 16 | Low | Manage Variants marked "shown on the card" on the chosen variant or, without a choice, the default, but the card shows the worn variant before the default, so the mark could name the wrong variant. | The mark is now "chosen on the card" and only on the dropdown choice (the default keeps its own mark). |
+
+### Open (accepted)
+
+| # | Severity | Finding |
+|---|---|---|
+| 17 | Low | Families made before 1.0.0.4 stored their first variant as chosen, so they keep showing it instead of the worn variant until the user picks another in the dropdown. Clearing it on load would also clear real choices (the stored value can't tell them apart). The dropdown still marks the worn variant. |
+
+### Checked, no finding
+
+- A chosen variant that is deleted, moved out or ungrouped clears the choice (`Fix`), and the card falls back to the worn variant, then
+  the default. Test `A_chosen_variant_that_leaves_the_family_hands_the_card_back_to_the_worn_one`.
+- A chosen variant of another character profile isn't visible, so the card skips it the same way.
+- Choosing updates the in-memory family before the save, so the card switches on the next frame; choosing before families load is not
+  possible (the gallery has no families until `Loaded`).
+- Wear This on a card wears the shown (chosen) variant, so card and worn agree; nothing else in the UI assumed a family starts with a
+  choice.
+
+Build clean; 527 tests, 522 passed, 5 skipped.
+
 ### Checked, no finding
 
 - Model download: pinned Hugging Face revision, size cap while streaming, SHA-256 checked before the file is moved into place, partial file
