@@ -1,5 +1,15 @@
 # Progress
 
+## 2026-12-10 — Automation on login
+
+### Done
+- Reported in game: on login the outfit stayed as it was; the Automation window said the Ninja outfit "no longer exists". Cause: the
+  outfit list was read only when the Outfits tab was first opened. Now read at startup, and automation re-reads it before giving up.
+  Audit #18. New test fails on the old code. Build clean, 528 tests, 523 passed, 5 skipped.
+
+### Not verified yet (needs the game)
+- [ ] Log in without opening Wardrobe: the job's outfit goes on.
+
 ## 2026-12-09 — Audit of 1.0.0.4
 
 ### Done

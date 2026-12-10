@@ -85,3 +85,12 @@ Build clean; 527 tests, 522 passed, 5 skipped.
 - Licences: ONNX Runtime (MIT), DirectML redistributable, ISNet model (Apache-2.0, not redistributed) are listed in `LICENSE_NOTICES.md`.
 
 Build clean; 522 tests, 517 passed, 5 skipped (opt-in real-library tests). After fixing 9–14: 525 tests, 520 passed, 5 skipped.
+
+## 2026-12-10 — Automation did nothing on login (in-game report)
+
+| # | Severity | Finding | Fix |
+|---|---|---|---|
+| 18 | High | Job automation never applied on login unless Wardrobe's Outfits tab had been opened first: the outfit list was read only when that tab was first drawn, so at login automation found no outfits and reported "its outfit no longer exists" (seen in game on Ninja). Job changes after opening the window worked, which hid it. | Outfits are read at startup (before automation loads), and automation reads the list again before deciding a rule's or the default outfit is gone. Test `Logging_in_before_the_outfit_list_was_read_still_wears_the_jobs_outfit` (fails on the old code). |
+
+Checked, no finding: profiles, automation rules and settings are read at startup; outfit families and Studio are only used by the
+Outfits tab. Build clean; 528 tests, 523 passed, 5 skipped. Not yet confirmed in game.

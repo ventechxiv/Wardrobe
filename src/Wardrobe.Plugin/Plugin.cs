@@ -227,6 +227,8 @@ public sealed class Plugin : IDalamudPlugin
                     await services.GetRequiredService<ImportQueue>().StartAsync().ConfigureAwait(false);
                     await services.GetRequiredService<SmartPriorityService>().LoadSettingsAsync().ConfigureAwait(false);
                     await services.GetRequiredService<ProfileService>().ReloadAsync().ConfigureAwait(false);
+                    // Automation needs the outfits before the Outfits tab is ever opened (logging in wears the job's outfit).
+                    await services.GetRequiredService<OutfitService>().ReloadAsync().ConfigureAwait(false);
                     await services.GetRequiredService<AutomationService>().LoadAsync().ConfigureAwait(false);
                 }
                 catch (Exception ex) { log.Warning(ex, "Could not start the download watcher."); }

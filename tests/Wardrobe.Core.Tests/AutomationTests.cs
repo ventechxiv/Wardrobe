@@ -314,6 +314,26 @@ public sealed class AutomationTests
     }
 
     [Fact]
+    public async Task Logging_in_before_the_outfit_list_was_read_still_wears_the_jobs_outfit()
+    {
+        using var rig = await Create();
+        // Saved in an earlier session: in the store, but Wardrobe has not read its outfit list yet (the Outfits tab was never opened).
+        var tank = await rig.OutfitStore.SaveAsync(new Outfit(0, "Tank look", [new OutfitMod(new ModId("TankTop"), "TankTop", new Dictionary<string, IReadOnlyList<string>>())],
+            OutfitPlanner.DefaultScope, null, null, null, DateTimeOffset.Now, DateTimeOffset.Now), Ct);
+        Assert.Empty(rig.Outfits.Outfits);
+        await rig.Rule(tank, null, jobs: [FakeJobs.War]);
+
+        rig.Game.Set(GameBlock.NotLoggedIn);
+        rig.Game.Login(FakeJobs.War);
+        rig.Game.Set(GameBlock.None);
+        await rig.Settle();
+
+        Assert.True(rig.On("TankTop"));
+        Assert.False(rig.Automation.Status!.IsError);
+        Assert.Contains("Tank look", rig.Automation.Status.Text);
+    }
+
+    [Fact]
     public async Task An_outfit_with_missing_mods_is_not_applied_and_the_reason_is_shown()
     {
         using var rig = await Create();

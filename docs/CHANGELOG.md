@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.0.6 — 2026-12-10
+- Job automation now puts your job's outfit on when you log in, even if you haven't opened Wardrobe yet. Before, it said the outfit "no longer exists" until the Outfits tab had been opened once.
+
 ## 1.0.0.5 — 2026-12-09
 - Manage Variants marks the variant you chose in the card's dropdown as "chosen on the card", instead of sometimes naming a variant the card wasn't showing.
 

@@ -438,7 +438,7 @@ public sealed class AutomationService : IDisposable
 
         if (rule.DeferInCombat && (blocks & GameBlock.Combat) != 0)
             return Wait(p, $"{JobName(job)}: waiting for combat to end.");
-        if (outfits.Outfits.FirstOrDefault(o => o.Id == rule.OutfitId) is not { } outfit)
+        if (await FindOutfitAsync(rule.OutfitId).ConfigureAwait(false) is not { } outfit)
         {
             Say($"{JobName(job)}: its outfit no longer exists. Edit the rule in the Automation window.", true);
             return Step.Done;
@@ -447,13 +447,26 @@ public sealed class AutomationService : IDisposable
         return await WearAsync(p, outfit, JobName(job)).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// The outfit from Wardrobe's list, reading the list again when it is not there: the list may not have been read yet (it used to be
+    /// read only when the Outfits tab was first opened, so automation on login found no outfits at all).
+    /// </summary>
+    private async Task<Outfit?> FindOutfitAsync(long id)
+    {
+        if (outfits.Outfits.FirstOrDefault(o => o.Id == id) is { } found)
+            return found;
+        await outfits.ReloadAsync().ConfigureAwait(false);
+        return outfits.Outfits.FirstOrDefault(o => o.Id == id);
+    }
+
     private async Task<Step> FallbackAsync(AutomationRequest p, uint job)
     {
         if (p.Reason is AutomationReason.Login or AutomationReason.ZoneReapply)
             return Step.Done;
+        var fallbackOutfit = Settings is { Fallback: AutomationFallback.DefaultOutfit, DefaultOutfitId: { } id } ? await FindOutfitAsync(id).ConfigureAwait(false) : null;
         switch (Settings.Fallback)
         {
-            case AutomationFallback.DefaultOutfit when Settings.DefaultOutfitId is { } id && outfits.Outfits.FirstOrDefault(o => o.Id == id) is { } outfit:
+            case AutomationFallback.DefaultOutfit when fallbackOutfit is { } outfit:
                 if ((game.Blocks & GameBlock.Combat) != 0)
                     return Wait(p, $"{JobName(job)}: waiting for combat to end to wear the default outfit.");
                 return await WearAsync(p, outfit, $"{JobName(job)} (default outfit)").ConfigureAwait(false);
