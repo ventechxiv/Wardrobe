@@ -1,5 +1,15 @@
 # Progress
 
+## 2026-12-15 — Eye mods' shader frameworks
+
+### Done
+- Reported in game: eye mods not kept. Library check: the eye mods were saved, but their Iris Framework shader mods never were, and
+  wearing switched Aurora Iris off (same iris material as Blind Eye). Shaders are now required dependencies and never switched off.
+  Audit #19. 2 new tests fail on the old code. Build clean, 530 tests, 525 passed, 5 skipped.
+
+### Not verified yet (needs the game)
+- [ ] Wear "Everyday": Aurora Iris stays on and the eyes look right; a new save lists the Iris Framework mods under Required dependencies.
+
 ## 2026-12-10 — Automation on login
 
 ### Done

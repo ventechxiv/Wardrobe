@@ -157,6 +157,13 @@ public sealed class AppearanceDetector(IModEngine engine, ModLibraryService libr
                 result.Add(new DetectedMod(mod, names[mod], scaling, ModEvidence.Inferred, 0, [], false,
                     "Changes racial scaling (body proportions) through metadata, which does not show as files."));
             }
+            else if (paths?.Where(AppearanceClassifier.IsShader).ToHashSet(StringComparer.Ordinal) is { Count: > 0 } shaders)
+            {
+                // Shader frameworks (custom iris, skin or hair shaders) are shared by every character, so they may not be listed as the
+                // character's files; eye, skin and hair mods made for them look wrong without them.
+                result.Add(new DetectedMod(mod, names[mod], AppearanceCategory.Dependencies, ModEvidence.Inferred, 0, Sample(shaders), false,
+                    $"Enabled and supplies {shaders.Count} shader(s) that eye, skin or hair mods can rely on (shaders are shared, so this cannot be confirmed)."));
+            }
             else if (paths?.Where(p => AppearanceClassifier.Classify(p) == AppearanceCategory.Animations).ToHashSet(StringComparer.Ordinal) is { Count: > 0 } anims)
             {
                 // Animation files (idles, poses, emotes) are not among the character's loaded model/texture files, so an enabled animation

@@ -97,9 +97,12 @@ public static class AppearanceClassifier
             case ResourceDomain.Sound:
             case ResourceDomain.Music:
                 return AppearanceCategory.Audio;
+            case ResourceDomain.Shader:
+                // Shader packages (iris/skin/hair frameworks) are shared by every character's materials: a look whose materials use a
+                // custom shader needs the mod that supplies it, like a body framework.
+                return AppearanceCategory.Dependencies;
             case ResourceDomain.Vfx:
             case ResourceDomain.Ui:
-            case ResourceDomain.Shader:
             case ResourceDomain.Background:
             case ResourceDomain.Monster:
             case ResourceDomain.Demihuman:
@@ -160,6 +163,9 @@ public static class AppearanceClassifier
 
         return any;
     }
+
+    /// <summary>A shader package (<c>shader/…/*.shpk</c>), which every character's materials share.</summary>
+    public static bool IsShader(string gamePath) => GamePathParser.Parse(gamePath).Domain == ResourceDomain.Shader;
 
     private static AppearanceCategory FacePart(string name)
         => name.Contains("_etc", StringComparison.Ordinal) || name.Contains("_iri", StringComparison.Ordinal) ? AppearanceCategory.Eyes

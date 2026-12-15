@@ -189,8 +189,9 @@ public static class OutfitPlanner
             var shared = paths.Where(outfitFiles.Contains).ToList();
             if (shared.Count == 0)
                 continue;
-            // Shared foundations (body frameworks, skin sets) are never switched off to make room: other looks rely on them.
-            if (AppearanceClassifier.IsFoundation(paths) || shared.All(Priority.ActiveResources.IsSharedDependency))
+            // Shared foundations (body frameworks, skin sets, shader frameworks) are never switched off to make room: other looks rely on
+            // them. A shader framework that also ships sample eyes (Aurora Iris) changes the same eye files as an eye mod made for it.
+            if (AppearanceClassifier.IsFoundation(paths) || shared.All(Priority.ActiveResources.IsSharedDependency) || paths.Any(AppearanceClassifier.IsShader))
             {
                 foundations.Add(row.Name);
                 continue;
@@ -204,7 +205,7 @@ public static class OutfitPlanner
         if (notChecked.Count > 0)
             warnings.Add($"Not checked for conflicts (not analysed yet), left on: {Few(notChecked)}.");
         if (foundations.Count > 0)
-            warnings.Add($"Shared body foundations change the same body files and stay on (priorities decide which shows): {Few(foundations)}.");
+            warnings.Add($"Shared foundations (body frameworks, skins, shaders) change some of the same files and stay on (priorities decide which shows): {Few(foundations)}.");
         return new OutfitPlan(outfit, collection, changes, missing, warnings.Count == 0 ? null : warnings);
     }
 

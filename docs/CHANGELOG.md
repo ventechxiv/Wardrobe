@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.0.7 — 2026-12-15
+- Eye, skin and hair mods that need a shader framework (such as Iris Framework's Aurora Iris) now keep it: saving an outfit includes the framework under "Required dependencies", and wearing an outfit never switches a shader framework off.
+
 ## 1.0.0.6 — 2026-12-10
 - Job automation now puts your job's outfit on when you log in, even if you haven't opened Wardrobe yet. Before, it said the outfit "no longer exists" until the Outfits tab had been opened once.
 

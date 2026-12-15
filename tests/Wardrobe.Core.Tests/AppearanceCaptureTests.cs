@@ -52,7 +52,7 @@ public sealed class AppearanceCaptureTests
                 .Supported(EngineCapability.EnumerateMods).Supported(EngineCapability.ReadModSettings)
                 .Supported(EngineCapability.ReadCollectionAssignments).Supported(EngineCapability.ReadLoadedResources).Build(),
         };
-        foreach (var m in new[] { "Hair", "Top", "Body", "Tail", "Unused" })
+        foreach (var m in new[] { "Hair", "Top", "Body", "Tail", "Unused", "Eyes", "IrisShader" })
             engine.InstalledMods[new ModId(m)] = m;
         foreach (var m in enabled)
             await engine.SetEnabledAsync(engine.LocalCollection!.Id, new ModId(m), true, Ct);
@@ -88,6 +88,49 @@ public sealed class AppearanceCaptureTests
         Assert.Equal(["Top"], d.For(AppearanceCategory.Clothing).Select(m => m.Name));
         Assert.DoesNotContain(d.For(AppearanceCategory.AppearanceOnly), m => m.Name == "Top");
         Assert.Contains(d.For(AppearanceCategory.Hair | AppearanceCategory.Dependencies), m => m.Name == "Body");
+    }
+
+    private const string IrisMaterial = "chara/human/c0801/obj/face/f0101/material/mt_c0801f0101_iri_a.mtrl";
+    private const string IrisShader = "shader/sm5/shpk/iris_aurora.shpk";
+
+    [Fact]
+    public async Task An_eye_mods_shader_framework_is_captured_with_the_look()
+    {
+        var (engine, lib) = await Rig("Eyes", "IrisShader");
+        engine.Loaded =
+        [
+            new LoadedResource("x/eyes.mtrl", [IrisMaterial], new ModId("Eyes")),
+            new LoadedResource("x/iris.shpk", [IrisShader], new ModId("IrisShader")),
+        ];
+
+        var d = await new AppearanceDetector(engine, lib, null).DetectAsync(ct: Ct);
+
+        Assert.Equal(AppearanceCategory.Eyes, d.Mods.Single(m => m.Name == "Eyes").Categories);
+        Assert.Equal(AppearanceCategory.Dependencies, d.Mods.Single(m => m.Name == "IrisShader").Categories);
+        Assert.Contains(d.For(AppearanceCategory.CompleteAppearance), m => m.Name == "IrisShader");
+        Assert.Contains(d.For(AppearanceCategory.AppearanceOnly), m => m.Name == "IrisShader");
+        Assert.DoesNotContain(d.For(AppearanceCategory.Clothing), m => m.Name == "IrisShader");
+    }
+
+    [Fact]
+    public void Wearing_eyes_never_switches_off_the_shader_framework_they_need()
+    {
+        ModRow Row(string id, bool on) => new(new ModId(id), id, on, 0, false, true);
+        var rows = new[] { Row("BlindEye", false), Row("AuroraIris", true), Row("OtherEyes", true) };
+        var paths = new Dictionary<ModId, HashSet<string>>
+        {
+            [new ModId("BlindEye")] = [IrisMaterial],
+            [new ModId("AuroraIris")] = [IrisMaterial, IrisShader], // a shader framework that ships sample eyes
+            [new ModId("OtherEyes")] = [IrisMaterial],
+        };
+        var outfit = new Outfit(1, "Everyday", [new OutfitMod(new ModId("BlindEye"), "BlindEye", new Dictionary<string, IReadOnlyList<string>>())],
+            OutfitPlanner.DefaultScope, null, null, null, DateTimeOffset.Now, DateTimeOffset.Now,
+            Snapshot: new OutfitSnapshot(CaptureMode.CompleteOutfit, LookParts.EnabledMods, null, [], "Self", AppearanceCategory.CompleteAppearance));
+
+        var plan = OutfitPlanner.Plan(outfit, Coll, rows, new Dictionary<ModId, ModSettings>(), _ => ["appearance"], paths);
+
+        Assert.Equal(["OtherEyes"], plan.Changes.Where(c => c.Kind == ChangeKind.Disable).Select(c => c.Name));
+        Assert.Contains(plan.Warnings ?? [], w => w.Contains("AuroraIris", StringComparison.Ordinal));
     }
 
     [Fact]

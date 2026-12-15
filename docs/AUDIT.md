@@ -94,3 +94,12 @@ Build clean; 522 tests, 517 passed, 5 skipped (opt-in real-library tests). After
 
 Checked, no finding: profiles, automation rules and settings are read at startup; outfit families and Studio are only used by the
 Outfits tab. Build clean; 528 tests, 523 passed, 5 skipped. Not yet confirmed in game.
+
+## 2026-12-15 — Eye mods not kept (in-game report)
+
+| # | Severity | Finding | Fix |
+|---|---|---|---|
+| 19 | Medium | Outfits never kept shader frameworks (Iris Framework "Aurora Iris Eyes", "Vanilla Plus Eyes"): shader packages were classed as "Other", which no capture preset includes, so no saved outfit had one. Worse, wearing a complete-appearance outfit switched such a framework off when it also shipped sample eyes on the same iris material as the outfit's eye mod (Aurora Iris vs "Blind Eye"), leaving the eye mod without the shader it needs. Found from the user's library: the eye mods were saved, their frameworks were not. | Shader packages are "Required dependencies": a framework the character loads is captured with the look, and an enabled one not listed among the character's files is offered as inferred. Mods that supply shaders are shared foundations, never switched off to make room for an outfit (existing outfits benefit without being saved again). Tests `An_eye_mods_shader_framework_is_captured_with_the_look`, `Wearing_eyes_never_switches_off_the_shader_framework_they_need` (both fail on the old code). |
+
+Not verified: whether Penumbra lists shader packages among the character's files (the inferred path covers both). Build clean;
+530 tests, 525 passed, 5 skipped. Not yet confirmed in game.
