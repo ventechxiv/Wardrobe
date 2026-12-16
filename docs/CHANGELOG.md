@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.0.8 — 2026-12-16
+- Wearing an outfit no longer switches off a mod that the outfit already covers by priority, such as a second eye mod under your look's eye mod. It changes nothing you can see, so it stays on.
+
 ## 1.0.0.7 — 2026-12-15
 - Eye, skin and hair mods that need a shader framework (such as Iris Framework's Aurora Iris) now keep it: saving an outfit includes the framework under "Required dependencies", and wearing an outfit never switches a shader framework off.
 

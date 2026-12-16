@@ -1,5 +1,17 @@
 # Progress
 
+## 2026-12-15 — Outranked eye mods stay on
+
+### Done
+- Reported in game: Nebula Eyes, Aurora Iris and "My custom eyes rework" still switched off. The game was still on 1.0.0.6 (Aurora fix
+  not installed). Ran the production planner on the user's outfits and collection: on current code only "My custom eyes rework" was
+  still switched off (same iris material as Blind Eye, priority 1 vs 10). No outfit's plan switches Nebula off. Mods that lose every
+  shared file to the outfit now stay on. Audit #20. New test fails on the old code. Build clean, 531 tests, 526 passed, 5 skipped.
+
+### Not verified yet (needs the game)
+- [ ] On the new build, wear "Everyday": Nebula, Aurora Iris and My custom eyes rework all stay on.
+- [ ] Find what switched Nebula off (not the outfit planner on any saved outfit).
+
 ## 2026-12-15 — Eye mods' shader frameworks
 
 ### Done

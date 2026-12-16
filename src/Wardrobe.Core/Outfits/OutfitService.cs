@@ -159,8 +159,21 @@ public static class OutfitPlanner
             ? null
             : outfit.Mods.Where(m => byId.ContainsKey(m.Mod)).SelectMany(m => activePaths.GetValueOrDefault(m.Mod) ?? [])
                 .Where(p => bodyCaptured || !Priority.ActiveResources.IsSharedDependency(p)).ToHashSet(StringComparer.Ordinal);
+        // The highest priority an outfit mod will have on each of its files (the saved priority when the outfit restores priorities).
+        var outfitPriority = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (activePaths is not null)
+            foreach (var m in outfit.Mods.Where(m => byId.ContainsKey(m.Mod)))
+            {
+                var p = setPriorities && m.Priority is { } saved ? saved
+                    : settings.TryGetValue(m.Mod, out var ms) ? ms.Priority : byId[m.Mod].Priority;
+                foreach (var path in activePaths.GetValueOrDefault(m.Mod) ?? [])
+                    if (!outfitPriority.TryGetValue(path, out var best) || p > best)
+                        outfitPriority[path] = p;
+            }
+
         var notChecked = new List<string>();
         var foundations = new List<string>();
+        var outranked = new List<string>();
         foreach (var row in rows.Where(r => r.Enabled && !inOutfit.Contains(r.Id)).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
         {
             var paths = activePaths?.GetValueOrDefault(row.Id);
@@ -197,6 +210,15 @@ public static class OutfitPlanner
                 continue;
             }
 
+            // Already outranked on every shared file (an outfit mod has a higher priority there): it changes nothing the outfit shows, so it
+            // stays on (an eye mod kept under a look that layers another eye mod on top of it).
+            var rowPriority = settings.TryGetValue(row.Id, out var rs) ? rs.Priority : row.Priority;
+            if (shared.All(p => outfitPriority.TryGetValue(p, out var op) && op > rowPriority))
+            {
+                outranked.Add(row.Name);
+                continue;
+            }
+
             changes.Add(new PlannedChange(row.Id, row.Name, ChangeKind.Disable,
                 $"switch off (changes {shared.Count} of the same file{(shared.Count == 1 ? "" : "s")} as this outfit)", true));
         }
@@ -206,6 +228,8 @@ public static class OutfitPlanner
             warnings.Add($"Not checked for conflicts (not analysed yet), left on: {Few(notChecked)}.");
         if (foundations.Count > 0)
             warnings.Add($"Shared foundations (body frameworks, skins, shaders) change some of the same files and stay on (priorities decide which shows): {Few(foundations)}.");
+        if (outranked.Count > 0)
+            warnings.Add($"Share files with this outfit but lower priority, so the outfit shows anyway; left on: {Few(outranked)}.");
         return new OutfitPlan(outfit, collection, changes, missing, warnings.Count == 0 ? null : warnings);
     }
 

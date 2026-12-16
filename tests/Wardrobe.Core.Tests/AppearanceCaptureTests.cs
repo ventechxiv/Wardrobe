@@ -134,6 +134,27 @@ public sealed class AppearanceCaptureTests
     }
 
     [Fact]
+    public void An_eye_mod_the_outfit_already_outranks_stays_on_but_a_rival_that_would_show_is_switched_off()
+    {
+        ModRow Row(string id, bool on, int priority) => new(new ModId(id), id, on, priority, false, true);
+        var rows = new[] { Row("BlindEye", true, 10), Row("CustomEyes", true, 1), Row("RivalEyes", true, 20) };
+        var paths = new Dictionary<ModId, HashSet<string>>
+        {
+            [new ModId("BlindEye")] = [IrisMaterial],
+            [new ModId("CustomEyes")] = [IrisMaterial],
+            [new ModId("RivalEyes")] = [IrisMaterial],
+        };
+        var outfit = new Outfit(1, "Everyday", [new OutfitMod(new ModId("BlindEye"), "BlindEye", new Dictionary<string, IReadOnlyList<string>>())],
+            OutfitPlanner.DefaultScope, null, null, null, DateTimeOffset.Now, DateTimeOffset.Now,
+            Snapshot: new OutfitSnapshot(CaptureMode.CompleteOutfit, LookParts.EnabledMods, null, [], "Self", AppearanceCategory.CompleteAppearance));
+
+        var plan = OutfitPlanner.Plan(outfit, Coll, rows, new Dictionary<ModId, ModSettings>(), _ => ["appearance"], paths);
+
+        Assert.Equal(["RivalEyes"], plan.Changes.Where(c => c.Kind == ChangeKind.Disable).Select(c => c.Name));
+        Assert.Contains(plan.Warnings ?? [], w => w.Contains("CustomEyes", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Without_the_character_list_detection_says_so()
     {
         var (engine, lib) = await Rig("Hair");

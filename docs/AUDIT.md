@@ -103,3 +103,13 @@ Outfits tab. Build clean; 528 tests, 523 passed, 5 skipped. Not yet confirmed in
 
 Not verified: whether Penumbra lists shader packages among the character's files (the inferred path covers both). Build clean;
 530 tests, 525 passed, 5 skipped. Not yet confirmed in game.
+
+## 2026-12-15 — Eye mods still switched off (in-game report)
+
+| # | Severity | Finding | Fix |
+|---|---|---|---|
+| 20 | Medium | Wearing a complete-appearance outfit switched off an enabled mod that shares files with the outfit even when the outfit's mod already outranks it on every shared file ("My custom eyes rework", priority 1, vs the outfit's "Blind Eye", priority 10, on the same iris material). Switching it off changes nothing visible but breaks the user's own setup. Found by running the production planner on the user's outfits and collection (read-only copies). | Mods that lose every shared file to an outfit mod with a strictly higher priority (the saved priority when the outfit restores priorities) stay on and are listed in a warning. Equal or higher priority rivals are still offered to be switched off. Test `An_eye_mod_the_outfit_already_outranks_stays_on_but_a_rival_that_would_show_is_switched_off` (fails on the old code). |
+
+Also found: the game was still running 1.0.0.6, so #19 (Aurora Iris kept) was not installed yet. On current code no saved
+outfit's plan switches Nebula Eyes off; what switched it off is not known yet. Build clean; 531 tests, 526 passed, 5 skipped.
+Not yet confirmed in game.
