@@ -221,17 +221,17 @@ public sealed class Plugin : IDalamudPlugin
             // Download watching is read-only and needs the database (history, settings).
             if (db.Diagnostics is not null)
             {
-                try
-                {
-                    await services.GetRequiredService<DownloadWatcher>().StartAsync().ConfigureAwait(false);
-                    await services.GetRequiredService<ImportQueue>().StartAsync().ConfigureAwait(false);
-                    await services.GetRequiredService<SmartPriorityService>().LoadSettingsAsync().ConfigureAwait(false);
-                    await services.GetRequiredService<ProfileService>().ReloadAsync().ConfigureAwait(false);
+                // Each step on its own: one that fails is logged and the rest still load (same order as before).
+                await StartupSteps.RunAsync(
+                [
+                    new("Could not start the download watcher.", () => services.GetRequiredService<DownloadWatcher>().StartAsync()),
+                    new("Could not start the import queue.", () => services.GetRequiredService<ImportQueue>().StartAsync()),
+                    new("Could not load Smart Priority settings.", () => services.GetRequiredService<SmartPriorityService>().LoadSettingsAsync()),
+                    new("Could not load character profiles.", () => services.GetRequiredService<ProfileService>().ReloadAsync()),
                     // Automation needs the outfits before the Outfits tab is ever opened (logging in wears the job's outfit).
-                    await services.GetRequiredService<OutfitService>().ReloadAsync().ConfigureAwait(false);
-                    await services.GetRequiredService<AutomationService>().LoadAsync().ConfigureAwait(false);
-                }
-                catch (Exception ex) { log.Warning(ex, "Could not start the download watcher."); }
+                    new("Could not load outfits.", () => services.GetRequiredService<OutfitService>().ReloadAsync()),
+                    new("Could not load outfit automation.", () => services.GetRequiredService<AutomationService>().LoadAsync()),
+                ], (ex, message) => log.Warning(ex, message)).ConfigureAwait(false);
 
                 // After an update, shows what changed (once per version; the last version seen is kept in Wardrobe's settings).
                 try { await whatsNew.ShowIfUpdatedAsync(typeof(Plugin).Assembly.GetName().Version ?? new Version(0, 0)).ConfigureAwait(false); }

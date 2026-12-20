@@ -1,5 +1,15 @@
 # Progress
 
+## 2026-12-20 — Maintenance cleanup (branch `maintenance/cleanup-2026-12`)
+
+### Done
+- Phase 1: the startup steps after the database (download watcher, import queue, Smart Priority settings, profiles, outfits,
+  automation) each have their own try/catch and log message (`StartupSteps` in Core), same order, still off the framework thread.
+  One failing step no longer stops the others. 2 new tests (`StartupStepsTests`). Debug build clean, 533 tests, 528 passed, 5 skipped.
+
+### Not verified yet (needs the game)
+- [ ] Plugin loads and the log shows no new startup warnings (startup order unchanged).
+
 ## 2026-12-15 — Outranked eye mods stay on
 
 ### Done
