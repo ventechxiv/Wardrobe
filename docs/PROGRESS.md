@@ -11,9 +11,16 @@
   never touched, a file that can't be deleted is left. Count is the constructor parameter `backupsToKeep` (default 3). The first
   upgrade after this ships will remove older backups from existing installs. 5 new tests (`BackupPruningTests`). Debug build clean,
   538 tests, 533 passed, 5 skipped.
+- Phase 3: the ~90 registrations in `Plugin`'s constructor moved unchanged into `ServiceRegistration` (Wardrobe.Plugin):
+  `AddWardrobeEngine`, `…Library`, `…Imports`, `…Priority`, `…Equipment`, `…Reassignment`, `…Outfits`, `…Automation`, `…Imaging`,
+  `…Ui`. Checked by diffing the whitespace-normalised registration statements before and after: 91 = 91, identical, no duplicate
+  service types (so grouping can't change which registration wins). Same singletons, factories and paths; `ValidateOnBuild` and
+  `ValidateScopes` kept. No test can build the provider without Dalamud (it needs Dalamud's services), so `ValidateOnBuild` only runs
+  in game. Debug build clean, 538 tests, 533 passed, 5 skipped.
 
 ### Not verified yet (needs the game)
-- [ ] Plugin loads and the log shows no new startup warnings (startup order unchanged).
+- [ ] Plugin loads (the service provider's `ValidateOnBuild` passes with the split registrations) and the log shows no new startup
+  warnings (startup order unchanged).
 
 ## 2026-12-15 — Outranked eye mods stay on
 
