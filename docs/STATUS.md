@@ -101,3 +101,5 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
   It checks that a download still open for writing isn't picked up; the watcher detects that by opening the file with
   `FileShare.Read`, which Windows refuses while a writer is open, but Linux file sharing in .NET is advisory and allows it. Kept on
   Linux at the user's request (2026-12-20) to see the real result; nothing else found that depends on Windows paths or APIs.
+- [ ] One local `dotnet test` run on 2026-12-20 (right after a build) failed once and 11 reruns passed; which test wasn't captured.
+  Probably timing-sensitive (watcher tests settle on delays). If CI shows an intermittent failure, that's the likely one.
