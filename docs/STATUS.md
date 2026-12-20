@@ -1,0 +1,92 @@
+# Status
+
+Current version: **1.0.0.8** (released 2026-12-16; `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and `repo.json`).
+Branch `maintenance/cleanup-2026-12` (unreleased) adds startup isolation, backup pruning, split service registrations and doc fixes.
+
+This page lists only what is still open. History: `PROGRESS.md` (from 2026-12-05) and `PROGRESS_ARCHIVE.md` (older). Tick an item in
+the PROGRESS entry it came from once it is confirmed in game, then remove it here.
+
+## Not verified yet in game
+
+### Smart Priority, outfit apply and undo (these change Penumbra settings)
+- [ ] Turning on a conflicting mod raises its priority to highest + 1 and it shows on the character.
+- [ ] The verification line ("Checked N contested files") matches what you see.
+- [ ] Undo puts the old priority back and Penumbra shows it.
+- [ ] Changing the priority of an inherited setting leaves the parent collection alone.
+- [ ] Normalise keeps every winner.
+- [ ] Applying an outfit raises its mods over other enabled mods; Undo puts priorities back.
+- [ ] Outfit apply only offers colliding mods to switch off.
+- [ ] Wear "Everyday" on 1.0.0.8: Nebula Eyes, Aurora Iris and My custom eyes rework all stay on; a new save lists the Iris
+  Framework mods under Required dependencies.
+- [ ] Find what switched Nebula Eyes off (no saved outfit's plan does).
+- [ ] An enabled idle mod appears under "Animations & poses" in Save Outfit and is switched on when the outfit is worn.
+- [ ] Wearing a look with only some parts ticked changes only those parts; advanced dyes come back when worn.
+- [ ] "Wear this" puts the item on (are dyes kept?) and Undo wear restores the look.
+- [ ] Whether Glamourer applies a design's linked mods by itself on `ApplyDesign` (would show as temporary settings).
+
+### Conflicts
+- [ ] "Ask Penumbra who shows" answers for a tie; "Make … win" and "Disable…" work and the list updates.
+
+### Change item (item reassignment)
+- [ ] The look on the character after Change and Wear; behaviour on Penumbra reload and Wardrobe unload.
+- [ ] Penumbra's Changed Items for a new copy lists only the target item (plus the mod's other items).
+- [ ] Import of a saved package; the new mod's look; "Open export folder" opens Explorer.
+- [ ] "Wear for everyone": the copy installs, turns on and is worn; another player sees it through a sync plugin.
+
+### Job automation
+- [ ] Log in without opening Wardrobe: the job's outfit goes on (1.0.0.6 fix).
+- [ ] Switching jobs (and gearsets) wears the outfit; `ClassJobChanged` fires once per change.
+- [ ] Combat deferral, zoning and cutscenes hold the change until they end.
+- [ ] The warning when Glamourer's own job automation re-applies its design after Wardrobe's outfit.
+- [ ] Job icons, chips and the job pill at different UI scales; both automation windows.
+
+### Wardrobe Studio and background removal
+- [ ] The plugin loads with the ONNX natives; model download, removal and Apply from the editor.
+- [ ] Transparent PNGs keep alpha through Dalamud's saver.
+- [ ] Studio cards, Studio window, Standardize Portraits and Undo (also after reopening Studio); Cancel during removal ends quietly.
+- [ ] Replacing a Studio background image removes the old file; closing Studio discards unsaved preset edits.
+
+### Screenshots and the screenshot editor
+- [ ] Take Screenshot in normal play and in GPose: no Wardrobe or plugin windows, no HUD when "Hide game UI" is on; the HUD comes back
+  exactly as before (also when the user had hidden it, on Escape and on failure).
+- [ ] Countdown overlay, Esc and Cancel; the shutter sound and the look-changed prompt; the player on-screen hint, also in GPose.
+- [ ] Fullscreen, borderless and windowed; high-resolution and ultrawide displays; different UI scales.
+- [ ] Editor: drag, resize, pan and wheel zoom; Apply Crop for PNG/JPEG, portrait, landscape and ultrawide; re-cropping after a
+  restart; Dalamud's JPEG encoder accepts `ImageQuality`.
+
+### Outfit gallery, variants and the Save Outfit dialog
+- [ ] Cards, spacing, card dropdown and toolbar wrapping at different window sizes and UI scales; Fit/Fill with real screenshots.
+- [ ] Applied badge after Wear This and after Undo; Preview and Wear This open the confirmation over the gallery.
+- [ ] Variant dropdown, picture-menu actions, Manage Variants (drag reorder, profile marks), family delete choices (mixed-profile
+  family), Add Variant from Current Look, star toggle on a family card.
+- [ ] Save Outfit dialog layout at different UI scales; the file picker opens in the game's screenshots folder.
+- [ ] Outfits tab: Glamourer shows Connected; a new profile picks up character, world, collection and body framework and is
+  selected automatically next login.
+
+### Library, items and imports
+- [ ] Sidebar, filter buttons, breadcrumb and tree at narrow widths and UI scale 100%/150%; preferences remembered after reload.
+- [ ] Items tab: Gear view and the other kinds; Gear loads quickly, statuses match, shared-model warning, free-items filter,
+  reserving and removing a reservation.
+- [ ] Tag tooltip groups; "bibo" / "scales" searches; re-analysis on first scan (rules C1); editing a mod's options in Penumbra
+  re-analyses only that mod; library report shows Penumbra local data.
+- [ ] Auto-import on + a new download → imported once, disabled; Undo / Show ignored / "Identical to" note in the Imports tab.
+
+### Engine and startup
+- [ ] Unloading/reloading Penumbra flips health to Unavailable and back.
+- [ ] This branch: the plugin loads (`ValidateOnBuild` passes with the split registrations) and the log shows no new startup warnings.
+
+## Known limitations
+- Works on top of Penumbra only; the native engine (milestones M7–M9) is research, not built.
+- Penumbra's IPC has no collection inheritance, mod metadata or local data, and no event for metadata edits or collection
+  assignment: Wardrobe reads Penumbra's files read-only for those and polls the assignment every 5 s (`API_COMPATIBILITY.md`).
+  Wardrobe can't create, rename or delete collections.
+- Smart Priority never treats a tie as winning (Penumbra's tie order isn't part of its API); metadata manipulations are counted by
+  type only; essential dependencies are protected only when you mark them (no automatic detection).
+- Smart Priority works on your character's effective collection; character profiles don't change which collection it uses.
+- Change item: same slot only, same-length name edits in models and materials; race/body compatibility of the target isn't
+  computed.
+- Job automation reacts to job changes and login only, and doesn't wear an outfit that needs your attention (missing mods,
+  collection or body warnings, a snapshot that switches mods off); it shows the reason instead.
+- Customize+ and Simple Heels: local player only, and only when those plugins are installed.
+- Background removal needs a one-time model download, only with your consent.
+- Database backups: only the newest 3 schema-upgrade backups are kept.

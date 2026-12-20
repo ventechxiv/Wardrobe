@@ -79,7 +79,9 @@ Penumbra itself produces version 1 (binary) for its own exports. Still to see in
 Penumbra's settings panel keeps the collection selected in Penumbra. `GetPlayerResourcePaths()` →
 `Dictionary<ushort, Dictionary<string, HashSet<string>>>` (object index → actual path → game paths) for loaded player characters;
 Wardrobe uses object 0 only (the list includes other players). Paths inside the mod root are attributed to the first folder below it.
-Both compile against the referenced package; neither has been called in game yet. Capabilities `OpenModInUi`, `ReadLoadedResources`.
+Both compile against the referenced package. `GetPlayerResourcePaths` has run in game since: outfits the user saved carry "Verified"
+evidence, which only comes from it (seen in the user's database, 2026-12-15). `OpenMainWindow` has not been confirmed in game.
+Capabilities `OpenModInUi`, `ReadLoadedResources`.
 No IPC event exists for collection **assignment** changes; Wardrobe polls `GetCollectionForObject(0)` (through
 `GetLocalPlayerCollectionAsync`) every 5 s.
 

@@ -8,19 +8,34 @@ Wardrobe works **on top of Penumbra**: it talks to Penumbra through its official
 or mod folders. New mods it imports arrive disabled; it never turns mods on, deletes or overwrites anything on its own, only when you click
 something that says so.
 
-> Status: early development (0.1.0). Built and tested against Dalamud API 15, Penumbra 1.7.2.1 and Glamourer 1.7.1.3.
+> Status: version 1.0 (the exact current version is in `repo.json`). Built and tested against Dalamud API 15, Penumbra 1.7.2.1 and
+> Glamourer 1.7.1.3. Some newer features haven't been checked in game yet; see [`docs/STATUS.md`](docs/STATUS.md).
 
 ## Features
 
 - **Mod library** — automatic categories (Clothing, Accessories, Character Appearance, Animations, Weapons & Effects, Minions,
   Mounts, Audio, Utilities) from the files each mod changes, with your own corrections and tags on top. Compact sidebar with
   filter buttons, or a folder tree; favourites, recently added, search by mod, item, category or tag.
+- **Custom categories** — make your own categories in the sidebar (at the top level or under a built-in one) and tick them for a
+  mod in "Edit categories". They live in Wardrobe's database, never in Penumbra, and survive rescans.
 - **Items** — every gear item, mount, minion, fashion accessory and emote your mods change: which mods, which one shows, which items
   share a model, free items per slot, reservations.
 - **Smart Priority** — turning a mod on makes it win the files it shares with other enabled mods, using the smallest priority
   change that works; protections, confirmation for side effects, history and undo.
 - **Conflicts** — pairs of enabled mods fighting over the same files, who wins, and one-click fixes.
 - **Outfits and profiles** — Glamourer designs as outfits (with their linked mods), saved looks, per-character profiles.
+- **Outfit variants** — group outfits into a family (say, one dress in three colours) that shares one card in the gallery; pick
+  the variant from the card's dropdown, and rename, reorder, add to or ungroup the family in "Manage Variants".
+- **Complete looks with Customize+ and Simple Heels** — an outfit can also save your Customize+ body scaling and your Simple Heels
+  offsets and put them back when you wear it. Both are optional: Wardrobe works without them.
+- **Job automation** — pick an outfit per job for each character, and Wardrobe wears it when you change job (and, if you like,
+  when you log in). It waits until it's safe (not loading, not in a cutscene, optionally not in combat), and it skips an outfit
+  that needs your attention and tells you why instead.
+- **In-game screenshots** — take an outfit's picture in game (with a countdown, the HUD hidden, in GPose too), then crop it in the
+  screenshot editor. The original screenshot is always kept.
+- **Wardrobe Studio and background removal** — choose how outfit cards show their pictures (presets per outfit, category,
+  character or everywhere). "Standardize Portraits" removes the backgrounds of many pictures at once with a local model that is
+  downloaded only if you agree; originals are kept and a run can be undone. Studio never changes your mods or looks.
 - **Change item** — show a gear mod on another item in the same slot: preview every file and metadata change, apply it to your
   current collection as a temporary Penumbra mod (removable at any time, re-applied when Penumbra restarts), "Change and Wear",
   "Wear for everyone" (visible to others through sync plugins), or save the whole mod plus the change as a new mod (.pmp).

@@ -9,7 +9,8 @@ what is actually built. Nothing here is claimed to work in game until `PROGRESS.
 Turning a mod on (All Mods grid, list, inspector or Items tab) goes through `SmartPriorityService`:
 
 1. Collection = the local player's effective collection (`ModLibraryService.Snapshot.Collection`).
-   Wardrobe has no character profiles (dropped by the user), so "selected profile" = your character.
+   Character profiles exist (dropped, then brought back by the user on 2026-12-01; see `ROADMAP.md`), but Smart Priority does not
+   read them: it always works on your character's effective collection.
 2. Effective settings of every mod (`GetAllModSettings`, inheritance included, temporary settings included).
 3. The selected mod's contents are read fresh from its `meta.json`; other enabled mods come from the
    stored analysis (`mod_options` + `mod_files`, `IPriorityStore.GetStoredContentsAsync`).
@@ -53,15 +54,17 @@ so only user marks protect.)
   inheritance.) The plan says so as a note; the read-back verification reports what actually happened.
 - How soon after a settings change does `ResolvePath` reflect it? Wardrobe waits 500 ms before verifying.
 
-## Not built yet (later steps)
+## Later steps and their status
+
+Open in-game checks for everything below are listed in `STATUS.md`.
 
 | Spec part | Plan | Status |
 |---|---|---|
-| Conflict dashboard | Conflicts tab: `ConflictAnalyzer` (pure) over every enabled mod's active files → pairs (winner by priority, ties undecided, identical files, body/skin count, protections), per-mod state (wins / partly hidden / changes nothing / undecided), a suggestion per pair. Actions: "Make … win" (Smart Priority with preview), "Disable…" (confirmation, this collection only), "Ask Penumbra who shows" (`ResolvePath` on up to 3 shared files). Rebuilt automatically after changes. History stays in the Priority tab. Worst case on the user's library copy (all 403 mods on): 0.18 s load + 0.05 s analysis, 150 pairs | Built, not tested in game |
+| Conflict dashboard | Conflicts tab: `ConflictAnalyzer` (pure) over every enabled mod's active files → pairs (winner by priority, ties undecided, identical files, body/skin count, protections), per-mod state (wins / partly hidden / changes nothing / undecided), a suggestion per pair. Actions: "Make … win" (Smart Priority with preview), "Disable…" (confirmation, this collection only), "Ask Penumbra who shows" (`ResolvePath` on up to 3 shared files). Rebuilt automatically after changes. History stays in the Priority tab. Worst case on the user's library copy (all 403 mods on): 0.18 s load + 0.05 s analysis, 150 pairs | Built; verified in game by the user 2026-12-01 (`ROADMAP.md` step 2a) |
 | ConflictResolutionService strategies | A priority (built) · B reassignment · C option adjustment (planner already finds potential conflicts per option) · D disable conflicting mod (confirmation) · E manual | B–E not built |
-| Equipment availability index | Equipment tab: `EquipmentAvailability` (pure) from game data (every gear item, model = e/a set + slot, items sharing a model), affected items (mods per model) and reservations in effect → status Available / Has mods / In use / Conflict / Reserved; "free items in this slot"; reservations (Global, Profile, Collection; Outfit scope stored for later) on the model, since every item sharing it shares the files. Per-variant texture changes are counted per model (stated in the UI). Race/body compatibility of targets is not computed yet | Built, not tested in game |
-| Item reassignment | Researched: see `ITEM_REASSIGNMENT.md`. Penumbra.Api has **no** item-transfer or file-mapping edit endpoint (only settings, temporary mods, `InstallMod`, `AddMod`). Feasible non-destructive route to investigate: generate a **derived mod package** (new folder name, original untouched) whose redirects point at the target item's paths, then `InstallMod`. Models/materials carry internal path references, so a correct transfer needs structured .mdl/.mtrl parsing — never string replacement in binary files. | Step 3, research first |
-| Temporary per-collection reassignment | `AddTemporaryMod` + temporary settings exist in Penumbra.Api; could give a non-destructive, collection-local variant without writing files | To research |
-| Outfit presets, character profiles, Glamourer | User brought them back (2026-12-01). Applying an outfit runs Smart Priority for its mods (conflicts among the outfit's own mods ignored; anything needing a decision reported, not changed); outfit undo undoes those priorities first. "Wear this" = Smart Priority enable + Glamourer `SetItem` for an item the mod replaces, with undo wear | Built, not tested in game |
-| "Change and Wear" | Needs item reassignment | Not built |
-| Tables `ItemAssociations`, `DerivedModVariants`, `ReassignmentPlans/History`, `EquipmentReservations`, `EquipmentResourceAliases`, `ResourceConflicts` | Added by the migration of the step that first uses them (released migrations never change) | Not created |
+| Equipment availability index | Equipment tab: `EquipmentAvailability` (pure) from game data (every gear item, model = e/a set + slot, items sharing a model), affected items (mods per model) and reservations in effect → status Available / Has mods / In use / Conflict / Reserved; "free items in this slot"; reservations (Global, Profile, Collection; Outfit scope stored for later) on the model, since every item sharing it shares the files. Per-variant texture changes are counted per model (stated in the UI). Race/body compatibility of targets is not computed yet. Since merged into the Items tab as "Gear" | Built, not tested in game |
+| Item reassignment ("Change item") | Design and status in `ITEM_REASSIGNMENT.md`. Penumbra.Api has **no** item-transfer or file-mapping edit endpoint, so Wardrobe builds the change itself: game-file readers, a same-length .mdl/.mtrl name editor (structured parsing, never string replacement in binary files), a same-slot planner and preview | Built (step 3.1–3.2) |
+| Temporary per-collection reassignment | Applied as a Penumbra temporary mod in your collection (`AddTemporaryMod`), re-applied when Penumbra reconnects; a permanent copy can be saved as a new `.pmp` (imported disabled) | Built (step 3.3–3.4); apply not yet tested in game, see `ITEM_REASSIGNMENT.md` |
+| Outfit presets, character profiles, Glamourer | User brought them back (2026-12-01). Applying an outfit runs Smart Priority for its mods (conflicts among the outfit's own mods ignored; anything needing a decision reported, not changed); outfit undo undoes those priorities first. "Wear this" = Smart Priority enable + Glamourer `SetItem` for an item the mod replaces, with undo wear | Built; in use, open checks in `STATUS.md` |
+| "Change and Wear" | Item change + wear in one step (Change item window) | Built (step 3.3) |
+| Tables | Added by the migration of the step that first uses them (released migrations never change): `equipment_reservations` and `item_reassignments` exist; `ItemAssociations`, `DerivedModVariants`, `EquipmentResourceAliases`, `ResourceConflicts` | Not created |

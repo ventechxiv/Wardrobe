@@ -5,8 +5,11 @@ outfit manager that starts on top of Penumbra and is designed to eventually load
 with its own native engine. Product name is **Wardrobe** (not "Miqo's Mod Wardrobe").
 
 ## Read first
+- `docs/STATUS.md` — current version, open in-game checks by feature, known limitations. Start here.
 - `docs/ARCHITECTURE.md` — layers, dependency rules, engine abstraction
-- `docs/ROADMAP.md` / `docs/PROGRESS.md` — what milestone we are in and what is done
+- `docs/ROADMAP.md` — milestones and what is built
+- `docs/PROGRESS.md` (from 2026-12-05) / `docs/PROGRESS_ARCHIVE.md` (older) — the full history. Open them only when the history is
+  needed; still add a PROGRESS.md entry after each step, and keep STATUS.md's open items in step with it.
 - `docs/API_COMPATIBILITY.md` — the *verified* Penumbra/Glamourer/Dalamud surface. Never use an API that is not listed there without verifying it against the upstream source first, then add it.
 - `docs/SMART_PRIORITY.md` — Smart Priority (built) and the plan for conflict resolution and item reassignment
 - `docs/ITEM_REASSIGNMENT.md` — moving a mod to another item: readers, editor, planner, preview and temporary-mod apply built (apply not yet tested in game)
