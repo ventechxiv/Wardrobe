@@ -71,6 +71,14 @@
   changed, release main edited, downgrade), 27 checks, all pass; two deliberately broken copies (main pushed before the release,
   tag mismatch ignored) were caught. One harness run hung once in a local `git push` between bare repos during setup (not in the
   script); the rerun finished. Not run on GitHub.
+- Pre-push checks: `Test-WardrobePublish.ps1` now runs the script in the harness's own edition and passes 30/30 under PowerShell 7.5.4
+  (installed as the `PowerShell` dotnet tool; 7.6's package wouldn't install as a tool) and under 5.1, no behaviour differences
+  found. New checks: repo.json is written as UTF-8 without BOM (now explicit, not the .NET default), the commit is exactly the
+  written file, and the diff against the tagged commit touches only AssemblyVersion, TestingAssemblyVersion, LastUpdate and the three
+  links (12 lines) on a copy of the real repo.json. The harness itself lost a bare `--` (PowerShell eats it when calling a function);
+  the publish script has none. Release checkout confirmed `fetch-depth: 0`. Added `timeout-minutes` 20 (release) / 15 (CI) and
+  `GIT_TERMINAL_PROMPT: "0"` on the publish step. actionlint 1.7.12 (winget): no findings; its shellcheck/pyflakes rules were off
+  (not installed), which only affects CI's two `dotnet test` bash lines.
 
 ### Not verified yet (needs the game)
 - [ ] The Experimental badges and tooltip notes show at the listed spots and don't push buttons out of place (UI scales 100%/150%).
