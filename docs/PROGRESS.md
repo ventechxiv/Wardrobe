@@ -6,6 +6,11 @@
 - Phase 1: the startup steps after the database (download watcher, import queue, Smart Priority settings, profiles, outfits,
   automation) each have their own try/catch and log message (`StartupSteps` in Core), same order, still off the framework thread.
   One failing step no longer stops the others. 2 new tests (`StartupStepsTests`). Debug build clean, 533 tests, 528 passed, 5 skipped.
+- Phase 2: after a schema-upgrade backup, `WardrobeDatabase.PruneBackups` keeps the newest 3 of this database's backups (by the time
+  in the name `wardrobe.db.<label>.<yyyyMMdd-HHmmss>.bak`) and deletes older ones; the one just made is never deleted, other files are
+  never touched, a file that can't be deleted is left. Count is the constructor parameter `backupsToKeep` (default 3). The first
+  upgrade after this ships will remove older backups from existing installs. 5 new tests (`BackupPruningTests`). Debug build clean,
+  538 tests, 533 passed, 5 skipped.
 
 ### Not verified yet (needs the game)
 - [ ] Plugin loads and the log shows no new startup warnings (startup order unchanged).

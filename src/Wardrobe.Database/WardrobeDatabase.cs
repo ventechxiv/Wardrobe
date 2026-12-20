@@ -54,8 +54,13 @@ public sealed class WardrobeDatabase : IDisposable, IStorageDiagnostics
     private readonly string connectionString;
     private readonly IReadOnlyList<Migration> migrations;
 
-    public WardrobeDatabase(string path, IReadOnlyList<Migration>? migrations = null)
+    private readonly int backupsToKeep;
+
+    /// <param name="backupsToKeep">How many schema-upgrade backups of this database stay on disk (the newest; at least 1).</param>
+    public WardrobeDatabase(string path, IReadOnlyList<Migration>? migrations = null, int backupsToKeep = 3)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(backupsToKeep, 1);
+        this.backupsToKeep = backupsToKeep;
         Path = System.IO.Path.GetFullPath(path);
         this.migrations = (migrations ?? Database.Migrations.All).OrderBy(m => m.Version).ToList();
         connectionString = new SqliteConnectionStringBuilder
@@ -110,7 +115,10 @@ public sealed class WardrobeDatabase : IDisposable, IStorageDiagnostics
 
         string? backup = null;
         if (toApply.Count > 0 && applied.Count > 0)
+        {
             backup = Backup(c, $"pre-v{toApply[0].Version}");
+            PruneBackups(backup);
+        }
 
         foreach (var m in toApply)
         {
@@ -163,6 +171,58 @@ public sealed class WardrobeDatabase : IDisposable, IStorageDiagnostics
         cmd.Parameters.AddWithValue("$p", target);
         cmd.ExecuteNonQuery();
         return target;
+    }
+
+    /// <summary>
+    /// Deletes this database's older schema-upgrade backups, keeping the newest ones (the constructor's <c>backupsToKeep</c>). Only files
+    /// named exactly like <see cref="Backup"/> names them (<c>&lt;database file&gt;.&lt;label&gt;.&lt;yyyyMMdd-HHmmss&gt;.bak</c>) are considered,
+    /// ordered by the time in their name; <paramref name="justMade"/> is never deleted. A file that cannot be deleted is left alone.
+    /// </summary>
+    /// <returns>The paths deleted.</returns>
+    public IReadOnlyList<string> PruneBackups(string justMade)
+    {
+        var dir = System.IO.Path.GetDirectoryName(Path);
+        if (dir is null || !Directory.Exists(dir))
+            return [];
+        var justMadeFull = System.IO.Path.GetFullPath(justMade);
+        var pattern = new System.Text.RegularExpressions.Regex(
+            "^" + System.Text.RegularExpressions.Regex.Escape(System.IO.Path.GetFileName(Path)) + @"\.[^.]+\.(\d{8}-\d{6})\.bak$",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        var backups = new List<(string Path, DateTime Time)>();
+        foreach (var file in Directory.EnumerateFiles(dir))
+        {
+            var m = pattern.Match(System.IO.Path.GetFileName(file));
+            if (m.Success && DateTime.TryParseExact(m.Groups[1].Value, "yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var time))
+                backups.Add((System.IO.Path.GetFullPath(file), time));
+        }
+
+        var keep = backups
+            .OrderByDescending(b => string.Equals(b.Path, justMadeFull, StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(b => b.Time)
+            .ThenByDescending(b => b.Path, StringComparer.Ordinal)
+            .Take(backupsToKeep)
+            .Select(b => b.Path)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var deleted = new List<string>();
+        foreach (var (file, _) in backups)
+        {
+            if (keep.Contains(file) || string.Equals(file, justMadeFull, StringComparison.OrdinalIgnoreCase))
+                continue;
+            try
+            {
+                File.Delete(file);
+                deleted.Add(file);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Left for the next upgrade; a stale backup is harmless.
+            }
+        }
+
+        return deleted;
     }
 
     /// <summary>Newest backup next to the database file (created by <see cref="Backup"/>).</summary>

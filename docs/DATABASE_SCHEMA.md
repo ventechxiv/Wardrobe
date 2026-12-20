@@ -2,7 +2,7 @@
 
 SQLite via `Microsoft.Data.Sqlite`, file at `<plugin config dir>/wardrobe.db`, WAL mode,
 versioned migrations in `Wardrobe.Database/Migrations/NNNN_name.sql`, `schema_version` table.
-Backups: copy-on-migrate (`wardrobe.db.bak-<version>`) plus user-triggered export.
+Backups: before each schema upgrade the database is copied to `wardrobe.db.pre-v<version>.<yyyyMMdd-HHmmss>.bak` next to it (`VACUUM INTO`); only the newest 3 of these are kept (constructor parameter `backupsToKeep`), the one just made is never deleted, and no other file is touched. Plus user-triggered export.
 
 Separation rule: tables prefixed `user_` hold user-owned data and are never written by scans.
 
