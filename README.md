@@ -63,10 +63,20 @@ care about (it never changes Penumbra's files, but mod settings changes are real
 
 ## Releasing (maintainer)
 
-1. Raise `<Version>` in `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj`.
-2. `dotnet build src/Wardrobe.Plugin/Wardrobe.Plugin.csproj -c Release` → `src/Wardrobe.Plugin/bin/Release/Wardrobe/latest.zip`.
-3. `gh release create v<version> src/Wardrobe.Plugin/bin/Release/Wardrobe/latest.zip --title "Wardrobe <version>"`.
-4. In `repo.json`, set both versions, `LastUpdate` (Unix time) and the three download links to the new tag; commit and push.
+Wardrobe is developed in the maintainer's main repository, where its CI and release workflows live; this repository only receives
+releases.
+
+1. Raise `<Version>` in `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and add a `## <version> — <date>` section to `docs/CHANGELOG.md`
+   (it becomes the release notes and the in-game "What's new"). Commit to main.
+2. Push the tag `wardrobe-v<version>` in the main repository. The release workflow then checks the tag matches the csproj version and
+   the changelog has that section, runs the tests, builds the plugin with Dalamud's dev assemblies, updates `repo.json` (both
+   versions, `LastUpdate`, the three download links to tag `v<version>`) and commits it, publishes this folder here and creates the
+   GitHub release `v<version>` with `latest.zip`. It needs the `WARDROBE_RELEASE_TOKEN` secret (contents read/write on this repository).
+3. Refresh the combined plugin repository by hand afterwards.
+
+Without the workflow, the same steps by hand: build with `dotnet build src/Wardrobe.Plugin/Wardrobe.Plugin.csproj -c Release`
+(→ `src/Wardrobe.Plugin/bin/Release/Wardrobe/latest.zip`), update `repo.json` as above, publish, then
+`gh release create v<version> src/Wardrobe.Plugin/bin/Release/Wardrobe/latest.zip --title "Wardrobe <version>"`.
 
 ## Building and testing
 

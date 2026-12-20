@@ -30,7 +30,16 @@
   Dalamud.NET.Sdk 15.0.0 reads `DALAMUD_HOME` (`Sdk.props`), goatcorp's SamplePlugin workflow downloads
   `https://goatcorp.github.io/dalamud-distrib/latest.zip` (currently 15.0.4.3, the same as the local install; an `api16/` folder
   exists, so `latest` will move to API 16), and a build with `DALAMUD_HOME` set to a copy of the local 15.0.4.3 produced `latest.zip`
-  in the clean clone. Workflows run only where this folder is the repository root (ventechxiv/Wardrobe). Not run on GitHub yet.
+  in the clean clone. Not run on GitHub yet.
+- Phase 5, part 2 (user: "Keep it all in the monorepo"): the workflows live at the monorepo root, not in this folder (which
+  Publish-Release pushes to the release repo). `.github/workflows/wardrobe-ci.yml` (was `ci.yml`) runs on changes under
+  `plugins/Wardrobe/`. `.github/workflows/wardrobe-release.yml` runs on a `wardrobe-v<version>` tag (a bare `v*` would fire for every
+  plugin in the monorepo): checks tag = csproj `<Version>` and a CHANGELOG section, downloads dalamud-distrib (fails if its major
+  differs from the Dalamud.NET.Sdk major), tests, builds, checks the zip manifest, commits `repo.json` to the monorepo main, then
+  `git subtree push` to ventechxiv/Wardrobe and `gh release create v<version>` there (needs secret `WARDROBE_RELEASE_TOKEN`; the
+  combined plugin repo stays a manual step). The tag/changelog check and the `repo.json` rewrite were run locally in Windows
+  PowerShell 5.1 against the real files (correct results; pass for 1.0.0.8, fail for a wrong version or tag). README "Releasing"
+  updated. Not run on GitHub yet.
 
 ### Not verified yet (needs the game)
 - [ ] Plugin loads (the service provider's `ValidateOnBuild` passes with the split registrations) and the log shows no new startup

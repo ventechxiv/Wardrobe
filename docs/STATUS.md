@@ -92,5 +92,5 @@ the PROGRESS entry it came from once it is confirmed in game, then remove it her
 - Database backups: only the newest 3 schema-upgrade backups are kept.
 
 ## Not run yet
-- [ ] `.github/workflows/ci.yml` has not run on GitHub (Actions can't run locally). It runs only in ventechxiv/Wardrobe, where this
-  folder is the repository root.
+- [ ] The monorepo workflows `.github/workflows/wardrobe-ci.yml` and `wardrobe-release.yml` have not run on GitHub (Actions can't
+  run locally). The release workflow needs the `WARDROBE_RELEASE_TOKEN` secret first.
