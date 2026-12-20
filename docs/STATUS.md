@@ -1,10 +1,12 @@
 # Status
 
 Current version: **1.0.0.8** (released 2026-12-16; `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and `repo.json`).
-Branch `maintenance/cleanup-2026-12` (unreleased) adds startup isolation, backup pruning, split service registrations and doc fixes.
+Branch `maintenance/cleanup-2026-12` (unreleased) adds startup isolation, backup pruning, split service registrations, doc fixes,
+CI and release workflows (monorepo root `.github/workflows/wardrobe-*.yml`) and "Experimental" marks in the UI.
 
 This page lists only what is still open. History: `PROGRESS.md` (from 2026-12-05) and `PROGRESS_ARCHIVE.md` (older). Tick an item in
-the PROGRESS entry it came from once it is confirmed in game, then remove it here.
+the PROGRESS entry it came from once it is confirmed in game, then remove it here. Features marked "Experimental" in the UI
+are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there once its checks below pass.
 
 ## Not verified yet in game
 
@@ -27,20 +29,20 @@ the PROGRESS entry it came from once it is confirmed in game, then remove it her
 ### Conflicts
 - [ ] "Ask Penumbra who shows" answers for a tie; "Make … win" and "Disable…" work and the list updates.
 
-### Change item (item reassignment)
+### Change item (item reassignment) — marked Experimental in the UI
 - [ ] The look on the character after Change and Wear; behaviour on Penumbra reload and Wardrobe unload.
 - [ ] Penumbra's Changed Items for a new copy lists only the target item (plus the mod's other items).
 - [ ] Import of a saved package; the new mod's look; "Open export folder" opens Explorer.
 - [ ] "Wear for everyone": the copy installs, turns on and is worn; another player sees it through a sync plugin.
 
-### Job automation
+### Job automation — marked Experimental in the UI
 - [ ] Log in without opening Wardrobe: the job's outfit goes on (1.0.0.6 fix).
 - [ ] Switching jobs (and gearsets) wears the outfit; `ClassJobChanged` fires once per change.
 - [ ] Combat deferral, zoning and cutscenes hold the change until they end.
 - [ ] The warning when Glamourer's own job automation re-applies its design after Wardrobe's outfit.
 - [ ] Job icons, chips and the job pill at different UI scales; both automation windows.
 
-### Wardrobe Studio and background removal
+### Wardrobe Studio and background removal — marked Experimental in the UI
 - [ ] The plugin loads with the ONNX natives; model download, removal and Apply from the editor.
 - [ ] Transparent PNGs keep alpha through Dalamud's saver.
 - [ ] Studio cards, Studio window, Standardize Portraits and Undo (also after reopening Studio); Cancel during removal ends quietly.
@@ -74,6 +76,7 @@ the PROGRESS entry it came from once it is confirmed in game, then remove it her
 ### Engine and startup
 - [ ] Unloading/reloading Penumbra flips health to Unavailable and back.
 - [ ] This branch: the plugin loads (`ValidateOnBuild` passes with the split registrations) and the log shows no new startup warnings.
+- [ ] This branch: the Experimental badges and tooltip notes show at their spots without pushing buttons out of place.
 
 ## Known limitations
 - Works on top of Penumbra only; the native engine (milestones M7–M9) is research, not built.
