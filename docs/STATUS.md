@@ -97,3 +97,7 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
 ## Not run yet
 - [ ] The monorepo workflows `.github/workflows/wardrobe-ci.yml` and `wardrobe-release.yml` have not run on GitHub (Actions can't
   run locally). The release workflow needs the `WARDROBE_RELEASE_TOKEN` secret first.
+- [ ] `wardrobe-ci.yml` runs on ubuntu-latest. Expected to fail there (not seen yet): `ImportTests.Partial_downloads_and_files_still_being_written_wait`.
+  It checks that a download still open for writing isn't picked up; the watcher detects that by opening the file with
+  `FileShare.Read`, which Windows refuses while a writer is open, but Linux file sharing in .NET is advisory and allows it. Kept on
+  Linux at the user's request (2026-12-20) to see the real result; nothing else found that depends on Windows paths or APIs.

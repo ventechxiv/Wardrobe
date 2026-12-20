@@ -46,6 +46,11 @@
   the toolbar Studio button, the Automate button and the fixed-width Remove Background buttons (Save Outfit, screenshot editor);
   "(Experimental)" on the card menu's Remove Background item (same ImGui ID). Nothing disabled or hidden; removing a feature from
   the list removes all its marks. No test: the UI project needs Dalamud. Debug build clean, 538 tests, 533 passed, 5 skipped.
+- CI on Linux: `wardrobe-ci.yml` now runs on ubuntu-latest, with a concurrency group that cancels an older run on the same ref
+  (paths filters were already there). No Linux here (no WSL or Docker) and not pushed, so it hasn't run: reviewed the tests and the code
+  they cover instead. Expected to fail on Linux: `ImportTests.Partial_downloads_and_files_still_being_written_wait` (Windows file
+  locking, see STATUS.md). Checked and fine: path handling normalises backslashes, the rooted `C:` image path test is ignored either way,
+  name-based case checks, SQLite's Linux native. `wardrobe-release.yml` stays on Windows.
 
 ### Not verified yet (needs the game)
 - [ ] The Experimental badges and tooltip notes show at the listed spots and don't push buttons out of place (UI scales 100%/150%).
