@@ -40,8 +40,15 @@
   combined plugin repo stays a manual step). The tag/changelog check and the `repo.json` rewrite were run locally in Windows
   PowerShell 5.1 against the real files (correct results; pass for 1.0.0.8, fail for a wrong version or tag). README "Releasing"
   updated. Not run on GitHub yet.
+- Phase 6: "Experimental" marking from one list, `ExperimentalFeatures` (Wardrobe.UI): Wardrobe Studio, background removal, job
+  automation, "Wear for everyone", Change item apply. Inline badge (hover for what isn't confirmed) in the Studio window, Standardize
+  Portraits, the Automation and Automate Outfit windows, and next to Apply / Change and Wear and Wear for everyone; tooltip note on
+  the toolbar Studio button, the Automate button and the fixed-width Remove Background buttons (Save Outfit, screenshot editor);
+  "(Experimental)" on the card menu's Remove Background item (same ImGui ID). Nothing disabled or hidden; removing a feature from
+  the list removes all its marks. No test: the UI project needs Dalamud. Debug build clean, 538 tests, 533 passed, 5 skipped.
 
 ### Not verified yet (needs the game)
+- [ ] The Experimental badges and tooltip notes show at the listed spots and don't push buttons out of place (UI scales 100%/150%).
 - [ ] Plugin loads (the service provider's `ValidateOnBuild` passes with the split registrations) and the log shows no new startup
   warnings (startup order unchanged).
 

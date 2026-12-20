@@ -257,6 +257,7 @@ public sealed class ReassignmentWindow : Window
                              + "Only you see it: sync plugins (Mare, Lightless, …) only send files from Penumbra's mod folder. Use Wear for everyone for that.");
         if (disabled)
             ImGui.EndDisabled();
+        ExperimentalFeatures.Badge(ExperimentalFeature.ChangeItemApply);
         ImGui.SameLine();
         var everyoneDisabled = busy || !plan.CanApply || everyone is not null || priority.IsBusy;
         if (everyoneDisabled)
@@ -274,6 +275,7 @@ public sealed class ReassignmentWindow : Window
                              + $"and puts {plan.Request.TargetItem.Name} on with Glamourer. The original mod is not changed.");
         if (everyoneDisabled)
             ImGui.EndDisabled();
+        ExperimentalFeatures.Badge(ExperimentalFeature.WearForEveryone);
         if (everyone is not null)
         {
             ImGui.SameLine();

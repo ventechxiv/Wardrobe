@@ -146,6 +146,7 @@ public sealed class StudioWindow : Window
             Run(studio.SetEnabledAsync(on), on ? "Studio is on" : "Studio is off: cards show the pictures as they are");
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Turning Studio off shows every picture as it was saved. Nothing about the screenshots changes either way.");
+        ExperimentalFeatures.Badge(ExperimentalFeature.Studio);
         if (message is not null)
         {
             ImGui.SameLine();
@@ -179,7 +180,10 @@ public sealed class StudioWindow : Window
             {
                 ImGui.Spacing();
                 if (ImGui.CollapsingHeader("Standardize Portraits", ImGuiTreeNodeFlags.DefaultOpen))
+                {
+                    ExperimentalFeatures.Badge(ExperimentalFeature.BackgroundRemoval, sameLine: false);
                     DrawBatch();
+                }
             }
         }
 

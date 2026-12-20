@@ -215,7 +215,8 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         if (ImGui.Button("Studio"))
             studioWindow.Open();
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Wardrobe Studio: consistent framing and backgrounds for outfit cards, presets, and Standardize Portraits.");
+            ImGui.SetTooltip(ExperimentalFeatures.WithNote(ExperimentalFeature.Studio,
+                "Wardrobe Studio: consistent framing and backgrounds for outfit cards, presets, and Standardize Portraits."));
         Flow(IconWidth(FontAwesomeIcon.Bolt));
         DrawAutomationButton();
         if (outfits.LastApply is { } undo)
@@ -566,7 +567,8 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         ImGui.PopFont();
         ImGui.PopStyleColor();
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(rules.Count == 0 ? "Automate: wear this outfit when you switch to chosen jobs" : $"Automate ({AutomationText(rules)})");
+            ImGui.SetTooltip(ExperimentalFeatures.WithNote(ExperimentalFeature.JobAutomation,
+                rules.Count == 0 ? "Automate: wear this outfit when you switch to chosen jobs" : $"Automate ({AutomationText(rules)})"));
         if (clicked)
             automateWindow.Open(o);
     }
@@ -782,10 +784,11 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         if (hasPicture && ImGui.MenuItem("Edit Screenshot…"))
             EditPicture(o);
         var masked = o.PictureEdit?.Mask is { Enabled: true };
-        if (hasPicture && ImGui.MenuItem(masked ? "Background Removal…" : "Remove Background…"))
+        if (hasPicture && ImGui.MenuItem(ExperimentalFeatures.MenuLabel(ExperimentalFeature.BackgroundRemoval, masked ? "Background Removal…" : "Remove Background…")))
             EditPicture(o, new BackgroundRequest(true, BackgroundRemover.HintFor(o.PictureEdit)));
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Cuts the character out of the original screenshot on this PC (the original is kept). You can fine-tune the edges before applying.");
+            ImGui.SetTooltip(ExperimentalFeatures.WithNote(ExperimentalFeature.BackgroundRemoval,
+                "Cuts the character out of the original screenshot on this PC (the original is kept). You can fine-tune the edges before applying."));
         if (masked && ImGui.MenuItem("Studio Framing…"))
             studioWindow.OpenFor(o, entry.Category); // a variant inherits through its family's category, as on the card
         if (ImGui.MenuItem(hasPicture ? "Replace Screenshot…" : "Add Screenshot…"))

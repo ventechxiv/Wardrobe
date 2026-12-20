@@ -68,6 +68,7 @@ public sealed class AutomationWindow : Window
 
     public override void Draw()
     {
+        ExperimentalFeatures.Badge(ExperimentalFeature.JobAutomation, sameLine: false);
         DrawSettings();
         ImGui.Separator();
         DrawFilters();

@@ -267,8 +267,9 @@ public sealed partial class SaveOutfitWindow : Window
             && (edit?.OriginalFile ?? image) is { } original)
             OpenEditor(original, edit, new BackgroundRequest(true, BackgroundRemover.HintFor(edit)));
         if (has && ImGui.IsItemHovered())
-            ImGui.SetTooltip("Cuts the character out of the screenshot on this PC, for a transparent picture or a Wardrobe Studio background. "
-                             + "The original screenshot is kept.");
+            ImGui.SetTooltip(ExperimentalFeatures.WithNote(ExperimentalFeature.BackgroundRemoval,
+                "Cuts the character out of the screenshot on this PC, for a transparent picture or a Wardrobe Studio background. "
+                + "The original screenshot is kept."));
         if (has && image is { } shown && edit is { Mask.Enabled: true } masked && ImGui.Button("Studio Framing", new Vector2(box.X, 0)))
             studioWindow.OpenFor(shown, masked, name.Trim().Length > 0 ? name.Trim() : "New outfit", category.Length > 0 ? category : null, profileId, c =>
             {

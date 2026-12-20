@@ -103,6 +103,8 @@ public sealed class AutomateOutfitWindow : Window
             return;
         }
 
+        ExperimentalFeatures.Badge(ExperimentalFeature.JobAutomation, sameLine: false);
+
         // Header: picture, name, enable.
         var thumb = new Vector2(60 * scale, 80 * scale);
         var start = ImGui.GetCursorScreenPos();

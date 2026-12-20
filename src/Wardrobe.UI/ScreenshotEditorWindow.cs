@@ -781,6 +781,8 @@ public sealed class ScreenshotEditorWindow : Window
         {
             if (ImGui.Button("Remove background", new Vector2(width, 0)))
                 StartMasking();
+            if (ExperimentalFeatures.Note(ExperimentalFeature.BackgroundRemoval) is { } note && ImGui.IsItemHovered())
+                ImGui.SetTooltip(note);
             return;
         }
 
