@@ -90,3 +90,7 @@ the PROGRESS entry it came from once it is confirmed in game, then remove it her
 - Customize+ and Simple Heels: local player only, and only when those plugins are installed.
 - Background removal needs a one-time model download, only with your consent.
 - Database backups: only the newest 3 schema-upgrade backups are kept.
+
+## Not run yet
+- [ ] `.github/workflows/ci.yml` has not run on GitHub (Actions can't run locally). It runs only in ventechxiv/Wardrobe, where this
+  folder is the repository root.

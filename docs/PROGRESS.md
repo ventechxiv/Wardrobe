@@ -24,6 +24,13 @@
   outfits). Duplicate "Unloading/reloading Penumbra" item removed (kept the first). Entries before 2026-12-05 moved unchanged to
   `PROGRESS_ARCHIVE.md` (checked: same bytes as the moved lines). New `STATUS.md`; CLAUDE.md "Read first" points at it.
   `DATABASE_SCHEMA.md` describes the backups. Debug build clean, 538 tests, 533 passed, 5 skipped.
+- Phase 5, part 1: `.github/workflows/ci.yml` (push + pull request, windows-latest, .NET 10, runs both test projects). Checked in a
+  clean clone with `APPDATA` pointing at an empty folder: both test projects build and pass without Dalamud (488 + 50 tests), and the
+  plugin build fails there with the SDK's "Dalamud installation not found", as expected. For the plugin build, the installed
+  Dalamud.NET.Sdk 15.0.0 reads `DALAMUD_HOME` (`Sdk.props`), goatcorp's SamplePlugin workflow downloads
+  `https://goatcorp.github.io/dalamud-distrib/latest.zip` (currently 15.0.4.3, the same as the local install; an `api16/` folder
+  exists, so `latest` will move to API 16), and a build with `DALAMUD_HOME` set to a copy of the local 15.0.4.3 produced `latest.zip`
+  in the clean clone. Workflows run only where this folder is the repository root (ventechxiv/Wardrobe). Not run on GitHub yet.
 
 ### Not verified yet (needs the game)
 - [ ] Plugin loads (the service provider's `ValidateOnBuild` passes with the split registrations) and the log shows no new startup
