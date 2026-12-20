@@ -59,6 +59,18 @@
   different bytes and a different hash (reproduced with a 12-line script: same instant equal, 2.1 s apart different). Test zips now
   use a fixed entry date. No product change. Afterwards: 20 runs as two parallel loops (machine busy), all passed; 538 tests,
   533 passed, 5 skipped on Windows. 30 passing runs couldn't prove a 1-in-30 flake gone; the cause is proven directly instead.
+- Release order fixed (user's order, 2026-12-20). Before, the workflow pushed the release repo's main (players see repo.json) and only
+  then created the GitHub release, so players could be offered a download that didn't exist yet, and it published monorepo main
+  rather than the tagged commit. Publishing is now `.github/scripts/wardrobe-publish.ps1`: (1) plugins/Wardrobe on main must match the
+  tag apart from repo.json, (2) repo.json committed and pushed to monorepo main, fast-forward only, (3) `git subtree split` ->
+  split sha, (4) split pushed to the release repo as `refs/tags/v<version>` only, (5) release created from that tag (`--verify-tag`)
+  with latest.zip and the asset checked, (6) split pushed to release main, fast-forward only; players see it only here. Reruns skip
+  finished steps (repo.json left alone once it offers the version, so the split sha is stable); stops if the tag is on another
+  commit or main already offers a newer version. `Test-WardrobePublish.ps1` runs it against local bare repos with a `gh` stand-in:
+  8 scenarios (first run, rerun, missing asset then rerun, tag on another commit, Wardrobe changed after the tag, other project
+  changed, release main edited, downgrade), 27 checks, all pass; two deliberately broken copies (main pushed before the release,
+  tag mismatch ignored) were caught. One harness run hung once in a local `git push` between bare repos during setup (not in the
+  script); the rerun finished. Not run on GitHub.
 
 ### Not verified yet (needs the game)
 - [ ] The Experimental badges and tooltip notes show at the listed spots and don't push buttons out of place (UI scales 100%/150%).

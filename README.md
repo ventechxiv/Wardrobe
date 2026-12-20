@@ -69,14 +69,18 @@ releases.
 1. Raise `<Version>` in `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and add a `## <version> — <date>` section to `docs/CHANGELOG.md`
    (it becomes the release notes and the in-game "What's new"). Commit to main.
 2. Push the tag `wardrobe-v<version>` in the main repository. The release workflow then checks the tag matches the csproj version and
-   the changelog has that section, runs the tests, builds the plugin with Dalamud's dev assemblies, updates `repo.json` (both
-   versions, `LastUpdate`, the three download links to tag `v<version>`) and commits it, publishes this folder here and creates the
-   GitHub release `v<version>` with `latest.zip`. It needs the `WARDROBE_RELEASE_TOKEN` secret (contents read/write on this repository).
+   the changelog has that section, runs the tests and builds the plugin with Dalamud's dev assemblies. Then it publishes, in this
+   order: it checks this folder on the main repository's main is what was tagged, updates `repo.json` there (both versions,
+   `LastUpdate`, the three download links to tag `v<version>`), pushes this folder here as tag `v<version>`, creates the GitHub
+   release from that tag with `latest.zip`, and only then updates this repository's `main`, which is when players are offered the
+   update. Rerunning it skips what is already done. It needs the `WARDROBE_RELEASE_TOKEN` secret (contents read/write on this repository).
 3. Refresh the combined plugin repository by hand afterwards.
 
-Without the workflow, the same steps by hand: build with `dotnet build src/Wardrobe.Plugin/Wardrobe.Plugin.csproj -c Release`
-(→ `src/Wardrobe.Plugin/bin/Release/Wardrobe/latest.zip`), update `repo.json` as above, publish, then
-`gh release create v<version> src/Wardrobe.Plugin/bin/Release/Wardrobe/latest.zip --title "Wardrobe <version>"`.
+Without the workflow: build with `dotnet build src/Wardrobe.Plugin/Wardrobe.Plugin.csproj -c Release`
+(→ `src/Wardrobe.Plugin/bin/Release/Wardrobe/latest.zip`), then run the workflow's publish script from the main repository's root,
+`.github/scripts/wardrobe-publish.ps1 -Version <version> -TagSha <tagged commit> -Zip <latest.zip> -NotesFile <notes>
+-ReleaseGitUrl https://github.com/ventechxiv/Wardrobe.git` (needs `gh` signed in and push access here). It does the same steps in
+the same order.
 
 ## Building and testing
 

@@ -96,7 +96,9 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
 
 ## Not run yet
 - [ ] The monorepo workflows `.github/workflows/wardrobe-ci.yml` and `wardrobe-release.yml` have not run on GitHub (Actions can't
-  run locally). The release workflow needs the `WARDROBE_RELEASE_TOKEN` secret first.
+  run locally). The release workflow needs the `WARDROBE_RELEASE_TOKEN` secret first. Its publish step
+  (`.github/scripts/wardrobe-publish.ps1`) passed 27 local checks against throwaway repos with a stand-in for `gh`
+  (`Test-WardrobePublish.ps1`); real `gh`, the token and GitHub's pushes are untested.
 - [ ] `wardrobe-ci.yml` runs on ubuntu-latest; not run there yet. `DownloadWatcherTests.Partial_downloads_and_files_still_being_written_wait`
   is skipped outside Windows (the watcher spots a file still being written by opening it with `FileShare.Read`, which only Windows
   enforces; the plugin only runs on Windows/Wine). Nothing else found that depends on Windows paths or APIs.
