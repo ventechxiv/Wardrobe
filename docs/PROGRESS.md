@@ -48,9 +48,17 @@
   the list removes all its marks. No test: the UI project needs Dalamud. Debug build clean, 538 tests, 533 passed, 5 skipped.
 - CI on Linux: `wardrobe-ci.yml` now runs on ubuntu-latest, with a concurrency group that cancels an older run on the same ref
   (paths filters were already there). No Linux here (no WSL or Docker) and not pushed, so it hasn't run: reviewed the tests and the code
-  they cover instead. Expected to fail on Linux: `ImportTests.Partial_downloads_and_files_still_being_written_wait` (Windows file
+  they cover instead. Expected to fail on Linux: `DownloadWatcherTests.Partial_downloads_and_files_still_being_written_wait` (Windows file
   locking, see STATUS.md). Checked and fine: path handling normalises backslashes, the rooted `C:` image path test is ignored either way,
   name-based case checks, SQLite's Linux native. `wardrobe-release.yml` stays on Windows.
+- Test fixes: `DownloadWatcherTests.Partial_downloads_and_files_still_being_written_wait` now runs only on Windows
+  (`Assert.SkipWhen(!OperatingSystem.IsWindows(), ...)`, the opt-in tests' mechanism); the watcher is unchanged. The intermittent
+  failure was found by looping `dotnet test`: 1 failure in 30 sequential runs, `DownloadWatcherTests.Same_content_as_an_ignored_file_is_recognised_by_hash`
+  (expected AlreadyImported, got Ready). Cause: not timing in the watcher but the test fixture. `Zips.Make` let `ZipArchive` stamp
+  each entry with the current time (2-second resolution), so two `Zips.TexTools()` calls either side of a 2-second boundary gave
+  different bytes and a different hash (reproduced with a 12-line script: same instant equal, 2.1 s apart different). Test zips now
+  use a fixed entry date. No product change. Afterwards: 20 runs as two parallel loops (machine busy), all passed; 538 tests,
+  533 passed, 5 skipped on Windows. 30 passing runs couldn't prove a 1-in-30 flake gone; the cause is proven directly instead.
 
 ### Not verified yet (needs the game)
 - [ ] The Experimental badges and tooltip notes show at the listed spots and don't push buttons out of place (UI scales 100%/150%).

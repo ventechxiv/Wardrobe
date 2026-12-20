@@ -9,13 +9,18 @@ namespace Wardrobe.Core.Tests;
 
 internal static class Zips
 {
+    /// <summary>Entry date for every test zip, so the same call always gives the same bytes (and hash).</summary>
+    private static readonly DateTimeOffset FixedTime = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+
     public static byte[] Make(params (string Name, byte[] Data)[] entries)
     {
         using var ms = new MemoryStream();
         using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
             foreach (var (name, data) in entries)
             {
-                using var s = zip.CreateEntry(name, CompressionLevel.SmallestSize).Open();
+                var entry = zip.CreateEntry(name, CompressionLevel.SmallestSize);
+                entry.LastWriteTime = FixedTime; // otherwise "now": two calls straddling a 2-second boundary would differ
+                using var s = entry.Open();
                 s.Write(data);
             }
 
@@ -276,6 +281,7 @@ public sealed class DownloadWatcherTests : IDisposable
     [Fact]
     public async Task Partial_downloads_and_files_still_being_written_wait()
     {
+        Assert.SkipWhen(!OperatingSystem.IsWindows(), "File share locks are advisory outside Windows; the plugin only runs on Windows/Wine.");
         var (w, _) = Create();
         using var _ = w;
         await w.StartAsync(Ct);
