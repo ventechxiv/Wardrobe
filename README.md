@@ -76,6 +76,10 @@ releases.
    update. Rerunning it skips what is already done. It needs the `WARDROBE_RELEASE_TOKEN` secret (contents read/write on this repository).
 3. Refresh the combined plugin repository by hand afterwards.
 
+To rehearse a release without touching players or the main repository's `main`, run the workflow by hand (Actions → Wardrobe
+release → Run workflow) with `target_repo` set to a private test repository and `tag` set to a `wardrobe-test-v<version>` tag. It
+publishes there exactly as it would here, but `repo.json` is updated on a temporary branch that is never pushed back.
+
 Without the workflow: build with `dotnet build src/Wardrobe.Plugin/Wardrobe.Plugin.csproj -c Release`
 (→ `src/Wardrobe.Plugin/bin/Release/Wardrobe/latest.zip`), then run the workflow's publish script from the main repository's root,
 `.github/scripts/wardrobe-publish.ps1 -Version <version> -TagSha <tagged commit> -Zip <latest.zip> -NotesFile <notes>

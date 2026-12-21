@@ -79,6 +79,15 @@
   the publish script has none. Release checkout confirmed `fetch-depth: 0`. Added `timeout-minutes` 20 (release) / 15 (CI) and
   `GIT_TERMINAL_PROMPT: "0"` on the publish step. actionlint 1.7.12 (winget): no findings; its shellcheck/pyflakes rules were off
   (not installed), which only affects CI's two `dotnet test` bash lines.
+- Test repo mode for the release workflow: `workflow_dispatch` with `target_repo` (default ventechxiv/Wardrobe) and `tag`; tag pushes
+  still always publish to ventechxiv/Wardrobe. Inputs reach the scripts through env only. With another target the publish script
+  skips steps 1-2 and commits repo.json (links to the test repo) on a local branch at the tagged commit that is never pushed; that
+  commit uses the tagged commit's time for its dates and LastUpdate so reruns make the same split. Test tags are
+  `wardrobe-test-v<version>` (accepted only for a test target; pushing one doesn't match the `wardrobe-v*` trigger). The checkout
+  now uses `refs/tags/<tag>` and the tagged sha comes from the tag, not github.sha. Harness: 3 test-mode scenarios (publish without
+  touching monorepo main, rerun = same commit, Wardrobe changed on main after the tag), 42 checks pass under PowerShell 7.5.4 and
+  5.1. The workflow's tag-check step, run on its own against the real csproj/CHANGELOG: real tag → production accepted, test tag →
+  production refused, test target accepted, version mismatch and a malformed repo refused. actionlint: no findings.
 
 ### Not verified yet (needs the game)
 - [ ] The Experimental badges and tooltip notes show at the listed spots and don't push buttons out of place (UI scales 100%/150%).
