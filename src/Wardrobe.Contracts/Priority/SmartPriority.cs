@@ -15,6 +15,8 @@ public enum ProtectionKind
     EssentialDependency,
     BodyFramework,
     SharedResource,
+    // Outfits and automation never switch the mod off, change its settings, or put one of their mods over it.
+    AlwaysOn,
 }
 
 public sealed record ModProtection(ModId Mod, ProtectionKind Kind, DateTimeOffset CreatedAt);

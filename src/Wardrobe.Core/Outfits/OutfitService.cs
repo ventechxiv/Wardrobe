@@ -30,6 +30,9 @@ public sealed record OutfitPlan(Outfit Outfit, CollectionInfo Collection, IReadO
 
     /// <summary>The snapshot restores the saved priorities itself, so Smart Priority does not re-rank the outfit's mods afterwards.</summary>
     public bool RestoresPriorities => Outfit.Snapshot is { } s && (s.Parts & LookParts.ModPriorities) != 0;
+
+    /// <summary>Highest priority each outfit mod may get without covering an always-on mod (<see cref="OutfitPlanner.Ceilings"/>).</summary>
+    public IReadOnlyDictionary<ModId, int>? Ceilings { get; init; }
 }
 
 /// <summary>What one apply changed, so it can be undone.</summary>
@@ -87,13 +90,16 @@ public static class OutfitPlanner
     /// Without <paramref name="activePaths"/> (no analysis available) every enabled mod in scope is offered, as before.
     /// </summary>
     /// <param name="activePaths">Game paths each mod redirects with the options it will run with (outfit mods: the outfit's options).</param>
+    /// <param name="alwaysOn">Mods marked <see cref="Contracts.Priority.ProtectionKind.AlwaysOn"/>: never switched off, their settings are left as they
+    /// are while they are on, and outfit mods sharing files with them stay below them.</param>
     public static OutfitPlan Plan(
         Outfit outfit,
         CollectionInfo collection,
         IReadOnlyList<ModRow> rows,
         IReadOnlyDictionary<ModId, ModSettings> settings,
         Func<ModId, IEnumerable<string>> primaryCategories,
-        IReadOnlyDictionary<ModId, HashSet<string>>? activePaths = null)
+        IReadOnlyDictionary<ModId, HashSet<string>>? activePaths = null,
+        IReadOnlySet<ModId>? alwaysOn = null)
     {
         var byId = rows.ToDictionary(r => r.Id);
         var inOutfit = outfit.Mods.Select(m => m.Mod).ToHashSet();
@@ -105,6 +111,24 @@ public static class OutfitPlanner
         var enableMods = (parts & LookParts.EnabledMods) != 0;
         var setOptions = (parts & LookParts.ModOptions) != 0;
         var setPriorities = (parts & LookParts.ModPriorities) != 0;
+
+        // Always-on mods that are on (or that this outfit switches on), with the priority they will have.
+        var locked = new Dictionary<ModId, int>();
+        foreach (var id in alwaysOn ?? new HashSet<ModId>())
+            if (byId.TryGetValue(id, out var r))
+            {
+                var now = settings.TryGetValue(id, out var ls) ? ls.Priority : r.Priority;
+                if (r.Enabled)
+                    locked[id] = now;
+                else if (enableMods && outfit.Mods.FirstOrDefault(m => m.Mod == id) is { } own)
+                    locked[id] = setPriorities ? own.Priority ?? now : now;
+            }
+
+        var ceilings = Ceilings(outfit, locked, activePaths);
+        var alwaysOnNotes = new List<string>();
+        if (activePaths is not null && locked.Keys.Where(id => !activePaths.ContainsKey(id)).Select(id => byId[id].Name).ToList() is { Count: > 0 } unknown)
+            alwaysOnNotes.Add($"Always on, but not analysed yet, so another mod could still cover: {Few(unknown)}.");
+        var keptUnder = new List<string>();
 
         foreach (var m in outfit.Mods)
         {
@@ -121,6 +145,9 @@ public static class OutfitPlanner
                 changes.Add(new PlannedChange(m.Mod, row.Name, ChangeKind.Enable, "switch on", false));
             }
 
+            if (row.Enabled && locked.ContainsKey(m.Mod))
+                continue; // always on: it keeps the options and priority it has now
+
             var current = settings.TryGetValue(m.Mod, out var s) ? s.SelectedOptions : new Dictionary<string, IReadOnlyList<string>>();
             if (setOptions)
                 foreach (var (group, wanted) in m.Options)
@@ -131,20 +158,32 @@ public static class OutfitPlanner
                             $"{group}: {(wanted.Count == 0 ? "none" : string.Join(", ", wanted))}", false, group, wanted));
                 }
 
-            if (setPriorities && m.Priority is { } wantedPriority && s?.Priority != wantedPriority)
+            var intended = setPriorities && m.Priority is { } savedPriority ? savedPriority : s?.Priority ?? row.Priority;
+            if (ceilings.TryGetValue(m.Mod, out var ceiling) && intended > ceiling)
+            {
+                keptUnder.Add(row.Name);
+                if ((s?.Priority ?? row.Priority) != ceiling)
+                    changes.Add(new PlannedChange(m.Mod, row.Name, ChangeKind.SetPriority,
+                        $"priority {(s?.Priority ?? row.Priority).ToString(System.Globalization.CultureInfo.InvariantCulture)} → {ceiling.ToString(System.Globalization.CultureInfo.InvariantCulture)} (stays under your always-on mods)",
+                        false, Priority: ceiling));
+            }
+            else if (setPriorities && m.Priority is { } wantedPriority && s?.Priority != wantedPriority)
                 changes.Add(new PlannedChange(m.Mod, row.Name, ChangeKind.SetPriority,
                     $"priority {(s is null ? "?" : s.Priority.ToString(System.Globalization.CultureInfo.InvariantCulture))} → {wantedPriority}", false, Priority: wantedPriority));
         }
 
+        if (keptUnder.Count > 0)
+            alwaysOnNotes.Add($"Kept under your always-on mods: {Few(keptUnder)}.");
         if (!enableMods)
-            return new OutfitPlan(outfit, collection, changes, missing);
+            return new OutfitPlan(outfit, collection, changes, missing, alwaysOnNotes.Count == 0 ? null : alwaysOnNotes) { Ceilings = ceilings };
 
         // A full collection snapshot puts the whole collection back: every other mod that is on now was off when it was saved.
         if (outfit.Snapshot is { Mode: CaptureMode.FullCollection })
         {
             foreach (var row in rows.Where(r => r.Enabled && !inOutfit.Contains(r.Id)).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
-                changes.Add(new PlannedChange(row.Id, row.Name, ChangeKind.Disable, "switch off (was off when this look was saved)", true));
-            return new OutfitPlan(outfit, collection, changes, missing);
+                if (!locked.ContainsKey(row.Id))
+                    changes.Add(new PlannedChange(row.Id, row.Name, ChangeKind.Disable, "switch off (was off when this look was saved)", true));
+            return new OutfitPlan(outfit, collection, changes, missing, alwaysOnNotes.Count == 0 ? null : alwaysOnNotes) { Ceilings = ceilings };
         }
 
         // A complete appearance snapshot replaces the hair, body, face… mods it captured (and idle/pose mods when animations were captured), not only clothing. Which other mods compete is
@@ -164,8 +203,11 @@ public static class OutfitPlanner
         if (activePaths is not null)
             foreach (var m in outfit.Mods.Where(m => byId.ContainsKey(m.Mod)))
             {
-                var p = setPriorities && m.Priority is { } saved ? saved
+                var p = locked.TryGetValue(m.Mod, out var lockedAt) ? lockedAt
+                    : setPriorities && m.Priority is { } saved ? saved
                     : settings.TryGetValue(m.Mod, out var ms) ? ms.Priority : byId[m.Mod].Priority;
+                if (ceilings.TryGetValue(m.Mod, out var top))
+                    p = Math.Min(p, top);
                 foreach (var path in activePaths.GetValueOrDefault(m.Mod) ?? [])
                     if (!outfitPriority.TryGetValue(path, out var best) || p > best)
                         outfitPriority[path] = p;
@@ -174,7 +216,7 @@ public static class OutfitPlanner
         var notChecked = new List<string>();
         var foundations = new List<string>();
         var outranked = new List<string>();
-        foreach (var row in rows.Where(r => r.Enabled && !inOutfit.Contains(r.Id)).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
+        foreach (var row in rows.Where(r => r.Enabled && !inOutfit.Contains(r.Id) && !locked.ContainsKey(r.Id)).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
         {
             var paths = activePaths?.GetValueOrDefault(row.Id);
             if (complete is { } captured && paths is not null)
@@ -230,7 +272,30 @@ public static class OutfitPlanner
             warnings.Add($"Shared foundations (body frameworks, skins, shaders) change some of the same files and stay on (priorities decide which shows): {Few(foundations)}.");
         if (outranked.Count > 0)
             warnings.Add($"Share files with this outfit but lower priority, so the outfit shows anyway; left on: {Few(outranked)}.");
-        return new OutfitPlan(outfit, collection, changes, missing, warnings.Count == 0 ? null : warnings);
+        warnings.AddRange(alwaysOnNotes);
+        return new OutfitPlan(outfit, collection, changes, missing, warnings.Count == 0 ? null : warnings) { Ceilings = ceilings };
+    }
+
+    /// <summary>
+    /// The highest priority each outfit mod may have so that, on every file it shares with an always-on mod, an always-on mod still shows.
+    /// Outfit mods that share nothing with one (or are always on themselves) are absent.
+    /// </summary>
+    /// <param name="alwaysOn">Always-on mods that are on, with their priority.</param>
+    public static IReadOnlyDictionary<ModId, int> Ceilings(Outfit outfit, IReadOnlyDictionary<ModId, int> alwaysOn, IReadOnlyDictionary<ModId, HashSet<string>>? activePaths)
+    {
+        var result = new Dictionary<ModId, int>();
+        if (alwaysOn.Count == 0 || activePaths is null)
+            return result;
+        var winner = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var (id, priority) in alwaysOn)
+            foreach (var path in activePaths.GetValueOrDefault(id) ?? [])
+                if (!winner.TryGetValue(path, out var best) || priority > best)
+                    winner[path] = priority;
+        foreach (var m in outfit.Mods.Where(m => !alwaysOn.ContainsKey(m.Mod)))
+            foreach (var path in activePaths.GetValueOrDefault(m.Mod) ?? [])
+                if (winner.TryGetValue(path, out var top) && top > int.MinValue)
+                    result[m.Mod] = result.TryGetValue(m.Mod, out var low) ? Math.Min(low, top - 1) : top - 1;
+        return result;
     }
 
     private static string Few(List<string> names) => $"{string.Join(", ", names.Take(6))}{(names.Count > 6 ? $" and {names.Count - 6} more" : "")}";
@@ -488,8 +553,40 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
         string? state = null;
         if (glamourer is not null && candidates.Any(o => o.Snapshot is { HasGlamourer: true }))
             (_, state) = await glamourer.GetPlayerStateJsonAsync(ct).ConfigureAwait(false);
-        return candidates.Where(o => OutfitGallery.IsApplied(o, all.Value!, state)).Select(o => o.Id).ToHashSet();
+        var settings = all.Value!;
+        var alwaysOn = await AlwaysOnAsync(ct).ConfigureAwait(false);
+        var on = alwaysOn.Where(m => settings.TryGetValue(m, out var s) && s.Enabled).ToDictionary(m => m, m => settings[m].Priority);
+        var applied = new HashSet<long>();
+        foreach (var o in candidates)
+        {
+            // Saved priorities that would cover an always-on mod are lowered when the outfit is worn, so that is what "worn" looks like.
+            IReadOnlyDictionary<ModId, int>? ceilings = null;
+            if (on.Count > 0 && priority is not null && o.Snapshot is { } snap && (snap.Parts & LookParts.ModPriorities) != 0
+                && o.Mods.Any(m => m.Priority is { } p && settings.TryGetValue(m.Mod, out var s) && s.Priority < p))
+                ceilings = OutfitPlanner.Ceilings(o, on, await priority.ActivePathsAsync(on.Keys.Concat(o.Mods.Select(m => m.Mod)).ToHashSet(), settings,
+                    OptionOverrides(o, settings), ct).ConfigureAwait(false));
+            if (OutfitGallery.IsApplied(o, settings, state, alwaysOn, ceilings))
+                applied.Add(o.Id);
+        }
+
+        return applied;
     }
+
+    /// <summary>Mods the user marked "Always on".</summary>
+    private async Task<IReadOnlySet<ModId>> AlwaysOnAsync(CancellationToken ct)
+        => priority is null
+            ? new HashSet<ModId>()
+            : (await priority.GetProtectionsAsync(ct).ConfigureAwait(false)).Where(p => p.Kind == ProtectionKind.AlwaysOn).Select(p => p.Mod).ToHashSet();
+
+    /// <summary>The options each outfit mod runs with while the outfit is worn: its current ones, with the saved ones on top.</summary>
+    private static Dictionary<ModId, IReadOnlyDictionary<string, IReadOnlyList<string>>> OptionOverrides(Outfit outfit, IReadOnlyDictionary<ModId, ModSettings> settings)
+        => outfit.Mods.ToDictionary(m => m.Mod, m =>
+        {
+            var merged = new Dictionary<string, IReadOnlyList<string>>(settings.GetValueOrDefault(m.Mod)?.SelectedOptions ?? new Dictionary<string, IReadOnlyList<string>>());
+            foreach (var (g, o) in m.Options)
+                merged[g] = o;
+            return (IReadOnlyDictionary<string, IReadOnlyList<string>>)merged;
+        });
 
     /// <summary>
     /// Why "Wear This" (and automation) should stop and show the changes instead of applying at once: mods that are not installed, a
@@ -532,21 +629,19 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
         var settings = all.IsSuccess ? all.Value! : new Dictionary<ModId, ModSettings>();
 
         // Which files every enabled mod and every outfit mod (with the outfit's options) changes, from the stored analysis.
+        var alwaysOn = await AlwaysOnAsync(ct).ConfigureAwait(false);
         IReadOnlyDictionary<ModId, HashSet<string>>? active = null;
         if (priority is not null)
         {
             var mods = snap.Mods.Where(r => r.Enabled).Select(r => r.Id).Concat(outfit.Mods.Select(m => m.Mod)).ToHashSet();
-            var overrides = outfit.Mods.ToDictionary(m => m.Mod, m =>
-            {
-                var merged = new Dictionary<string, IReadOnlyList<string>>(settings.GetValueOrDefault(m.Mod)?.SelectedOptions ?? new Dictionary<string, IReadOnlyList<string>>());
-                foreach (var (g, o) in m.Options)
-                    merged[g] = o;
-                return (IReadOnlyDictionary<string, IReadOnlyList<string>>)merged;
-            });
+            var overrides = OptionOverrides(outfit, settings);
+            // An always-on mod that is on keeps its own options, so those decide its files.
+            foreach (var id in alwaysOn.Where(id => settings.TryGetValue(id, out var s) && s.Enabled))
+                overrides.Remove(id);
             active = await priority.ActivePathsAsync(mods, settings, overrides, ct).ConfigureAwait(false);
         }
 
-        var plan = OutfitPlanner.Plan(outfit, collection, snap.Mods, settings, Primary, active);
+        var plan = OutfitPlanner.Plan(outfit, collection, snap.Mods, settings, Primary, active, alwaysOn);
         return plan with { Warnings = [.. Warnings(outfit), .. plan.Warnings ?? []] };
     }
 
@@ -745,9 +840,12 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
 
         var installed = library.Snapshot.Mods.Select(r => r.Id).ToHashSet();
         var outfitMods = plan.Outfit.Mods.Select(m => m.Mod).Where(installed.Contains).ToHashSet();
-        foreach (var mod in outfitMods)
+        // Always-on mods are never raised here, and the outfit's mods may only rise as far as stays below them.
+        var alwaysOn = await AlwaysOnAsync(ct).ConfigureAwait(false);
+        var ignore = outfitMods.Union(alwaysOn).ToHashSet();
+        foreach (var mod in outfitMods.Where(m => !alwaysOn.Contains(m)))
         {
-            var (p, error) = await priority.PlanAsync(mod, false, ct, outfitMods).ConfigureAwait(false);
+            var (p, error) = await priority.PlanAsync(mod, false, ct, ignore).ConfigureAwait(false);
             if (p is null)
             {
                 problems.Add($"Priority check skipped for {mod.Directory}: {error}");
@@ -758,9 +856,11 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
                 problems.Add($"{p.ModName} was not raised: {p.BlockReason}");
             else if (p.ChangesPriority && p.RequiresConfirmation)
                 problems.Add($"{p.ModName} was not raised because it needs your decision ({p.SideEffects[0]}). Use Check conflicts on the mod.");
+            else if (p.ChangesPriority && plan.Ceilings?.TryGetValue(mod, out var ceiling) == true && p.NewPriority > ceiling)
+                problems.Add($"{p.ModName} was not raised to {p.NewPriority} because it would cover an always-on mod.");
             else if (p.ChangesPriority)
             {
-                var r = await priority.ActivateAsync(p, ct, outfitMods).ConfigureAwait(false);
+                var r = await priority.ActivateAsync(p, ct, ignore).ConfigureAwait(false);
                 if (r.TransactionId is { } id)
                     ids.Add(id);
                 if (!r.Applied)
@@ -813,14 +913,24 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
                     problems.AddRange(u.Errors);
                 }
 
-            foreach (var (mod, wasPriority) in undo.PrioritiesBefore ?? [])
+            // Always-on mods that are on stay as they are, also when the record is older than the mark.
+            var marked = await AlwaysOnAsync(ct).ConfigureAwait(false);
+            var stay = new HashSet<ModId>();
+            if (marked.Count > 0)
+            {
+                var now = await engine.Settings.GetAllAsync(undo.Collection.Id, ct: ct).ConfigureAwait(false);
+                if (now.IsSuccess)
+                    stay = marked.Where(m => now.Value!.TryGetValue(m, out var s) && s.Enabled).ToHashSet();
+            }
+
+            foreach (var (mod, wasPriority) in (undo.PrioritiesBefore ?? []).Where(p => !stay.Contains(p.Mod)))
             {
                 var r = await engine.Settings.SetPriorityAsync(undo.Collection.Id, mod, wasPriority, ct).ConfigureAwait(false);
                 if (!r.IsSuccess && r.Status != EngineStatus.NothingChanged)
                     problems.Add($"{mod.Directory}: {r.Message ?? r.Status.ToString()}");
             }
 
-            foreach (var (mod, wasEnabled, options) in undo.Before.OrderBy(b => b.WasEnabled))
+            foreach (var (mod, wasEnabled, options) in undo.Before.Where(b => !stay.Contains(b.Mod)).OrderBy(b => b.WasEnabled))
             {
                 foreach (var (group, opts) in options)
                 {

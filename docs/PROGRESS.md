@@ -1,5 +1,19 @@
 # Progress
 
+## 2026-12-21 — "Always on" mods
+
+### Done
+- Requested by the user: wearing outfits kept switching off their fang mod (and put "NO Miqote Ear Flaps" over it). New
+  `ProtectionKind.AlwaysOn` (no schema change; checkbox in the inspector). `OutfitPlanner` never disables such a mod (full collection
+  snapshots included), leaves its settings alone while it is on, and caps outfit mods sharing files with it (`Ceilings`). Smart
+  Priority after wearing respects the cap; `IsApplied` accepts it; undo and automation's restore leave the mod as it is.
+- Ran the production planner on a copy of the user's 7 outfits and their collection: without the mark 6 of them switch the fang mod off,
+  with it none do. (Every option's files counted as active, so other listed conflicts may be overstated.)
+- 7 new tests. Build clean, 538 tests, 533 passed, 5 skipped.
+
+### Not verified yet (needs the game)
+- [ ] Tick "Always on" for the fang and eye mods, wear "Everyday" and switch jobs: fang and eyes stay.
+
 ## 2026-12-15 — Outranked eye mods stay on
 
 ### Done
