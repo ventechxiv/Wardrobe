@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.1.0.0 — 2026-12-22
+- A simpler window: Wardrobe opens on Outfits, with four tabs (Outfits, Mods, Items and Imports). Conflicts, Priority, Report, Engine and Diagnostics are still there: click the gear beside the tabs and tick "Show advanced tabs".
+- The Outfits toolbar keeps saving, search, favourites and undo. Category, sorting, card size and variants moved into "View"; job automation, importing designs, Studio, outfit families and character profiles into "More".
+- Outfit cards have one big Wear This button. Edit, picture, variants, delete and "Wear for a job" (was the lightning bolt) are in the menu button beside it. Right-clicking a picture still works.
+- The Penumbra status line shows only when something is wrong. A category or profile that hides outfits is named on the toolbar.
 - If one part of Wardrobe fails to start (for example watching your downloads folder), the rest still loads: profiles, outfits and job automation no longer depend on it.
 - Wardrobe keeps only its 3 newest database backups (made before each update of its database) and deletes older ones, so they no longer pile up in its folder. Nothing else is touched.
 - Features that haven't been fully checked in game yet are marked "Experimental": Wardrobe Studio, background removal, job automation, "Wear for everyone" and applying a changed item. Hover the mark to see what isn't confirmed. They all work as before.

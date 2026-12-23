@@ -5,6 +5,7 @@ using Dalamud.Interface.Components;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
 using Wardrobe.Contracts.Engine;
+using Wardrobe.Contracts.Imports;
 using Wardrobe.Contracts.Library;
 using Wardrobe.Core.Classification;
 using Wardrobe.Core.Engine;
@@ -14,8 +15,8 @@ using Wardrobe.Core.Library;
 namespace Wardrobe.UI;
 
 /// <summary>
-/// Milestone 1 window: engine status, capability report and a filterable mod list with
-/// enable/disable for the local player's collection. The visual wardrobe arrives in Milestone 4.
+/// The main window: Outfits, Mods, Items and Imports, plus the advanced tabs (Conflicts, Priority, Report, Engine, Diagnostics)
+/// when they are turned on under the gear. The engine's status shows above the tabs only when something is wrong with it.
 /// </summary>
 public sealed class MainWindow : Window
 {
@@ -47,7 +48,15 @@ public sealed class MainWindow : Window
     private readonly LibraryNavigator navigator;
     private readonly PenumbraLinks penumbra;
     private readonly Wardrobe.Core.Outfits.ExternalAppearanceService externalAppearance;
-    private bool focusAllMods;
+    private readonly ISettingsStore settings;
+    private readonly WhatsNewWindow whatsNew;
+    private bool focusMods;
+
+    private const string AdvancedTabsKey = "ui.advancedTabs";
+    private const string SettingsPopup = "##wardrobeSettings";
+    private volatile bool showAdvanced;
+    private volatile bool advancedChosen; // changed by hand: a slow first read must not put the old value back
+    private Task? advancedLoad;
 
     private string filter = string.Empty;
     private bool onlyEnabled;
@@ -57,7 +66,8 @@ public sealed class MainWindow : Window
         IStorageDiagnostics storage, CategoryIndex categories, GameDataHolder gameData,
         CorrectionWindow correctionWindow, ModCorrections corrections, LibraryReportService report,
         ImportsTab imports, ModGridView grid, ModInspector inspector, ItemsTab items, SmartPriorityUi priority, OutfitsTab outfits, ConflictsTab conflicts, EquipmentTab equipment,
-        LibraryNavigator navigator, PenumbraLinks penumbra, Wardrobe.Core.Outfits.ExternalAppearanceService externalAppearance)
+        LibraryNavigator navigator, PenumbraLinks penumbra, Wardrobe.Core.Outfits.ExternalAppearanceService externalAppearance,
+        ISettingsStore settings, WhatsNewWindow whatsNew)
         : base("Wardrobe###WardrobeMain")
     {
         this.engine = engine;
@@ -80,18 +90,20 @@ public sealed class MainWindow : Window
         this.navigator = navigator;
         this.penumbra = penumbra;
         this.externalAppearance = externalAppearance;
-        equipment.ShowMod += ShowInAllMods;
-        items.ShowMod += ShowInAllMods;
+        this.settings = settings;
+        this.whatsNew = whatsNew;
+        equipment.ShowMod += ShowInMods;
+        items.ShowMod += ShowInMods;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(560, 360), MaximumSize = new Vector2(4000, 4000) };
     }
 
-    private void ShowInAllMods(ModId mod)
+    private void ShowInMods(ModId mod)
     {
         selectedMod = mod;
         navigator.Select(null);
         filter = string.Empty;
         onlyEnabled = false;
-        focusAllMods = true;
+        focusMods = true;
     }
 
     /// <summary>/outfits: opens the window (or brings it forward) on the Outfits tab.</summary>
@@ -112,73 +124,83 @@ public sealed class MainWindow : Window
 
     public override void Draw()
     {
-        DrawStatus();
-        ImGui.Separator();
+        LoadAdvanced();
+        if (engine.GetHealth().State != EngineHealthState.Ready)
+        {
+            DrawStatus();
+            ImGui.Separator();
+        }
+
         priority.DrawPopups();
 
         if (!ImGui.BeginTabBar("##wardrobeTabs"))
             return;
 
-        var allModsFlags = focusAllMods ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
-        focusAllMods = false;
+        var modsFlags = focusMods ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
+        focusMods = false;
         var outfitsFlags = focusOutfits ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
         focusOutfits = false;
-        if (ImGui.BeginTabItem("All Mods", allModsFlags))
+        Tab("Outfits", outfits.Draw, outfitsFlags);
+        Tab("Mods", DrawModList, modsFlags);
+        Tab("Items", items.Draw);
+        Tab("Imports", imports.Draw);
+        if (showAdvanced)
         {
-            DrawModList();
-            ImGui.EndTabItem();
+            Tab("Conflicts", conflicts.Draw);
+            Tab("Priority", priority.DrawTab);
+            Tab("Report", DrawReport);
+            Tab("Engine", DrawEngine);
+            Tab("Diagnostics", DrawDiagnostics);
         }
 
-        if (ImGui.BeginTabItem("Outfits", outfitsFlags))
-        {
-            outfits.Draw();
-            ImGui.EndTabItem();
-        }
-
-        if (ImGui.BeginTabItem("Items"))
-        {
-            items.Draw();
-            ImGui.EndTabItem();
-        }
-
-        if (ImGui.BeginTabItem("Conflicts"))
-        {
-            conflicts.Draw();
-            ImGui.EndTabItem();
-        }
-
-        if (ImGui.BeginTabItem("Priority"))
-        {
-            priority.DrawTab();
-            ImGui.EndTabItem();
-        }
-
-        if (ImGui.BeginTabItem("Imports"))
-        {
-            imports.Draw();
-            ImGui.EndTabItem();
-        }
-
-        if (ImGui.BeginTabItem("Report"))
-        {
-            DrawReport();
-            ImGui.EndTabItem();
-        }
-
-        if (ImGui.BeginTabItem("Engine"))
-        {
-            DrawEngine();
-            ImGui.EndTabItem();
-        }
-
-        if (ImGui.BeginTabItem("Diagnostics"))
-        {
-            DrawDiagnostics();
-            ImGui.EndTabItem();
-        }
-
+        ImGui.PushFont(UiBuilder.IconFont);
+        var openSettings = ImGui.TabItemButton(FontAwesomeIcon.Cog.ToIconString() + "###wardrobeGear", ImGuiTabItemFlags.Trailing);
+        ImGui.PopFont();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Advanced tabs and what's new");
         ImGui.EndTabBar();
+
+        // Opened outside the tab bar, so the popup's ID does not depend on it.
+        if (openSettings)
+            ImGui.OpenPopup(SettingsPopup);
+        DrawSettingsPopup();
     }
+
+    private static void Tab(string label, Action draw, ImGuiTabItemFlags flags = ImGuiTabItemFlags.None)
+    {
+        if (!ImGui.BeginTabItem(label, flags))
+            return;
+        draw();
+        ImGui.EndTabItem();
+    }
+
+    private void DrawSettingsPopup()
+    {
+        if (!ImGui.BeginPopup(SettingsPopup))
+            return;
+        var on = showAdvanced;
+        if (ImGui.Checkbox("Show advanced tabs", ref on))
+        {
+            advancedChosen = true;
+            showAdvanced = on;
+            _ = Task.Run(() => settings.SetAsync(AdvancedTabsKey, on ? "true" : "false"));
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Conflicts, Priority (with its undo history), Report, Engine and Diagnostics.");
+        ImGui.Separator();
+        if (ImGui.MenuItem("What's new"))
+            whatsNew.ShowAll();
+        ImGui.EndPopup();
+    }
+
+    private void LoadAdvanced()
+        => advancedLoad ??= Task.Run(async () =>
+        {
+            var on = await settings.GetAsync(AdvancedTabsKey).ConfigureAwait(false) == "true";
+            if (!advancedChosen)
+                showAdvanced = on;
+        });
 
     private void DrawStatus()
     {
@@ -713,6 +735,7 @@ public sealed class MainWindow : Window
 
     private void DrawEngine()
     {
+        DrawStatus();
         if (ImGui.Button("Re-check engine"))
             _ = engine.InitializeAsync();
 

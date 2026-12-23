@@ -36,7 +36,7 @@ public sealed class ItemsTab(CategoryIndex categories, ModLibraryService library
     private GameEntityKey? selected;
     private string? actionError;
 
-    /// <summary>Raised when the user asks to see a mod in the All Mods tab.</summary>
+    /// <summary>Raised when the user asks to see a mod in the Mods tab.</summary>
     public event Action<ModId>? ShowMod;
 
     public void Draw()
@@ -203,7 +203,7 @@ public sealed class ItemsTab(CategoryIndex categories, ModLibraryService library
             ImGui.TextUnformatted(row.HasSettings ? row.Priority.ToString() : "-");
 
             ImGui.TableNextColumn();
-            if (ImGui.SmallButton("Show in All Mods"))
+            if (ImGui.SmallButton("Show in Mods"))
                 ShowMod?.Invoke(row.Id);
             ImGui.SameLine();
             penumbra.Button(row.Id, row.Name, small: true, id: $"item_{row.Id.Directory}");

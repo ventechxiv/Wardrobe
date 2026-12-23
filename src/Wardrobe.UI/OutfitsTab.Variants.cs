@@ -6,7 +6,7 @@ using Wardrobe.Core.Outfits;
 
 namespace Wardrobe.UI;
 
-/// <summary>Outfit families on the Outfits tab: the card's variant dropdown, the variant actions in the picture menu, and the view toggle.</summary>
+/// <summary>Outfit families on the Outfits tab: the card's variant dropdown, the variant actions in the outfit and picture menus, and the view toggle.</summary>
 public sealed partial class OutfitsTab
 {
     private const string AddExistingPopup = "Add existing outfits as variants###wardrobeAddVariants";
@@ -68,12 +68,11 @@ public sealed partial class OutfitsTab
         pendingDeleteFamily = entry.HasVariants ? entry.Family!.Id : null;
     }
 
-    /// <summary>Variant actions in the picture's right-click menu.</summary>
-    private void DrawVariantMenu(GalleryEntry entry)
+    /// <summary>Variant actions, in the outfit's menu and the picture's right-click menu.</summary>
+    private void DrawVariantItems(GalleryEntry entry)
     {
         var o = entry.Shown;
         var family = entry.Family ?? families.FamilyOf(o.Id);
-        ImGui.Separator();
         if (ImGui.MenuItem("Add Variant from Current Look…"))
         {
             variantAnchor = o;
@@ -189,7 +188,7 @@ public sealed partial class OutfitsTab
         ImGui.EndPopup();
     }
 
-    /// <summary>Grouped (one card per family) or Expanded (every variant on its own card), and the families list.</summary>
+    /// <summary>Grouped (one card per family) or Expanded (every variant on its own card).</summary>
     private void DrawFamilyToggle()
     {
         if (ImGui.Checkbox("Group variants", ref groupedView))
@@ -197,11 +196,6 @@ public sealed partial class OutfitsTab
         groupedView = !prefs.Expanded;
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("On: one card per outfit family with a variant dropdown. Off: every variant on its own card.");
-        Flow(ButtonWidth("Families…"));
-        if (ImGui.Button("Families…"))
-            variantsWindow.Open(null);
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Your outfit families, and suggestions for outfits whose names look like variants of each other.");
     }
 
     private bool groupedView = true;

@@ -508,7 +508,7 @@ public sealed class SmartPriorityUi
             if (ImGui.SmallButton($"Undo wear ({wearUndoLabel})"))
                 UndoWear();
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Puts your Glamourer look from before \"Wear this\" back. The mod stays on; undo its priority in the Priority tab.");
+                ImGui.SetTooltip("Puts your Glamourer look from before \"Wear this\" back. The mod stays on; undo its priority in the Priority tab (turn on advanced tabs with the gear).");
         }
     }
 

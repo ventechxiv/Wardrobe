@@ -1,5 +1,26 @@
 # Progress
 
+## 2026-12-22 — 1.0.0.9 merged back, simpler main window (1.1.0.0)
+
+### Done
+- 1.0.0.9 was committed and released from an old standalone clone. Merged back here together with `main`; the next subtree split follows
+  the published 1.0.0.9.
+- Simpler layout, approved by the user from a mockup. Tabs: Outfits (first), Mods (was All Mods), Items, Imports; Conflicts, Priority,
+  Report, Engine and Diagnostics only with "Show advanced tabs" under the gear (setting `ui.advancedTabs`, default off). The status
+  line shows only when the engine is not Ready; the Engine tab always has it.
+- Outfits toolbar: Save, search, favourites, Undo, then View and More menus. An active category filter, a profile that hides outfits,
+  paused automation / a manual outfit (only with an enabled job rule) and automation problems stay on the toolbar.
+- Cards and list rows: Wear This plus one menu (Edit, Wear for a job, Picture, Variants, Delete). The picture's right-click menu is
+  unchanged and shares its code. Layout only: no saved data, wearing or priority logic changed.
+- Debug build 0 warnings; 545 tests, 540 passed, 5 skipped. The UI itself has no automated tests.
+- The user tried the new layout in game: "it works". Released as 1.1.0.0, together with the 2026-12-20 maintenance work.
+
+### Not verified yet (needs the game)
+- [x] The plugin loads with the new layout (user, 2026-12-22).
+- [ ] The advanced tabs choice survives a reload.
+- [ ] Toolbar, View and More at narrow widths and UI scale 100%/150%; the category button and profile text appear when they hide outfits.
+- [ ] The card and list menus (every entry, submenus, delete confirmation); right-click on a picture.
+
 ## 2026-12-21 — "Always on" mods
 
 ### Done

@@ -78,7 +78,7 @@ public sealed class ReassignmentWindow : Window
         DrawActive();
         if (mod is not { } id)
         {
-            ImGui.TextColored(Dim, "Open a gear mod in All Mods and choose \"Change item...\" to show it on another item.");
+            ImGui.TextColored(Dim, "Open a gear mod in the Mods tab and choose \"Change item...\" to show it on another item.");
             return;
         }
 

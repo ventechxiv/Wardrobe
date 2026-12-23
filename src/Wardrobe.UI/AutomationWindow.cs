@@ -206,7 +206,7 @@ public sealed class AutomationWindow : Window
         if (automation.Rules.Count == 0)
         {
             ImGui.Spacing();
-            ImGui.TextWrapped("No automation yet. Use the lightning bolt on an outfit card to choose the jobs that put it on.");
+            ImGui.TextWrapped("No automation yet. Open the menu next to an outfit's Wear This button and choose \"Wear for a job…\".");
             return;
         }
 

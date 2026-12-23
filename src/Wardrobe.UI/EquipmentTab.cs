@@ -268,7 +268,7 @@ public sealed class EquipmentTab
             ImGui.SameLine();
             ImGui.TextColored(Dim, $"priority {m.Priority}");
             ImGui.SameLine();
-            if (ImGui.SmallButton("Show in All Mods"))
+            if (ImGui.SmallButton("Show in Mods"))
                 ShowMod?.Invoke(m.Mod);
             ImGui.SameLine();
             penumbra.Button(m.Mod, m.Name, small: true, id: $"equip_{m.Mod.Directory}");

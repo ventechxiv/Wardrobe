@@ -1,8 +1,9 @@
 # Status
 
-Current version: **1.0.0.9** (released 2026-12-21; `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and `repo.json`).
-Branch `maintenance/cleanup-2026-12` (unreleased) adds startup isolation, backup pruning, split service registrations, doc fixes,
-CI and release workflows (monorepo root `.github/workflows/wardrobe-*.yml`) and "Experimental" marks in the UI.
+Current version: **1.1.0.0** (released 2026-12-22; `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and `repo.json`).
+1.1.0.0 added startup isolation, backup pruning, split service registrations, doc fixes,
+CI and release workflows (monorepo root `.github/workflows/wardrobe-*.yml`), "Experimental" marks in the UI and a simpler main window
+(four tabs, View/More menus, one menu per card).
 
 This page lists only what is still open. History: `PROGRESS.md` (from 2026-12-05) and `PROGRESS_ARCHIVE.md` (older). Tick an item in
 the PROGRESS entry it came from once it is confirmed in game, then remove it here. Features marked "Experimental" in the UI
@@ -76,8 +77,10 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
 ### Engine and startup
 - [ ] Unloading/reloading Penumbra flips health to Unavailable and back.
 - [ ] 1.0.0.9: tick "Always on" for the fang and eye mods, wear "Everyday" and switch jobs: fang and eyes stay.
-- [ ] This branch: the plugin loads (`ValidateOnBuild` passes with the split registrations) and the log shows no new startup warnings.
-- [ ] This branch: the Experimental badges and tooltip notes show at their spots without pushing buttons out of place.
+- [ ] 1.1.0.0: the log shows no new startup warnings (the plugin loads: confirmed 2026-12-22).
+- [ ] 1.1.0.0: the advanced tabs choice survives a reload; toolbar, View and More at narrow widths
+  and UI scale 100%/150%; every entry in the card and list menus.
+- [ ] 1.1.0.0: the Experimental badges and tooltip notes show at their spots without pushing buttons out of place.
 
 ## Known limitations
 - Works on top of Penumbra only; the native engine (milestones M7–M9) is research, not built.

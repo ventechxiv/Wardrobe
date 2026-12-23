@@ -20,7 +20,8 @@ namespace Wardrobe.UI;
 
 /// <summary>
 /// Outfits as a visual lookbook: every saved outfit of the current profile is a card with its screenshot, name, and its own
-/// Wear This / Automate / Edit / Delete buttons, in a grid that reflows with the window. Details live in the editor (Save Outfit window),
+/// Wear This button and a menu for everything else (edit, automate, picture, variants, delete), in a grid that reflows with the window.
+/// The toolbar keeps the everyday controls; View and More hold the rest. Details live in the editor (Save Outfit window),
 /// Glamourer designs in the Import Glamourer Designs window. Wear This applies at once unless something needs the user's
 /// attention (missing mods, profile/body warnings, a snapshot that switches mods off, Glamourer missing); Undo reverts the last one.
 /// </summary>
@@ -36,6 +37,9 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
     private const string ProfilePopup = "Character profile###wardrobeProfile";
     private const string ApplyPopup = "Wear outfit###wardrobeApplyOutfit";
     private const string DeletePopup = "Delete outfit###wardrobeDeleteOutfit";
+    private const string ViewPopup = "##outfitview";
+    private const string MorePopup = "##outfitmore";
+    private const string OutfitMenuPopup = "outfitmenu";
     private const float MinCard = 160f;
     private const float MaxCard = 400f;
     private const float ImageRatio = 1f / GalleryLayout.CardAspect; // portrait image box: height = width × 4/3
@@ -202,23 +206,16 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
     private void DrawToolbar()
     {
         var scale = ImGuiHelpers.GlobalScale;
-        DrawProfiles();
-
         if (ImGui.Button("Save Current Look…"))
             saveWindow.Open(null);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Saves your Glamourer look and the mods behind it as a new outfit card.");
-        Flow(ButtonWidth("Import Glamourer Designs…"));
-        if (ImGui.Button("Import Glamourer Designs…"))
-            importWindow.Open();
-        Flow(ButtonWidth("Studio"));
-        if (ImGui.Button("Studio"))
-            studioWindow.Open();
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(ExperimentalFeatures.WithNote(ExperimentalFeature.Studio,
-                "Wardrobe Studio: consistent framing and backgrounds for outfit cards, presets, and Standardize Portraits."));
-        Flow(IconWidth(FontAwesomeIcon.Bolt));
-        DrawAutomationButton();
+        Flow(200 * scale);
+        ImGui.SetNextItemWidth(200 * scale);
+        ImGui.InputTextWithHint("##outfitsearch", "Search outfits, tags, mods, items", ref search, 100);
+        Flow(IconWidth(FontAwesomeIcon.Star));
+        if (IconToggle(FontAwesomeIcon.Star, favouritesOnly, favouritesOnly ? "Showing favourites only" : "Show favourites only", Star))
+            favouritesOnly = !favouritesOnly;
         if (outfits.LastApply is { } undo)
         {
             Flow(ButtonWidth($"Undo \"{undo.OutfitName}\""));
@@ -234,11 +231,67 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
                 ImGui.SetTooltip($"Worn {undo.AppliedAt.LocalDateTime:t}. Restores {undo.Before.Count} mods{(undo.GlamourerState is null ? "" : " and your previous Glamourer look")}.");
         }
 
-        ImGui.SetNextItemWidth(200 * scale);
-        ImGui.InputTextWithHint("##outfitsearch", "Search outfits, tags, mods, items", ref search, 100);
-        Flow(140 * scale);
-        ImGui.SetNextItemWidth(140 * scale);
-        if (ImGui.BeginCombo("##outfitcategory", categoryFilter is null ? "All categories" : categoryFilter.Length == 0 ? "No category" : categoryFilter))
+        DrawActiveFilters();
+        DrawAutomationStatus();
+
+        // View and More sit at the right edge, on the same line when they fit.
+        var menus = ButtonWidth("View") + ImGui.GetStyle().ItemSpacing.X + ButtonWidth("More");
+        Flow(menus);
+        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + MathF.Max(0, ImGui.GetContentRegionAvail().X - menus));
+        if (ImGui.Button("View"))
+            ImGui.OpenPopup(ViewPopup);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Category, sorting, gallery or list, card size and variants.");
+        ImGui.SameLine();
+        if (ImGui.Button("More"))
+            ImGui.OpenPopup(MorePopup);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Job automation, importing designs, Studio, outfit families and character profiles.");
+        DrawViewMenu();
+        DrawMoreMenu();
+
+        if (profiles.CollectionWarning() is { } w)
+            ImGui.TextColored(Warn, w);
+        if (message is { } m)
+            ImGui.TextColored(messageIsError ? Bad : Good, m);
+        if (!glamourer.IsAvailable)
+            ImGui.TextColored(Warn, $"Glamourer: {glamourer.Status}");
+        if (!outfits.CanApply)
+            ImGui.TextColored(Warn, "Penumbra is not available: outfits can be viewed but not worn.");
+    }
+
+    /// <summary>Filters set inside the menus that hide outfits stay visible on the toolbar, so outfits never seem to go missing.</summary>
+    private void DrawActiveFilters()
+    {
+        if (categoryFilter is { } category)
+        {
+            var label = $"Category: {(category.Length == 0 ? "none" : category)}  ×";
+            Flow(ButtonWidth(label));
+            if (ImGui.Button($"{label}###clearcategory"))
+                categoryFilter = null;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Only this category is shown. Click to show every category.");
+        }
+
+        var hidden = outfits.Outfits.Count - outfits.VisibleOutfits().Count;
+        if (profiles.Active is { } active && hidden > 0)
+        {
+            var label = $"Profile: {active.Name}";
+            Flow(ImGui.CalcTextSize(label).X);
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(Dim, label);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip($"{hidden} outfit(s) of other profiles are hidden. Change the profile under More > Character profile.");
+        }
+    }
+
+    private void DrawViewMenu()
+    {
+        if (!ImGui.BeginPopup(ViewPopup))
+            return;
+        var width = 170 * ImGuiHelpers.GlobalScale;
+        ImGui.SetNextItemWidth(width);
+        if (ImGui.BeginCombo("Category", categoryFilter is null ? "All categories" : categoryFilter.Length == 0 ? "No category" : categoryFilter))
         {
             if (ImGui.Selectable("All categories", categoryFilter is null))
                 categoryFilter = null;
@@ -250,12 +303,8 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
             ImGui.EndCombo();
         }
 
-        Flow(IconWidth(FontAwesomeIcon.Star));
-        if (IconToggle(FontAwesomeIcon.Star, favouritesOnly, favouritesOnly ? "Showing favourites only" : "Show favourites only", Star))
-            favouritesOnly = !favouritesOnly;
-        Flow(130 * scale);
-        ImGui.SetNextItemWidth(130 * scale);
-        if (ImGui.BeginCombo("##outfitsort", SortName(prefs.Sort)))
+        ImGui.SetNextItemWidth(width);
+        if (ImGui.BeginCombo("Sort", SortName(prefs.Sort)))
         {
             foreach (var s in Enum.GetValues<OutfitSort>())
                 if (ImGui.Selectable(SortName(s), s == prefs.Sort))
@@ -263,70 +312,72 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
             ImGui.EndCombo();
         }
 
-        Flow(IconWidth(FontAwesomeIcon.ThLarge));
-        if (IconToggle(FontAwesomeIcon.ThLarge, !prefs.ListView, "Gallery view", null))
+        ImGui.Separator();
+        if (ImGui.RadioButton("Gallery", !prefs.ListView))
             SetPrefs(prefs with { ListView = false });
-        Flow(IconWidth(FontAwesomeIcon.List));
-        if (IconToggle(FontAwesomeIcon.List, prefs.ListView, "List view", null))
+        ImGui.SameLine();
+        if (ImGui.RadioButton("List", prefs.ListView))
             SetPrefs(prefs with { ListView = true });
-        Flow(CheckboxWidth("Group variants"));
-        DrawFamilyToggle();
         if (!prefs.ListView)
         {
-            Flow(110 * scale);
-            var width = prefs.CardWidth;
-            ImGui.SetNextItemWidth(110 * scale);
-            if (ImGui.SliderFloat("##cardsize", ref width, MinCard, MaxCard, "Size %.0f"))
-                prefs = prefs with { CardWidth = width };
+            var size = prefs.CardWidth;
+            ImGui.SetNextItemWidth(width);
+            if (ImGui.SliderFloat("Card size", ref size, MinCard, MaxCard, "%.0f"))
+                prefs = prefs with { CardWidth = size };
             if (ImGui.IsItemDeactivatedAfterEdit())
                 SetPrefs(prefs);
+            var fill = prefs.Fill;
+            if (ImGui.Checkbox("Crop pictures to fill the card", ref fill))
+                SetPrefs(prefs with { Fill = fill });
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Card size");
-            Flow(ButtonWidth("Fill"));
-            if (ImGui.SmallButton(prefs.Fill ? "Fill" : "Fit"))
-                SetPrefs(prefs with { Fill = !prefs.Fill });
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip(prefs.Fill
-                    ? "Fill: pictures fill the card (edges may be cropped). Click for Fit."
-                    : "Fit: whole picture shown, never cropped or stretched. Click for Fill.");
+                ImGui.SetTooltip("On: pictures fill the card (edges may be cropped). Off: the whole picture is shown.");
         }
 
-        if (message is { } m)
-            ImGui.TextColored(messageIsError ? Bad : Good, m);
-        if (!glamourer.IsAvailable)
-            ImGui.TextColored(Warn, $"Glamourer: {glamourer.Status}");
-        if (!outfits.CanApply)
-            ImGui.TextColored(Warn, "Penumbra is not available: outfits can be viewed but not worn.");
+        DrawFamilyToggle();
+        ImGui.EndPopup();
     }
 
-    private void DrawAutomationButton()
+    private void DrawMoreMenu()
+    {
+        if (!ImGui.BeginPopup(MorePopup))
+            return;
+        if (ImGui.MenuItem(ExperimentalFeatures.MenuLabel(ExperimentalFeature.JobAutomation, "Job automation…"), AutomationState()))
+            automationWindow.Open();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip(ExperimentalFeatures.WithNote(ExperimentalFeature.JobAutomation, "Which outfit each job puts on."));
+        if (ImGui.MenuItem("Import Glamourer Designs…"))
+            importWindow.Open();
+        if (ImGui.MenuItem(ExperimentalFeatures.MenuLabel(ExperimentalFeature.Studio, "Wardrobe Studio…")))
+            studioWindow.Open();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip(ExperimentalFeatures.WithNote(ExperimentalFeature.Studio,
+                "Wardrobe Studio: consistent framing and backgrounds for outfit cards, presets, and Standardize Portraits."));
+        if (ImGui.MenuItem("Outfit families…"))
+            variantsWindow.Open(null);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Your outfit families, and suggestions for outfits whose names look like variants of each other.");
+        ImGui.Separator();
+        DrawProfileMenu();
+        ImGui.EndPopup();
+    }
+
+    private string AutomationState() => !automation.Settings.Enabled ? "off" : automation.Settings.Paused ? "paused"
+        : automation.Rules.Any(r => r.Enabled) ? "on" : "not set up";
+
+    /// <summary>On the toolbar only when it matters: automation is paused, held back by an outfit worn by hand, or hit a problem.</summary>
+    private void DrawAutomationStatus()
     {
         var s = automation.Settings;
-        var state = !s.Enabled ? "off" : s.Paused ? "paused" : automation.ManualOutfitId is not null ? "manual" : "on";
-        ImGui.PushStyleColor(ImGuiCol.Text, state == "on" && automation.Rules.Any(r => r.Enabled) ? Bolt : Dim);
-        ImGui.PushFont(UiBuilder.IconFont);
-        var clicked = ImGui.Button(FontAwesomeIcon.Bolt.ToIconString() + "##automation");
-        ImGui.PopFont();
-        ImGui.PopStyleColor();
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(state switch
-            {
-                "off" => "Outfit automation is off. Click to manage job assignments.",
-                "paused" => "Outfit automation is paused. Click to manage job assignments.",
-                _ => "Outfit automation: which outfit each job puts on.",
-            });
-        if (clicked)
-            automationWindow.Open();
-
-        if (state is "paused" or "manual")
+        if (s.Enabled && automation.Rules.Any(r => r.Enabled) && (s.Paused || automation.ManualOutfitId is not null))
         {
-            ImGui.SameLine();
+            var text = s.Paused ? "Automation paused" : "Manual outfit";
+            Flow(ImGui.CalcTextSize(text).X + ImGui.GetStyle().ItemSpacing.X + ButtonWidth("Resume"));
             ImGui.AlignTextToFramePadding();
-            ImGui.TextColored(Warn, state == "paused" ? "Automation paused" : "Manual outfit");
-            if (state == "manual" && ImGui.IsItemHovered())
+            ImGui.TextColored(Warn, text);
+            if (!s.Paused && ImGui.IsItemHovered())
                 ImGui.SetTooltip("You wore an outfit by hand. Automation leaves it until your next job change.");
             ImGui.SameLine();
-            if (ImGui.SmallButton("Resume"))
+            if (ImGui.Button("Resume"))
                 Run(ResumeAutomationAsync(), "Automation resumed");
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip("Wear the outfit assigned to your current job now and let automation continue.");
@@ -334,7 +385,8 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
 
         if (automation.Status is { IsError: true } st && DateTimeOffset.Now - st.At < TimeSpan.FromMinutes(2))
         {
-            ImGui.SameLine();
+            Flow(ImGui.CalcTextSize("Automation problem").X);
+            ImGui.AlignTextToFramePadding();
             ImGui.TextColored(Bad, "Automation problem");
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip(st.Text);
@@ -370,8 +422,6 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
 
     private static float ButtonWidth(string label) => ImGui.CalcTextSize(label).X + ImGui.GetStyle().FramePadding.X * 2;
 
-    private static float CheckboxWidth(string label) => ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize(label).X;
-
     private static float IconWidth(FontAwesomeIcon icon)
     {
         ImGui.PushFont(UiBuilder.IconFont);
@@ -398,7 +448,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         if (outfits.VisibleOutfits().Count == 0)
         {
             ImGui.TextWrapped("No outfits yet. Dress up, take a screenshot, then use \"Save Current Look…\" to add your first card. "
-                              + "You can also bring in looks from Glamourer with \"Import Glamourer Designs…\".");
+                              + "You can also bring in looks from Glamourer with More > Import Glamourer Designs.");
         }
         else
             ImGui.TextColored(Dim, "No outfit matches the search or filters.");
@@ -416,7 +466,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         var columns = GalleryLayout.Columns(avail, width, gap);
         var pad = 6f * scale;
         var imageHeight = MathF.Round(width * ImageRatio);
-        var cardHeight = imageHeight + pad + ImGui.GetFrameHeight() + pad + ImGui.GetFrameHeight() * 2 + style.ItemSpacing.Y + pad;
+        var cardHeight = imageHeight + pad + ImGui.GetFrameHeight() + pad + ImGui.GetFrameHeight() + pad;
         var busy = outfits.IsBusy || !outfits.CanApply;
 
         for (var start = 0; start < list.Count; start += columns)
@@ -520,7 +570,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
                 ImGui.SetTooltip(entry.Name);
         }
 
-        // Actions: Wear This (main), then Edit and Delete — for the variant shown.
+        // Actions for the variant shown: Wear This, and a menu with the rest.
         var inner = width - pad * 2;
         ImGui.SetCursorScreenPos(new Vector2(pos.X + pad, nameY + ImGui.GetFrameHeight() + pad));
         var wearingThis = wearing == o.Id;
@@ -528,21 +578,13 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
             ImGui.BeginDisabled();
         ImGui.PushStyleColor(ImGuiCol.Button, WearButton);
         ImGui.PushStyleColor(ImGuiCol.ButtonHovered, WearHover);
-        if (ImGui.Button(wearingThis ? "Wearing…" : "Wear This", new Vector2(inner, 0)))
+        if (ImGui.Button(wearingThis ? "Wearing…" : "Wear This", new Vector2(inner - IconWidth(FontAwesomeIcon.EllipsisH) - ImGui.GetStyle().ItemSpacing.X, 0)))
             _ = Wear(o, preview: false);
         ImGui.PopStyleColor(2);
         if (busy)
             ImGui.EndDisabled();
-        ImGui.SetCursorScreenPos(new Vector2(pos.X + pad, ImGui.GetCursorScreenPos().Y));
-        var boltWidth = ImGui.GetFrameHeight() * 1.4f;
-        AutomateButton(o, boltWidth);
         ImGui.SameLine();
-        var half = (inner - boltWidth - ImGui.GetStyle().ItemSpacing.X * 2) / 2;
-        if (ImGui.Button("Edit", new Vector2(half, 0)))
-            saveWindow.Open(o);
-        ImGui.SameLine();
-        if (ImGui.Button("Delete", new Vector2(half, 0)))
-            RequestDelete(entry);
+        DrawOutfitMenu(entry);
 
         // Hover on the picture (not on a button or the star): a short summary; details are in Edit.
         if (!pillHovered && !ImGui.IsAnyItemHovered() && ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(imageMin, imageMin + imageSize))
@@ -556,21 +598,43 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         ImGui.PopID();
     }
 
-    /// <summary>The lightning-bolt Automate button; lit when the outfit has an enabled job rule.</summary>
-    private void AutomateButton(Outfit o, float width)
+    /// <summary>The menu button beside Wear This: everything else an outfit can do, for the variant shown.</summary>
+    private void DrawOutfitMenu(GalleryEntry entry)
     {
-        var rules = automation.RulesFor(o.Id);
-        var lit = rules.Any(r => r.Enabled);
-        ImGui.PushStyleColor(ImGuiCol.Text, lit ? Bolt : new Vector4(1, 1, 1, 1));
+        var o = entry.Shown;
         ImGui.PushFont(UiBuilder.IconFont);
-        var clicked = ImGui.Button(FontAwesomeIcon.Bolt.ToIconString() + "##automate", new Vector2(width, 0));
+        var clicked = ImGui.Button(FontAwesomeIcon.EllipsisH.ToIconString() + "##outfitmenubutton");
         ImGui.PopFont();
-        ImGui.PopStyleColor();
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(ExperimentalFeatures.WithNote(ExperimentalFeature.JobAutomation,
-                rules.Count == 0 ? "Automate: wear this outfit when you switch to chosen jobs" : $"Automate ({AutomationText(rules)})"));
+            ImGui.SetTooltip("Edit, wear for a job, picture, variants and delete");
         if (clicked)
+            ImGui.OpenPopup(OutfitMenuPopup);
+        if (!ImGui.BeginPopup(OutfitMenuPopup))
+            return;
+        if (ImGui.MenuItem("Edit…"))
+            saveWindow.Open(o);
+        var rules = automation.RulesFor(o.Id);
+        if (ImGui.MenuItem(ExperimentalFeatures.MenuLabel(ExperimentalFeature.JobAutomation, "Wear for a job…"), rules.Count == 0 ? "" : AutomationText(rules)))
             automateWindow.Open(o);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip(ExperimentalFeatures.WithNote(ExperimentalFeature.JobAutomation, "Puts this outfit on when you switch to the jobs you choose."));
+        if (ImGui.BeginMenu("Picture"))
+        {
+            DrawPictureItems(entry);
+            ImGui.EndMenu();
+        }
+
+        if (ImGui.BeginMenu("Variants"))
+        {
+            DrawVariantItems(entry);
+            ImGui.EndMenu();
+        }
+
+        DrawUpgradeItem(o);
+        ImGui.Separator();
+        if (ImGui.MenuItem("Delete…"))
+            RequestDelete(entry);
+        ImGui.EndPopup();
     }
 
     /// <summary>"⚡ BLM" in the picture's top-right corner; dimmed when every rule is off. Returns where the next badge goes.</summary>
@@ -687,7 +751,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         var scale = ImGuiHelpers.GlobalScale;
         var thumb = new Vector2(54 * scale, 72 * scale);
         var busy = outfits.IsBusy || !outfits.CanApply;
-        var buttons = 230 * scale;
+        var buttons = MathF.Max(ButtonWidth("Wear This"), ButtonWidth("Wearing…")) + ImGui.GetStyle().ItemSpacing.X + IconWidth(FontAwesomeIcon.EllipsisH);
         foreach (var entry in list)
         {
             var o = entry.Shown;
@@ -733,13 +797,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
             if (busy)
                 ImGui.EndDisabled();
             ImGui.SameLine();
-            AutomateButton(o, ImGui.GetFrameHeight() * 1.4f);
-            ImGui.SameLine();
-            if (ImGui.Button("Edit"))
-                saveWindow.Open(o);
-            ImGui.SameLine();
-            if (ImGui.Button("Delete"))
-                RequestDelete(entry);
+            DrawOutfitMenu(entry);
             if (automation.RulesFor(o.Id) is { Count: > 0 } rules)
             {
                 ImGui.SetCursorPosX(ImGui.GetCursorPosX() + thumb.X + ImGui.GetStyle().ItemSpacing.X);
@@ -775,11 +833,21 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         }, 1, SaveOutfitWindow.ScreenshotFolder(), false);
     }
 
+    /// <summary>The picture's right-click menu: the same picture and variant actions as in the outfit's menu.</summary>
     private void DrawPictureMenu(GalleryEntry entry)
     {
-        var o = entry.Shown;
         if (!ImGui.BeginPopup("picturemenu"))
             return;
+        DrawPictureItems(entry);
+        DrawUpgradeItem(entry.Shown);
+        ImGui.Separator();
+        DrawVariantItems(entry);
+        ImGui.EndPopup();
+    }
+
+    private void DrawPictureItems(GalleryEntry entry)
+    {
+        var o = entry.Shown;
         var hasPicture = o.OriginalImage is { } f && images.PathOf(f) is not null;
         if (hasPicture && ImGui.MenuItem("Edit Screenshot…"))
             EditPicture(o);
@@ -795,17 +863,17 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
             PickPicture(o);
         if (ImGui.MenuItem(hasPicture ? "Retake Screenshot" : "Take Screenshot", false, !screenshots.Capture.IsActive))
             TakePicture(o);
-        if (IsLegacy(o))
-        {
-            ImGui.Separator();
-            if (ImGui.MenuItem("Upgrade Appearance Snapshot…"))
-                saveWindow.OpenUpgrade(o);
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Opens the outfit with your current hair, body, face… mods added for review. Nothing is saved until you press Save Outfit.");
-        }
+    }
 
-        DrawVariantMenu(entry);
-        ImGui.EndPopup();
+    private void DrawUpgradeItem(Outfit o)
+    {
+        if (!IsLegacy(o))
+            return;
+        ImGui.Separator();
+        if (ImGui.MenuItem("Upgrade Appearance Snapshot…"))
+            saveWindow.OpenUpgrade(o);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Opens the outfit with your current hair, body, face… mods added for review. Nothing is saved until you press Save Outfit.");
     }
 
     private void TryDeletePicture(string file)
@@ -917,40 +985,34 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
 
     // ───────────── Character profiles ─────────────
 
-    private void DrawProfiles()
+    /// <summary>More > Character profile: choose, create or edit a profile.</summary>
+    private void DrawProfileMenu()
     {
         var active = profiles.Active;
-        ImGui.SetNextItemWidth(240);
-        if (ImGui.BeginCombo("Profile", active?.Name ?? "None (all outfits)"))
-        {
-            if (ImGui.Selectable("Automatic (by character)", !profiles.IsManual))
-                profiles.Choose(null);
-            foreach (var p in profiles.Profiles)
-                if (ImGui.Selectable($"{p.Name}##p{p.Id}", active?.Id == p.Id && profiles.IsManual))
-                    profiles.Choose(p.Id);
-            ImGui.EndCombo();
-        }
-
+        if (!ImGui.BeginMenu($"Character profile: {active?.Name ?? "none"}###profilemenu"))
+            return;
+        if (ImGui.MenuItem("Automatic (by character)", "", !profiles.IsManual))
+            profiles.Choose(null);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(profiles.Character is { } c
                 ? $"Logged in as {c.Name}{(c.World is null ? "" : $" @ {c.World}")}. A profile made on this character is picked automatically."
                 : "Not logged in.");
-        ImGui.SameLine();
-        if (ImGui.Button("New profile…"))
+        foreach (var p in profiles.Profiles)
+            if (ImGui.MenuItem($"{p.Name}##p{p.Id}", "", active?.Id == p.Id && profiles.IsManual))
+                profiles.Choose(p.Id);
+        ImGui.Separator();
+        if (ImGui.MenuItem("New profile…"))
             profiles.DraftFromCurrentAsync().ContinueWith(t => profileDraft = t.Result, TaskContinuationOptions.OnlyOnRanToCompletion);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("A profile for the character you are logged in as, with its current Penumbra collection and a suggested body framework.");
         if (active is not null)
         {
-            ImGui.SameLine();
-            if (ImGui.Button("Edit profile…"))
+            if (ImGui.MenuItem("Edit profile…"))
                 profileDraft = active;
-            ImGui.SameLine();
             ImGui.TextColored(Dim, active.BodyFramework is { } b ? $"Body: {FitResult.Label(b)}" : "No body framework set");
         }
 
-        if (profiles.CollectionWarning() is { } w)
-            ImGui.TextColored(Warn, w);
+        ImGui.EndMenu();
     }
 
     private void DrawProfilePopup()

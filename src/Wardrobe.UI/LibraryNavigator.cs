@@ -9,7 +9,7 @@ using Wardrobe.Core.Library;
 namespace Wardrobe.UI;
 
 /// <summary>
-/// The All Mods tab's navigation: a compact sidebar (Library, nine categories, Management) with sub-categories as filter buttons
+/// The Mods tab's navigation: a compact sidebar (Library, nine categories, Management) with sub-categories as filter buttons
 /// above the gallery, or an optional collapsible tree; breadcrumb, pins, hide-empty, resizable width. Counts are unique mods,
 /// cached and rebuilt only when mods, classification, the search or import dates change. Preferences are saved in Wardrobe's
 /// settings table. Navigation groups the stored categories; the only change it makes is creating or deleting the user's own categories
