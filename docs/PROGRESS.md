@@ -1,5 +1,14 @@
 # Progress
 
+## 2026-12-22 — First CI runs on GitHub (tests only, no plugin change)
+
+### Done
+- The first run on Linux failed 3 of 495 Core tests. Two `ModMetaWatcherTests` cases used `\` as the path separator: they use `/` now,
+  which `GetFullPath` turns into the system's own. `Auto_import_takes_only_new_packages…` wrote its download right after the folder was
+  added, and Linux stamps files with a coarser clock: measured there, 33 of 1000 files were up to 0.94 ms older than the system clock
+  said, so the download could count as already in the folder. `FileClock` makes the tests wait that out (0 of 200 behind after it).
+- In real use a download would have to arrive within about a millisecond of adding the folder, so the watcher is unchanged.
+
 ## 2026-12-22 — 1.0.0.9 merged back, simpler main window (1.1.0.0)
 
 ### Done

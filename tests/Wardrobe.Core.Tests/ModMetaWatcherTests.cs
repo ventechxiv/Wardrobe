@@ -11,12 +11,12 @@ public sealed class ModMetaWatcherTests : IDisposable
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Theory]
-    [InlineData(@"Mod A\meta.json", "Mod A")]
-    [InlineData(@"[T-Mi] Eyes [6 options]\META.JSON", "[T-Mi] Eyes [6 options]")]
-    [InlineData(@"Mod A\sub\meta.json", null)]
-    [InlineData(@"meta.json", null)]
-    [InlineData(@"Mod A\default_mod.json", null)]
-    [InlineData(@"..\Other\meta.json", null)]
+    [InlineData("Mod A/meta.json", "Mod A")] // GetFullPath below turns / into \ on Windows
+    [InlineData("[T-Mi] Eyes [6 options]/META.JSON", "[T-Mi] Eyes [6 options]")]
+    [InlineData("Mod A/sub/meta.json", null)]
+    [InlineData("meta.json", null)]
+    [InlineData("Mod A/default_mod.json", null)]
+    [InlineData("../Other/meta.json", null)]
     public void Maps_only_top_level_meta_json_to_its_mod(string relative, string? expected)
     {
         var id = ModMetaWatcher.TryGetModId(root.FullName, Path.GetFullPath(Path.Combine(root.FullName, relative)));

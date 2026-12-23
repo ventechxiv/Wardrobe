@@ -99,12 +99,12 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
 - Database backups: only the newest 3 schema-upgrade backups are kept.
 
 ## Not run yet
-- [ ] The monorepo workflows `.github/workflows/wardrobe-ci.yml` and `wardrobe-release.yml` have not run on GitHub (Actions can't
-  run locally). The release workflow needs the `WARDROBE_RELEASE_TOKEN` secret first. Its publish step
+- [ ] The monorepo workflow `.github/workflows/wardrobe-release.yml` has not run on GitHub (Actions can't run locally; 1.1.0.0 was
+  published by running its publish script by hand). The workflow needs the `WARDROBE_RELEASE_TOKEN` secret first. Its publish step
   (`.github/scripts/wardrobe-publish.ps1`) passes 42 local checks (including test repo mode) against throwaway repos with a stand-in for `gh`
   (`Test-WardrobePublish.ps1`) under both PowerShell 7.5.4 and Windows PowerShell 5.1; actionlint 1.7.12 finds nothing in either
   workflow. Real `gh`, the token, GitHub's pushes and the runner's own pwsh version are untested. A rehearsal against a private
   test repo (workflow_dispatch, `target_repo`) would cover those without touching players.
-- [ ] `wardrobe-ci.yml` runs on ubuntu-latest; not run there yet. `DownloadWatcherTests.Partial_downloads_and_files_still_being_written_wait`
+- `wardrobe-ci.yml` runs on ubuntu-latest (first runs 2026-12-22). `DownloadWatcherTests.Partial_downloads_and_files_still_being_written_wait`
   is skipped outside Windows (the watcher spots a file still being written by opening it with `FileShare.Read`, which only Windows
-  enforces; the plugin only runs on Windows/Wine). Nothing else found that depends on Windows paths or APIs.
+  enforces; the plugin only runs on Windows/Wine).
