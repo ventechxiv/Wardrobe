@@ -4,6 +4,9 @@ Wardrobe is a Dalamud plugin for FFXIV: an intelligent mod library, visual wardr
 outfit manager that starts on top of Penumbra and is designed to eventually load mods
 with its own native engine. Product name is **Wardrobe** (not "Miqo's Mod Wardrobe").
 
+**Work only in this folder** (`FFXIV-Projects/plugins/Wardrobe`). A standalone clone of the public release
+repo is not a working copy: never commit or release from it (1.0.0.9 was, and had to be merged back here on 2026-12-22).
+
 ## Read first
 - `docs/STATUS.md` — current version, open in-game checks by feature, known limitations. Start here.
 - `docs/ARCHITECTURE.md` — layers, dependency rules, engine abstraction

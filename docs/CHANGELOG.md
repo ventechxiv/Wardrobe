@@ -5,6 +5,9 @@
 - Wardrobe keeps only its 3 newest database backups (made before each update of its database) and deletes older ones, so they no longer pile up in its folder. Nothing else is touched.
 - Features that haven't been fully checked in game yet are marked "Experimental": Wardrobe Studio, background removal, job automation, "Wear for everyone" and applying a changed item. Hover the mark to see what isn't confirmed. They all work as before.
 
+## 1.0.0.9 — 2026-12-21
+- New "Always on" checkbox in a mod's details. Outfits and automation never switch that mod off, never change its options or priority, and never put one of their mods over it. It counts for every outfit, including ones you save later. A mod of the outfit that changes the same files still goes on, but stays under it.
+
 ## 1.0.0.8 — 2026-12-16
 - Wearing an outfit no longer switches off a mod that the outfit already covers by priority, such as a second eye mod under your look's eye mod. It changes nothing you can see, so it stays on.
 

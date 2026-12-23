@@ -411,12 +411,23 @@ public sealed class SmartPriorityUi
 
         protections ??= service.GetProtectionsAsync();
         var mine = protections is { IsCompletedSuccessfully: true } t ? t.Result.Where(p => p.Mod == row.Id).Select(p => p.Kind).ToHashSet() : null;
+        if (mine is not null)
+        {
+            var always = mine.Contains(ProtectionKind.AlwaysOn);
+            if (ImGui.Checkbox(Label(ProtectionKind.AlwaysOn), ref always))
+                running = Wrap(service.SetProtectionAsync(row.Id, ProtectionKind.AlwaysOn, always));
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip(Help(ProtectionKind.AlwaysOn));
+            if (always && !row.Enabled)
+                ImGui.TextColored(Warn, "This mod is off now. Turn it on yourself once; outfits then leave it on.");
+        }
+
         if (ImGui.TreeNode("Protection"))
         {
             if (mine is null)
                 ImGui.TextColored(Dim, "Loading…");
             else
-                foreach (var kind in Enum.GetValues<ProtectionKind>())
+                foreach (var kind in Enum.GetValues<ProtectionKind>().Where(k => k != ProtectionKind.AlwaysOn))
                 {
                     var on = mine.Contains(kind);
                     if (ImGui.Checkbox(Label(kind), ref on))
@@ -433,10 +444,10 @@ public sealed class SmartPriorityUi
                 ImGui.TextColored(Dim, message);
             ImGui.TreePop();
         }
-        else if (mine is { Count: > 0 })
+        else if (mine?.Where(k => k != ProtectionKind.AlwaysOn).ToList() is { Count: > 0 } marks)
         {
             ImGui.SameLine();
-            ImGui.TextColored(Warn, string.Join(", ", mine.Select(Label)));
+            ImGui.TextColored(Warn, string.Join(", ", marks.Select(Label)));
         }
     }
 
@@ -514,12 +525,14 @@ public sealed class SmartPriorityUi
         ProtectionKind.EssentialDependency => "Essential dependency",
         ProtectionKind.BodyFramework => "Body framework",
         ProtectionKind.SharedResource => "Shared resource",
+        ProtectionKind.AlwaysOn => "Always on",
         _ => k.ToString(),
     };
 
     private static string Help(ProtectionKind k) => k switch
     {
         ProtectionKind.PriorityLocked => "Wardrobe never changes this mod's priority.",
+        ProtectionKind.AlwaysOn => "Outfits and automation never switch this mod off, change its options or priority, or put one of their mods over it.\nApplies to every outfit, also ones you save later. You can still change the mod yourself.",
         _ => "Wardrobe will not raise another mod over this one without asking you first.",
     };
 

@@ -27,6 +27,8 @@ Turning a mod on (All Mods grid, list, inspector or Items tab) goes through `Sma
    never raise the result. `int.MaxValue` → "cannot win". Example: A 10, B 15, C 0 → C 16.
 7. Blocked when the mod is **priority locked**, or when a mod that would lose is marked Protected /
    Essential dependency / Body framework / Shared resource. The user can override after reviewing.
+   **Always on** blocks the same way, and also binds outfits and automation: they never switch the mod off, change its
+   settings while it is on, or give an outfit mod sharing its files a priority at or above it (`OutfitPlanner.Ceilings`).
 8. Confirmation popup when there are side effects (shared body/skin files, cross-slot files, protection override),
    or the plan is blocked / cannot win. Straightforward plans apply at once.
 9. Apply: the plan is **recomputed** first; if anything changed since the preview, nothing is applied.

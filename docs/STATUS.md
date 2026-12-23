@@ -1,6 +1,6 @@
 # Status
 
-Current version: **1.0.0.8** (released 2026-12-16; `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and `repo.json`).
+Current version: **1.0.0.9** (released 2026-12-21; `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and `repo.json`).
 Branch `maintenance/cleanup-2026-12` (unreleased) adds startup isolation, backup pruning, split service registrations, doc fixes,
 CI and release workflows (monorepo root `.github/workflows/wardrobe-*.yml`) and "Experimental" marks in the UI.
 
@@ -75,6 +75,7 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
 
 ### Engine and startup
 - [ ] Unloading/reloading Penumbra flips health to Unavailable and back.
+- [ ] 1.0.0.9: tick "Always on" for the fang and eye mods, wear "Everyday" and switch jobs: fang and eyes stay.
 - [ ] This branch: the plugin loads (`ValidateOnBuild` passes with the split registrations) and the log shows no new startup warnings.
 - [ ] This branch: the Experimental badges and tooltip notes show at their spots without pushing buttons out of place.
 

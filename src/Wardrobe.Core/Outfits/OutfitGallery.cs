@@ -50,7 +50,10 @@ public static class OutfitGallery
     /// </summary>
     /// <param name="settings">Current settings of the collection's mods.</param>
     /// <param name="currentState">Glamourer's current state JSON, or null when it could not be read.</param>
-    public static bool IsApplied(Outfit outfit, IReadOnlyDictionary<ModId, ModSettings> settings, string? currentState)
+    /// <param name="alwaysOn">Always-on mods keep their own options and priority, so only being on counts for them.</param>
+    /// <param name="ceilings">Highest priority an outfit mod may have under the always-on mods (<see cref="OutfitPlanner.Ceilings"/>).</param>
+    public static bool IsApplied(Outfit outfit, IReadOnlyDictionary<ModId, ModSettings> settings, string? currentState,
+        IReadOnlySet<ModId>? alwaysOn = null, IReadOnlyDictionary<ModId, int>? ceilings = null)
     {
         if (outfit.DesignId is not null && outfit.Snapshot is not { HasGlamourer: true })
             return false;
@@ -62,13 +65,16 @@ public static class OutfitGallery
             {
                 if (!settings.TryGetValue(m.Mod, out var s) || !s.Enabled)
                     return false;
+                checkedSomething = true;
+                if (alwaysOn?.Contains(m.Mod) == true)
+                    continue;
                 if ((parts & LookParts.ModOptions) != 0)
                     foreach (var (group, wanted) in m.Options)
                         if (!(s.SelectedOptions.TryGetValue(group, out var now) ? now : []).ToHashSet(StringComparer.Ordinal).SetEquals(wanted))
                             return false;
-                if ((parts & LookParts.ModPriorities) != 0 && m.Priority is { } p && s.Priority != p)
+                if ((parts & LookParts.ModPriorities) != 0 && m.Priority is { } p
+                    && s.Priority != (ceilings?.TryGetValue(m.Mod, out var top) == true ? Math.Min(p, top) : p))
                     return false;
-                checkedSomething = true;
             }
 
         if (outfit.Snapshot is { HasGlamourer: true, GlamourerState: { } saved } snapshot
