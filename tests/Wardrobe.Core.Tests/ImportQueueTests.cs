@@ -75,6 +75,7 @@ public sealed class ImportQueueTests : IDisposable
     {
         if (!rig.Watcher.IsRunning)
             await rig.Watcher.StartAsync(Ct);
+        await FileClock.WaitUntilPastAsync(rig.Watcher.Folders[0].AddedAt, Ct); // or the download could look older than the watched folder
         var path = Path.Combine(dir.FullName, "downloads", file);
         await File.WriteAllBytesAsync(path, data, Ct);
         rig.Watcher.Reconcile();

@@ -264,6 +264,7 @@ public sealed class DownloadWatcherTests : IDisposable
         Assert.Equal(dir.FullName, Path.TrimEndingDirectorySeparator(Assert.Single(w.Folders).Path));
         await Settle(w);
 
+        await FileClock.WaitUntilPastAsync(w.Folders[0].AddedAt, Ct);
         var fresh = Path.Combine(dir.FullName, "new.ttmp2");
         await File.WriteAllBytesAsync(fresh, Zips.TexTools(), Ct);
         await Settle(w);
