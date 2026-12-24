@@ -1,12 +1,14 @@
 # Status
 
-Current version: **1.2.0.0** (released 2026-12-23; `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and `repo.json`).
+Current version: **1.3.0.0** (released 2026-12-24; `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and `repo.json`).
 1.1.0.0 added startup isolation, backup pruning, split service registrations, doc fixes,
 CI and release workflows (monorepo root `.github/workflows/wardrobe-*.yml`), "Experimental" marks in the UI and a simpler main window
 (four tabs, View/More menus, one menu per card).
 
 1.2.0.0 added "Wear all" and "Remove all" in a mod's details, and an Undo wear that keeps later changes. A character as a minion was researched and is not
 recommended (`COMPANION_RESEARCH.md`).
+
+1.3.0.0 added changing a mod's options in its details, and the Wear, Options and Details tabs. It was released before its in-game checks below.
 
 This page lists only what is still open. History: `PROGRESS.md` (from 2026-12-05) and `PROGRESS_ARCHIVE.md` (older). Tick an item in
 the PROGRESS entry it came from once it is confirmed in game, then remove it here. Features marked "Experimental" in the UI
@@ -30,7 +32,7 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
 - [ ] Wear all, Remove all and Undo wear at UI scale 150%, and greyed out while busy.
 - [ ] Whether Glamourer applies a design's linked mods by itself on `ApplyDesign` (would show as temporary settings).
 
-### Mod options (unreleased)
+### Mod options (1.3.0.0)
 - [ ] The Options tab shows the same choices as Penumbra, also for a never configured mod, and follows changes made in Penumbra.
 - [ ] A dropdown and a checkbox change the look at once (with redraw on); clearing every checkbox works.
 - [ ] A mod that is off stays off; the choice is there when it is turned on.
@@ -119,7 +121,7 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
 - Database backups: only the newest 3 schema-upgrade backups are kept.
 
 ## Not run yet
-- [ ] The monorepo workflow `.github/workflows/wardrobe-release.yml` has not run on GitHub (Actions can't run locally; 1.1.0.0 and 1.2.0.0 were
+- [ ] The monorepo workflow `.github/workflows/wardrobe-release.yml` has not run on GitHub (Actions can't run locally; 1.1.0.0, 1.2.0.0 and 1.3.0.0 were
   published by running its publish script by hand). The workflow needs the `WARDROBE_RELEASE_TOKEN` secret first. Its publish step
   (`.github/scripts/wardrobe-publish.ps1`) passes 42 local checks (including test repo mode) against throwaway repos with a stand-in for `gh`
   (`Test-WardrobePublish.ps1`) under both PowerShell 7.5.4 and Windows PowerShell 5.1; actionlint 1.7.12 finds nothing in either

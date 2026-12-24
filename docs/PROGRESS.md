@@ -1,6 +1,6 @@
 # Progress
 
-## 2026-12-24 — Mod details in tabs
+## 2026-12-24 — Mod details in tabs (1.3.0.0)
 
 ### Done
 - `ModInspector` draws a fixed header (close, name, author, Enabled, star) and three tabs, each with its own scroll area: Wear, Options,
@@ -12,7 +12,7 @@
 ### Not verified yet (needs the game)
 - [ ] The tabs fit and behave as listed in STATUS.md under "Mod details".
 
-## 2026-12-24 — Change a mod's options in its details (unreleased)
+## 2026-12-24 — Change a mod's options in its details (1.3.0.0)
 
 ### Done
 - Core `Options/`: `ModOptions` (what is shown, current choice or defaults), `OptionDecider` (compares the plan for the current options with

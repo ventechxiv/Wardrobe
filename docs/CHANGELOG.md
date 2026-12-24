@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0.0 — 2026-12-24
 - Change a mod's options in the Options tab of its details, without opening Penumbra: dropdowns and checkboxes with the names and order the mod's author chose. Mods with many options get a filter box.
 - If a new choice clashes with another mod you have on, Wardrobe asks first: switch and make it win, just switch, or cancel. It also asks before taking files from a protected or Always on mod.
 - "Undo option change" takes your last option change back, and the priority if it was raised for it. Anything you changed since is left alone.
