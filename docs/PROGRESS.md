@@ -12,9 +12,13 @@ Both came out of the in-game check below.
   mod's items is still worn. Wearing an outfit, switching character or reloading Wardrobe forgets it; the history can still undo it.
 - Tests 564 → 575: 570 passed, 5 skipped, 0 failed. Debug build 0 warnings.
 
-### Not verified yet (needs the game)
-- [ ] Remove all brings back the advanced dyes of a slot that had them (yellow palette icon in Glamourer's Actors tab).
-- [ ] After wearing a mod that had to be raised, Remove all and Undo wear put its old priority back in Penumbra.
+### Checked in game (2026-12-23, Glamourer 1.7.1.3, dev build)
+- [x] Remove all brings back the advanced dyes of a slot that had them: Wear all dropped the Feet ones (yellow palette icon went white in
+  Glamourer's Actors tab), Remove all brought them back with the items and dyes; the other slots looked the same.
+- [x] A mod raised from 0 to 2 by Wear all went back to 0 with Remove all, and again with Undo wear, and stayed on. The message says "The
+  mod's priority is back to 0." Penumbra's saved collections matched a copy made before the check.
+
+Covered by tests only, not in game: a priority changed by the user since, one item still worn, several raises, inherited settings.
 
 ## 2026-12-23 — "Wear all" and "Remove all" (branch `feature/wear-all`, unreleased)
 

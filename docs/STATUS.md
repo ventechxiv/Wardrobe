@@ -27,8 +27,6 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
 - [ ] Find what switched Nebula Eyes off (no saved outfit's plan does).
 - [ ] An enabled idle mod appears under "Animations & poses" in Save Outfit and is switched on when the outfit is worn.
 - [ ] Wearing a look with only some parts ticked changes only those parts; advanced dyes come back when worn.
-- [ ] Remove all (unreleased) brings back the advanced dyes of a slot that had them.
-- [ ] Remove all and Undo wear (unreleased) put back a priority that wearing the mod raised.
 - [ ] Wear all, Remove all and Undo wear (unreleased) at UI scale 150%, and greyed out while busy.
 - [ ] Whether Glamourer applies a design's linked mods by itself on `ApplyDesign` (would show as temporary settings).
 
