@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Text.Json;
 using Wardrobe.Contracts.Engine;
 using Wardrobe.Contracts.Outfits;
@@ -8,9 +9,16 @@ namespace Wardrobe.Core.Outfits;
 /// <summary>
 /// The character's look at one moment, read from Glamourer's state JSON: item and dyes per gear slot, plus every other value worth
 /// comparing (weapons, glasses, customization) as text. Used to tell whether something else changed the look since.
+/// <see cref="AdvancedDyes"/> (the state's <c>Materials</c> rows, key to JSON) are only remembered, never compared: Glamourer drops a slot's
+/// rows by itself when the slot loads another item.
 /// </summary>
-public sealed record WornLook(ImmutableDictionary<GearSlot, WornItem> Gear, ImmutableDictionary<string, string> Other)
+public sealed record WornLook(ImmutableDictionary<GearSlot, WornItem> Gear, ImmutableDictionary<string, string> Other,
+    ImmutableDictionary<string, string> AdvancedDyes)
 {
+    /// <summary>Slots by the second byte of a <c>Materials</c> key (first byte 01 = worn on the character).</summary>
+    private static readonly GearSlot[] DyeSlots = [GearSlot.Head, GearSlot.Body, GearSlot.Hands, GearSlot.Legs, GearSlot.Feet, GearSlot.Ears,
+        GearSlot.Neck, GearSlot.Wrists, GearSlot.RightRing, GearSlot.LeftRing];
+
     private static readonly (string Section, string[] Fields)[] Compared =
         [("Equipment", ["ItemId", "Stain", "Stain2"]), ("Bonus", ["BonusId"]), ("Customize", ["Value"])];
 
@@ -34,8 +42,18 @@ public sealed record WornLook(ImmutableDictionary<GearSlot, WornItem> Gear, Immu
             }
         }
 
-        return new WornLook(GlamourerFormat.Worn(stateJson).ToImmutableDictionary(w => w.Slot), other.ToImmutable());
+        var dyes = ImmutableDictionary<string, string>.Empty;
+        if (doc.RootElement.TryGetProperty("Materials", out var rows) && rows.ValueKind == JsonValueKind.Object)
+            dyes = rows.EnumerateObject().Where(r => DyeSlot(r.Name) is not null).ToImmutableDictionary(r => r.Name, r => r.Value.GetRawText());
+        return new WornLook(GlamourerFormat.Worn(stateJson).ToImmutableDictionary(w => w.Slot), other.ToImmutable(), dyes);
     }
+
+    /// <summary>What a slot shows now, with its advanced dyes.</summary>
+    public SlotLook At(GearSlot slot) => new(Gear[slot], AdvancedDyes.Where(d => DyeSlot(d.Key) == slot).ToImmutableDictionary());
+
+    private static GearSlot? DyeSlot(string key)
+        => uint.TryParse(key, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var k) && k >> 24 == 1 && ((k >> 16) & 0xFF) < DyeSlots.Length
+            ? DyeSlots[(k >> 16) & 0xFF] : null;
 
     public WornLook With(WornItem item) => this with { Gear = Gear.SetItem(item.Slot, item) };
 
@@ -50,14 +68,17 @@ public sealed record WornLook(ImmutableDictionary<GearSlot, WornItem> Gear, Immu
     public static bool Same(WornItem a, WornItem b) => a.Slot == b.Slot && a.ItemId == b.ItemId && a.Stains.SequenceEqual(b.Stains);
 }
 
+/// <summary>A slot's item and dyes, and its advanced dyes as Glamourer's own rows.</summary>
+public sealed record SlotLook(WornItem Item, ImmutableDictionary<string, string> AdvancedDyes);
+
 /// <summary>One item Wardrobe put on: what the slot showed right after, and what to put back when it is taken off.</summary>
-public sealed record WornLayer(ModId Mod, WearItem Item, WornItem Shown, WornItem Before);
+public sealed record WornLayer(ModId Mod, WearItem Item, WornItem Shown, SlotLook Before);
 
 /// <summary>"Undo wear": the full look from before a mod was worn, and what is needed to tell whether that look is still the right one.</summary>
 public sealed record WearUndo(ModId Mod, string Label, string State, WornLook After, ImmutableHashSet<GearSlot> Slots,
     ImmutableDictionary<GearSlot, ImmutableList<WornLayer>> LayersBefore);
 
-public sealed record SlotRestore(WearItem Item, WornItem Target);
+public sealed record SlotRestore(WearItem Item, SlotLook Target);
 
 public sealed record SlotLeft(WearItem Item, string Reason);
 
@@ -95,7 +116,7 @@ public sealed record WearLedger(ImmutableDictionary<GearSlot, ImmutableList<Worn
         foreach (var item in on)
         {
             var stack = Valid(layers.GetValueOrDefault(item.Slot), before);
-            var original = before.Gear[item.Slot];
+            var original = before.At(item.Slot);
             if (stack.Count > 0 && stack[^1].Mod == mod)
             {
                 original = stack[^1].Before; // this mod already had the slot: the look from before it stays the one to restore

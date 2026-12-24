@@ -113,7 +113,8 @@ internal static class ServiceRegistration
             .AddSingleton(sp => new OutfitService(sp.GetRequiredService<IModEngine>(), sp.GetRequiredService<ModLibraryService>(), sp.GetRequiredService<CategoryIndex>(),
                 sp.GetRequiredService<IOutfitStore>(), sp.GetRequiredService<IGlamourerBridge>(), sp.GetRequiredService<SmartPriorityService>(),
                 sp.GetRequiredService<ProfileService>(), sp.GetRequiredService<AppearanceDetector>(), sp.GetRequiredService<ExternalAppearanceService>()))
-            .AddSingleton(sp => new WearService(sp.GetRequiredService<IGlamourerBridge>(), sp.GetRequiredService<ICurrentCharacterSource>(), sp.GetRequiredService<OutfitService>()))
+            .AddSingleton(sp => new WearService(sp.GetRequiredService<IGlamourerBridge>(), sp.GetRequiredService<ICurrentCharacterSource>(), sp.GetRequiredService<OutfitService>(),
+                sp.GetRequiredService<SmartPriorityService>()))
             .AddSingleton(_ => new OutfitImages(Path.Combine(pi.ConfigDirectory.FullName, "outfit-images")))
             .AddSingleton<Wardrobe.Core.Outfits.OutfitFamilies>()
             .AddSingleton<OutfitDeleter>();

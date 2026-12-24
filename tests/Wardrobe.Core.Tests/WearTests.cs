@@ -4,8 +4,11 @@ using Wardrobe.Contracts.Equipment;
 using Wardrobe.Contracts.GameData;
 using Wardrobe.Contracts.Library;
 using Wardrobe.Contracts.Outfits;
+using Wardrobe.Contracts.Priority;
 using Wardrobe.Contracts.Profiles;
+using Wardrobe.Core.Library;
 using Wardrobe.Core.Outfits;
+using Wardrobe.Core.Priority;
 
 namespace Wardrobe.Core.Tests;
 
@@ -67,7 +70,7 @@ public sealed class WearServiceTests
     private static readonly ModId A = new("ModA");
     private static readonly ModId B = new("ModB");
 
-    private sealed class Mirror : IGlamourerBridge
+    internal sealed class Mirror : IGlamourerBridge
     {
         private static readonly Dictionary<GearSlot, string> Keys = new()
         {
@@ -85,7 +88,7 @@ public sealed class WearServiceTests
         {
             var eq = new JsonObject { ["MainHand"] = new JsonObject { ["ItemId"] = 500, ["Stain"] = 0, ["Stain2"] = 0 } };
             foreach (var (slot, key) in Keys)
-                eq[key] = new JsonObject { ["ItemId"] = 100 + (int)slot, ["Stain"] = (int)slot, ["Stain2"] = 1 };
+                eq[key] = new JsonObject { ["ItemId"] = 100 + (int)slot, ["Stain"] = (int)slot, ["Stain2"] = 1, ["Apply"] = true, ["ApplyStain"] = true };
             root = new JsonObject { ["Equipment"] = eq, ["Customize"] = new JsonObject { ["Hairstyle"] = new JsonObject { ["Value"] = 1 } } };
         }
 
@@ -100,6 +103,18 @@ public sealed class WearServiceTests
                 o["Stain"] = d;
         }
 
+        /// <summary>Advanced dye rows by key, like Glamourer's <c>Materials</c>.</summary>
+        public string Dyes => string.Join(",", (root["Materials"] as JsonObject ?? []).OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key}={kv.Value!["Gloss"]}"));
+
+        public void Dye(string key, int gloss)
+        {
+            if (root["Materials"] is not JsonObject)
+                root["Materials"] = new JsonObject();
+            root["Materials"]![key] = new JsonObject { ["Enabled"] = true, ["Gloss"] = gloss };
+        }
+
+        public bool RefusesLooks;
+
         public void ChangeHair(int value) => root["Customize"]!["Hairstyle"]!["Value"] = value;
 
         public bool IsAvailable => true;
@@ -108,7 +123,27 @@ public sealed class WearServiceTests
         public Task RefreshAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task<IReadOnlyList<GlamourerDesign>> GetDesignsAsync(CancellationToken ct = default) => throw new NotSupportedException();
         public Task<BridgeResult> ApplyDesignToPlayerAsync(Guid design, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<BridgeResult> ApplyPlayerStateJsonAsync(string json, CancellationToken ct = default) => throw new NotSupportedException();
+
+        /// <summary>Like Glamourer: only parts with their apply flag on change; advanced dye rows are added to the ones there.</summary>
+        public Task<BridgeResult> ApplyPlayerStateJsonAsync(string json, CancellationToken ct = default)
+        {
+            if (RefusesLooks)
+                return Task.FromResult(BridgeResult.Fail("InvalidState"));
+            var look = JsonNode.Parse(json)!;
+            foreach (var key in Keys.Values)
+            {
+                var (from, to) = (look["Equipment"]![key]!, root["Equipment"]![key]!);
+                if (from["Apply"]!.GetValue<bool>())
+                    to["ItemId"] = 9999;
+                if (from["ApplyStain"]!.GetValue<bool>())
+                    to["Stain"] = 99;
+            }
+
+            foreach (var (key, row) in look["Materials"]!.AsObject())
+                Dye(key, row!["Gloss"]!.GetValue<int>());
+            return Task.FromResult(BridgeResult.Success);
+        }
+
         public Task<(BridgeResult Result, IReadOnlyList<GlamourerDesignMod> Mods)> GetDesignModsAsync(Guid design, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<(BridgeResult Result, IReadOnlyList<WornItem> Items)> GetWornAsync(CancellationToken ct = default) => throw new NotSupportedException();
         public Task<BridgeResult> SetItemAsync(GearSlot slot, ulong itemId, CancellationToken ct = default) => throw new NotSupportedException();
@@ -138,6 +173,9 @@ public sealed class WearServiceTests
             if (!Ignores.Contains(slot))
             {
                 var o = root["Equipment"]![Keys[slot]]!;
+                if (o["ItemId"]!.GetValue<int>() != (int)itemId && root["Materials"] is JsonObject rows) // the slot loads another item
+                    foreach (var key in rows.Select(r => r.Key).Where(k => k.StartsWith(slot == GearSlot.Legs ? "0103" : slot == GearSlot.Body ? "0101" : "none", StringComparison.Ordinal)).ToList())
+                        rows.Remove(key);
                 (o["ItemId"], o["Stain"], o["Stain2"]) = ((int)itemId, (int)stains.ElementAtOrDefault(0), (int)stains.ElementAtOrDefault(1));
             }
 
@@ -361,5 +399,191 @@ public sealed class WearServiceTests
         Assert.Equal("Nothing to undo", (await s.UndoAsync(Ct)).Title);
         Assert.Equal("Nothing to remove", (await s.RemoveAsync(A, Ct)).Title);
         Assert.Equal(now, g.Json);
+    }
+
+    [Fact]
+    public async Task Remove_all_brings_back_advanced_dyes_of_its_own_slots_only()
+    {
+        foreach (var twice in new[] { false, true })
+        {
+            var g = new Mirror();
+            g.Dye("01030001", 1); // legs
+            g.Dye("0103020F", 2); // legs, another material
+            g.Dye("01000005", 3); // head: not worn over
+            g.Dye("010A0000", 4); // hair: not gear
+            g.Dye("02000000", 5); // weapon
+            var s = new WearService(g);
+            await s.WearAsync(A, twice ? [Item(GearSlot.Legs, 2)] : SetA, Ct);
+            if (twice)
+                await s.WearAsync(A, SetA, Ct);
+            Assert.Equal("01000005=3,010A0000=4,02000000=5", g.Dyes);
+            g.Dye("01000005", 30); // changed since, in a slot the mod never had
+
+            Assert.True((await s.RemoveAsync(A, Ct)).Ok);
+            Assert.Equal("01000005=30,01030001=1,0103020F=2,010A0000=4,02000000=5", g.Dyes);
+            Assert.Equal((100ul + (int)GearSlot.Legs, (int)GearSlot.Legs), g[GearSlot.Legs]); // applying them changed no item or dye
+        }
+    }
+
+    [Fact]
+    public async Task Advanced_dyes_survive_two_mods_and_stay_away_from_a_slot_changed_since()
+    {
+        var g = new Mirror();
+        g.Dye("01030001", 1);
+        var s = new WearService(g);
+        await s.WearAsync(A, SetA, Ct);
+        await s.WearAsync(B, [Item(GearSlot.Legs, 50)], Ct);
+        await s.RemoveAsync(A, Ct);
+        Assert.Equal("", g.Dyes); // mod B still has the legs
+        await s.RemoveAsync(B, Ct);
+        Assert.Equal("01030001=1", g.Dyes);
+
+        await s.WearAsync(A, SetA, Ct);
+        g.Change(GearSlot.Legs, 900);
+        await s.RemoveAsync(A, Ct);
+        Assert.Equal("", g.Dyes);
+    }
+
+    [Fact]
+    public async Task Refused_advanced_dyes_are_reported()
+    {
+        var g = new Mirror();
+        g.Dye("01030001", 1);
+        var s = new WearService(g);
+        await s.WearAsync(A, SetA, Ct);
+        g.RefusesLooks = true;
+        var r = await s.RemoveAsync(A, Ct);
+        Assert.False(r.Ok);
+        Assert.Contains("Your advanced dyes could not be put back: InvalidState.", r.Text);
+    }
+}
+
+/// <summary>Wearing with the production Smart Priority service: the priority it raised goes back when the mod's items come off.</summary>
+public sealed class WearPriorityTests : IDisposable
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    private static readonly ModId C = new("C"), B = new("B");
+    private static readonly WearItem[] Items = [new(GearSlot.Body, 1, "Coat"), new(GearSlot.Legs, 2, "Skirt")];
+    private readonly FakeEngine engine = new();
+    private readonly MemoryPriorityStore store = new();
+    private readonly ModLibraryService library;
+    private readonly SmartPriorityService priority;
+    private readonly WearServiceTests.Mirror look = new();
+    private readonly WearService wear;
+    private readonly CollectionId self;
+
+    public WearPriorityTests()
+    {
+        engine.Caps = new EngineCapabilitySetBuilder()
+            .Supported(EngineCapability.EnumerateMods).Supported(EngineCapability.ReadModSettings).Supported(EngineCapability.SetModEnabled)
+            .Supported(EngineCapability.SetModPriority).Supported(EngineCapability.SetModInheritance).Supported(EngineCapability.ReadCollectionAssignments).Build();
+        self = engine.LocalCollection!.Id;
+        foreach (var id in new[] { C, B })
+        {
+            engine.InstalledMods[id] = id.Directory;
+            engine.Contents[id] = store.Stored[id] = Fixtures.Contents(id.Directory, [Fixtures.Top]);
+        }
+
+        engine.SettingsStore[(self, C)] = Fixtures.On(3);
+        engine.SettingsStore[(self, B)] = Fixtures.On(15);
+        library = new ModLibraryService(engine);
+        priority = new SmartPriorityService(engine, library, store, store, TimeSpan.Zero);
+        wear = new WearService(look, priority: priority);
+    }
+
+    public void Dispose() => library.Dispose();
+
+    private (bool Enabled, int Priority) Now => (engine.SettingsStore[(self, C)].Enabled, engine.SettingsStore[(self, C)].Priority);
+
+    private async Task Wear(params WearItem[] items)
+    {
+        await library.RefreshAsync(Ct);
+        var (plan, error) = await priority.PlanAsync(C, ct: Ct);
+        Assert.Null(error);
+        var raise = plan!.CurrentlyEnabled && !plan.ChangesPriority ? null : (await priority.ActivateAsync(plan, Ct)).Raise;
+        Assert.True((await wear.WearAsync(C, items, Ct, raise)).Ok);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Taking_the_items_off_puts_the_priority_back_once_and_leaves_the_mod_on(bool undo, bool wasOn)
+    {
+        engine.SettingsStore[(self, C)] = wasOn ? Fixtures.On(3) : Fixtures.Off(3);
+        await Wear(Items);
+        Assert.Equal((true, 16), Now);
+
+        var r = undo ? await wear.UndoAsync(Ct) : await wear.RemoveAsync(C, Ct);
+        Assert.True(r.Ok, r.Text);
+        Assert.Contains("The mod's priority is back to 3.", r.Text);
+        Assert.Equal((true, 3), Now);
+        Assert.Equal(wasOn, store.Transactions[0].UndoneAt is not null);
+        Assert.Equal(TransactionKind.Restore, store.Transactions[^1].Kind);
+        Assert.Equal(15, engine.SettingsStore[(self, B)].Priority);
+    }
+
+    [Fact]
+    public async Task Two_raises_go_back_to_the_first_priority()
+    {
+        await Wear(Items[0]);
+        engine.SettingsStore[(self, B)] = Fixtures.On(40);
+        await Wear(Items);
+        Assert.Equal((true, 41), Now);
+        await wear.RemoveAsync(C, Ct);
+        Assert.Equal((true, 3), Now);
+    }
+
+    [Fact]
+    public async Task A_priority_the_user_set_since_stays()
+    {
+        await Wear(Items);
+        engine.SettingsStore[(self, C)] = Fixtures.On(77);
+        var r = await wear.RemoveAsync(C, Ct);
+        Assert.True(r.Ok);
+        Assert.Contains("left alone because you changed it since", r.Text);
+        Assert.Equal((true, 77), Now);
+        await Wear(Items); // already wins at 77: nothing raised, so nothing to put back
+        await wear.RemoveAsync(C, Ct);
+        Assert.Equal((true, 77), Now);
+    }
+
+    [Fact]
+    public async Task The_priority_stays_while_one_of_its_items_is_still_worn()
+    {
+        await Wear(Items);
+        look.Change(GearSlot.Body, 1, 55); // same coat, new dye: left alone by Remove all
+        await wear.RemoveAsync(C, Ct);
+        Assert.Equal((true, 16), Now);
+
+        look.Change(GearSlot.Body, 900);
+        await Wear(Items);
+        look.Refuses.Add(GearSlot.Legs);
+        await wear.RemoveAsync(C, Ct);
+        Assert.Equal((true, 16), Now);
+        look.Refuses.Clear();
+        await wear.RemoveAsync(C, Ct);
+        Assert.Equal((true, 3), Now);
+    }
+
+    [Fact]
+    public async Task Works_without_priority_history_and_restores_inheritance()
+    {
+        await priority.SaveSettingsAsync(new SmartPrioritySettings(RecordHistory: false), Ct);
+        engine.SettingsStore[(self, C)] = engine.ParentSettings[C] = Fixtures.On(3, inherited: true);
+        await Wear(Items);
+        await wear.RemoveAsync(C, Ct);
+        Assert.Equal((true, 3), Now);
+        Assert.True(engine.SettingsStore[(self, C)].Inherited);
+        Assert.Empty(store.Transactions);
+    }
+
+    [Fact]
+    public async Task An_outfit_or_another_look_makes_wear_forget_the_priority()
+    {
+        await Wear(Items);
+        wear.Forget();
+        Assert.Equal("Nothing to remove", (await wear.RemoveAsync(C, Ct)).Title);
+        Assert.Equal((true, 16), Now);
     }
 }

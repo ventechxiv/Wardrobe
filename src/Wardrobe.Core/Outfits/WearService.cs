@@ -1,6 +1,8 @@
+using System.Collections.Immutable;
 using Wardrobe.Contracts.Engine;
 using Wardrobe.Contracts.Outfits;
 using Wardrobe.Contracts.Profiles;
+using Wardrobe.Core.Priority;
 
 namespace Wardrobe.Core.Outfits;
 
@@ -10,20 +12,23 @@ public sealed record WearReport(bool Ok, string Title, string Text);
 /// <summary>
 /// "Wear this", "Wear all", "Remove all" and "Undo wear": reads the look once, asks <see cref="WearPlanner"/> and <see cref="WearLedger"/>
 /// what may happen, and does it through Glamourer for the local player (never locked). Remembered until Wardrobe unloads, another
-/// character logs in, or an outfit replaces the look.
+/// character logs in, or an outfit replaces the look. A priority Smart Priority raised for wearing goes back once the mod's items are off.
 /// </summary>
 public sealed class WearService
 {
     private readonly IGlamourerBridge glamourer;
     private readonly ICurrentCharacterSource? character;
     private readonly SemaphoreSlim gate = new(1, 1);
+    private readonly SmartPriorityService? priority;
     private volatile WearLedger ledger = WearLedger.Empty;
+    private volatile ImmutableDictionary<ModId, PriorityRaise> raises = ImmutableDictionary<ModId, PriorityRaise>.Empty;
     private ulong? owner;
 
-    public WearService(IGlamourerBridge glamourer, ICurrentCharacterSource? character = null, OutfitService? outfits = null)
+    public WearService(IGlamourerBridge glamourer, ICurrentCharacterSource? character = null, OutfitService? outfits = null, SmartPriorityService? priority = null)
     {
         this.glamourer = glamourer;
         this.character = character;
+        this.priority = priority;
         if (outfits is not null)
             outfits.LookReplaced += Forget;
     }
@@ -35,14 +40,21 @@ public sealed class WearService
     public IReadOnlyList<WearItem> ItemsOn(ModId mod) => ledger.ItemsOf(mod);
 
     /// <summary>Forgets everything worn: the look was replaced as a whole, so nothing remembered fits it any more.</summary>
-    public void Forget() => ledger = WearLedger.Empty;
+    public void Forget()
+    {
+        ledger = WearLedger.Empty;
+        raises = raises.Clear();
+    }
 
     /// <summary>Puts the items on, one per slot, keeping each slot's dyes. A slot that fails does not stop the others.</summary>
-    public Task<WearReport> WearAsync(ModId mod, IReadOnlyList<WearItem> items, CancellationToken ct = default) => Locked(async () =>
+    /// <param name="raise">The priority change that was made for this wear, if any.</param>
+    public Task<WearReport> WearAsync(ModId mod, IReadOnlyList<WearItem> items, CancellationToken ct = default, PriorityRaise? raise = null) => Locked(async () =>
     {
         var what = items.Count == 1 ? items[0].Name : $"{items.Count} items";
         if (await ReadyAsync(ct).ConfigureAwait(false) is { } problem)
             return new WearReport(false, "Glamourer not available", $"Could not put on {what}: {problem}");
+        if (raise is not null)
+            raises = raises.SetItem(mod, raises.TryGetValue(mod, out var earlier) ? earlier.Then(raise) : raise);
         var (before, readError) = await ReadAsync(ct).ConfigureAwait(false);
         if (before is null)
             return NotSaved(what, readError);
@@ -91,28 +103,46 @@ public sealed class WearService
         return WearMessage(on, failed);
     });
 
-    /// <summary>Takes this mod's items off again, each slot back to the item and dyes from before. Slots changed since are left alone.</summary>
+    /// <summary>Takes this mod's items off again, each slot back to the item, dyes and advanced dyes from before. Slots changed since are left alone.</summary>
     public Task<WearReport> RemoveAsync(ModId mod, CancellationToken ct = default) => Locked(async () =>
     {
         if (await ReadyAsync(ct).ConfigureAwait(false) is { } problem)
             return new WearReport(false, "Glamourer not available", $"Nothing was taken off: {problem}");
         if (ledger.ItemsOf(mod).Count == 0)
             return new WearReport(false, "Nothing to remove", "Wardrobe has no items of this mod on this character to take off.");
-        var (now, readError) = await ReadAsync(ct).ConfigureAwait(false);
-        if (now is null)
+        var (json, now, readError) = await ReadJsonAsync(ct).ConfigureAwait(false);
+        if (json is null || now is null)
             return new WearReport(false, "Not changed", $"Glamourer could not read your look, so nothing was taken off: {readError}");
 
         var plan = ledger.PlanRemoval(mod, now);
         var off = new List<WearItem>();
+        var dyes = new List<KeyValuePair<string, string>>();
         var failed = new List<(WearItem Item, string Why)>();
         foreach (var r in plan.Restore)
-            if (await SetAsync(r.Item.Slot, r.Target.ItemId, r.Target.Stains, ct).ConfigureAwait(false) is { } why)
+            if (await SetAsync(r.Item.Slot, r.Target.Item.ItemId, r.Target.Item.Stains, ct).ConfigureAwait(false) is { } why)
+            {
                 failed.Add((r.Item, why));
+            }
             else
+            {
                 off.Add(r.Item);
+                dyes.AddRange(r.Target.AdvancedDyes);
+            }
+
+        // SetItem has no advanced dyes and Glamourer drops them when a slot loads another item, so they go on afterwards.
+        string? dyeError = null;
+        if (dyes.Count > 0)
+        {
+            var r = await glamourer.ApplyPlayerStateJsonAsync(LookFilter.AdvancedDyesOnly(json, dyes), ct).ConfigureAwait(false);
+            dyeError = r.Ok ? null : r.Error ?? "Glamourer refused them";
+        }
 
         ledger = ledger.Removed(mod, now, failed.Select(f => f.Item.Slot).ToHashSet());
-        return RemoveMessage(off, plan.Leave, failed);
+
+        // The mod keeps its priority while one of its items is still on you, for example one you only dyed since.
+        var stillWorn = failed.Count > 0 || plan.Leave.Any(l => now.Gear[l.Item.Slot].ItemId == l.Item.ItemId);
+        var (lowered, note) = stillWorn ? (true, null) : await LowerAsync(mod, ct).ConfigureAwait(false);
+        return RemoveMessage(off, plan.Leave, failed, dyeError, lowered, note);
     });
 
     /// <summary>Puts the whole look from before the last wear back, unless the look was changed elsewhere since.</summary>
@@ -136,8 +166,29 @@ public sealed class WearService
         if (!r.Ok)
             return new WearReport(false, "Could not restore", r.Error ?? "Failed.");
         ledger = ledger.Undone();
-        return new WearReport(true, "Look restored", "Your previous Glamourer look is back.");
+        var (lowered, note) = ledger.ItemsOf(undo.Mod).Count > 0 ? (true, null) : await LowerAsync(undo.Mod, ct).ConfigureAwait(false);
+        return new WearReport(lowered, "Look restored", "Your previous Glamourer look is back." + (note is null ? "" : " " + note));
     });
+
+    /// <summary>Puts the priority back that wearing this mod raised, once. The note is null when there is nothing to say.</summary>
+    private async Task<(bool Ok, string? Note)> LowerAsync(ModId mod, CancellationToken ct)
+    {
+        if (priority is null || !raises.TryGetValue(mod, out var raise))
+            return (true, null);
+        try
+        {
+            var r = await priority.LowerAsync(raise, ct).ConfigureAwait(false);
+            if (r.Errors.Count > 0)
+                return (false, $"The mod's priority could not be put back to {raise.From}: {r.Errors[0]}");
+            raises = raises.Remove(mod);
+            return (true, r.Restored > 0 ? $"The mod's priority is back to {raise.From}."
+                : r.Skipped.Count > 0 ? "The mod's priority was left alone because you changed it since." : null);
+        }
+        catch (Exception e)
+        {
+            return (false, $"The mod's priority could not be put back to {raise.From}: {e.Message}");
+        }
+    }
 
     private async Task<WearReport> Locked(Func<Task<WearReport>> work)
     {
@@ -171,16 +222,22 @@ public sealed class WearService
 
     private async Task<(WornLook? Look, string? Error)> ReadAsync(CancellationToken ct)
     {
+        var (_, look, error) = await ReadJsonAsync(ct).ConfigureAwait(false);
+        return (look, error);
+    }
+
+    private async Task<(string? Json, WornLook? Look, string? Error)> ReadJsonAsync(CancellationToken ct)
+    {
         var (r, json) = await glamourer.GetPlayerStateJsonAsync(ct).ConfigureAwait(false);
         if (!r.Ok || json is null)
-            return (null, r.Error ?? "unknown error.");
+            return (null, null, r.Error ?? "unknown error.");
         try
         {
-            return (WornLook.Parse(json), null);
+            return (json, WornLook.Parse(json), null);
         }
         catch (Exception e)
         {
-            return (null, e.Message);
+            return (null, null, e.Message);
         }
     }
 
@@ -213,7 +270,8 @@ public sealed class WearService
             : new WearReport(false, "Partly worn", $"Put on: {Names(on)}. Not put on: {Names(failed)}. {undo}");
     }
 
-    private static WearReport RemoveMessage(List<WearItem> off, IReadOnlyList<SlotLeft> left, List<(WearItem Item, string Why)> failed)
+    private static WearReport RemoveMessage(List<WearItem> off, IReadOnlyList<SlotLeft> left, List<(WearItem Item, string Why)> failed,
+        string? dyeError, bool lowered, string? priorityNote)
     {
         var parts = new List<string>();
         if (off.Count > 0)
@@ -222,7 +280,11 @@ public sealed class WearService
             parts.Add($"Left alone: {Names(left.Select(l => (l.Item, l.Reason)))}.");
         if (failed.Count > 0)
             parts.Add($"Not taken off: {Names(failed)}.");
-        return new WearReport(left.Count == 0 && failed.Count == 0, off.Count > 0 ? "Items removed" : "Not changed", string.Join(" ", parts));
+        if (dyeError is not null)
+            parts.Add($"Your advanced dyes could not be put back: {dyeError}.");
+        if (priorityNote is not null)
+            parts.Add(priorityNote);
+        return new WearReport(left.Count == 0 && failed.Count == 0 && dyeError is null && lowered, off.Count > 0 ? "Items removed" : "Not changed", string.Join(" ", parts));
     }
 
     private static string Names(IEnumerable<WearItem> items) => string.Join(", ", items.Select(i => $"{i.Name} ({WearPlanner.Label(i.Slot)})"));

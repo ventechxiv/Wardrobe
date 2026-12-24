@@ -118,7 +118,7 @@ public sealed class SmartPriorityUi
         enablePlanning = service.PlanAsync(mod);
     }
 
-    private void Dress(ModId mod)
+    private void Dress(ModId mod, PriorityRaise? raise = null)
     {
         var items = wearItems;
         wearFor = null;
@@ -130,7 +130,7 @@ public sealed class SmartPriorityUi
             return;
         }
 
-        Run(() => wear.WearAsync(mod, items));
+        Run(() => wear.WearAsync(mod, items, raise: raise));
     }
 
     /// <summary>Runs one wear action in the background and shows its one message.</summary>
@@ -179,7 +179,7 @@ public sealed class SmartPriorityUi
             else if (a.Result.Applied && wearFor is { } w && a.Result.Plan?.Mod == w)
             {
                 Notify("Mod enabled", a.Result.Summary, NoticeKind.Success);
-                Dress(w);
+                Dress(w, a.Result.Raise);
             }
             else
                 Notify(a.Result.Applied ? "Mod enabled" : "Not changed", a.Result.Summary,
@@ -485,9 +485,9 @@ public sealed class SmartPriorityUi
             if (WearButton("Remove all", busy || on.Count == 0, on.Count == 0
                     ? "Nothing to remove: Wardrobe has not put any of this mod's items on you since the plugin started or since you last wore an outfit.\n"
                       + "It can only take off what it put on with Wear this or Wear all, because only then does it know what was there before."
-                    : "Takes off only what Wardrobe put on for this mod, each slot back to the item and dyes from before:\n"
+                    : "Takes off only what Wardrobe put on for this mod, each slot back to the item, dyes and advanced dyes from before:\n"
                       + string.Join("\n", on.Select(i => $"  {WearPlanner.Label(i.Slot)}: {i.Name}"))
-                      + "\n\nSlots you changed since are left alone. The mod stays on."))
+                      + "\n\nSlots you changed since are left alone. The mod stays on, and its priority goes back if wearing it raised it."))
                 Run(() => wear.RemoveAsync(row.Id));
             first = false;
         }
@@ -498,7 +498,7 @@ public sealed class SmartPriorityUi
             if (!first)
                 Flow($"Undo wear ({undo})");
             if (WearButton(label, busy, "Puts your whole Glamourer look from before the last mod you wore back, unless you changed other parts of it since. "
-                    + "The mod stays on; undo its priority in the Priority tab (turn on advanced tabs with the gear)."))
+                    + "The mod stays on, and its priority goes back if wearing it raised it."))
                 Run(() => wear.UndoAsync());
         }
     }

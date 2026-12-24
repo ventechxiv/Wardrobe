@@ -47,6 +47,14 @@ public static class LookFilter
         return root.ToJsonString();
     }
 
+    /// <summary>The state with everything switched off except the given advanced dye rows, so applying it changes nothing else.</summary>
+    public static string AdvancedDyesOnly(string stateJson, IEnumerable<KeyValuePair<string, string>> rows)
+    {
+        var root = JsonNode.Parse(Filter(stateJson, LookParts.AdvancedDyes)!)!.AsObject();
+        root["Materials"] = new JsonObject(rows.Select(r => KeyValuePair.Create(r.Key, JsonNode.Parse(r.Value))));
+        return root.ToJsonString();
+    }
+
     /// <summary>
     /// Glamourer customization values (and advanced customization parameters) per appearance part, for recapturing one part of a saved look.
     /// Names follow Glamourer's CustomizeIndex / CustomizeParameterFlag; a name a state does not have is simply skipped.

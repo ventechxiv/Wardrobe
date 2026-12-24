@@ -1,5 +1,21 @@
 # Progress
 
+## 2026-12-23 — Remove all keeps advanced dyes; the priority goes back (branch `feature/wear-all`, unreleased)
+
+Both came out of the in-game check below.
+
+### Done
+- Remove all puts advanced dyes back. `WornLook` remembers each slot's `Materials` rows, and after the items are back `WearService` applies
+  a look with every other part switched off (`LookFilter.AdvancedDyesOnly`). Undo wear already restored them with the whole look.
+- A priority raised for wearing goes back after Remove all or Undo wear (`PriorityRaise`, `SmartPriorityService.LowerAsync`). Several
+  raises go back to the first priority. The mod stays on. It is left alone when the user changed it since, and kept while one of the
+  mod's items is still worn. Wearing an outfit, switching character or reloading Wardrobe forgets it; the history can still undo it.
+- Tests 564 → 575: 570 passed, 5 skipped, 0 failed. Debug build 0 warnings.
+
+### Not verified yet (needs the game)
+- [ ] Remove all brings back the advanced dyes of a slot that had them (yellow palette icon in Glamourer's Actors tab).
+- [ ] After wearing a mod that had to be raised, Remove all and Undo wear put its old priority back in Penumbra.
+
 ## 2026-12-23 — "Wear all" and "Remove all" (branch `feature/wear-all`, unreleased)
 
 ### Done
@@ -23,11 +39,11 @@
   the mod stays on.
 - [x] Dyes: a dyed body slot kept its dye through Wear all and got it back with Remove all.
 - [x] Advanced dyes: wearing an item over a slot that has one can drop that slot's advanced dyes. Undo wear brings them back, Remove all
-  does not (seen on legs; slots that were "Nothing" kept theirs). This matches the known limitation in STATUS.md.
+  does not (seen on legs; slots that were "Nothing" kept theirs). Fixed afterwards, see the entry above.
 - [x] Undo wear after Wear this then Wear all restores the first look; after a change to another slot it leaves the look alone and says so.
 - [x] The buttons wrap: a long "Undo wear (item name)" moves to its own row in the normal details panel.
 
-Notes: Wear all raises the mod's priority through Smart Priority like Wear this does, and neither Remove all nor Undo wear lowers it again.
+Notes: Wear all raises the mod's priority through Smart Priority like Wear this does, and neither Remove all nor Undo wear lowered it again (fixed afterwards).
 In the test this put a mod above an add-on meant to sit over it. The result message is cut off until the notification is expanded.
 
 ### Not verified yet (needs the game)

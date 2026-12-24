@@ -11,7 +11,19 @@ public sealed record PlanResult(PriorityPlan? Plan, string? Error);
 /// <summary>What was checked after applying. Only paths actually resolved by the engine count.</summary>
 public sealed record Verification(bool SettingsConfirmed, int PathsChecked, int PathsWon, IReadOnlyList<string> Problems);
 
-public sealed record ActivationResult(bool Applied, PriorityPlan? Plan, string Summary, Verification? Verification, long? TransactionId);
+public sealed record ActivationResult(bool Applied, PriorityPlan? Plan, string Summary, Verification? Verification, long? TransactionId,
+    PriorityRaise? Raise = null);
+
+/// <summary>A priority Wardrobe raised so a mod wins, kept so it can be put back later without switching the mod off.</summary>
+public sealed record PriorityRaise(ModId Mod, string ModName, CollectionInfo Collection, int From, int To, bool WasEnabled, bool WasInherited,
+    IReadOnlyList<long> Transactions)
+{
+    /// <summary>Joins a later raise of the same mod on to this one, unless the priority was changed in between.</summary>
+    public PriorityRaise Then(PriorityRaise later)
+        => later.Mod == Mod && later.Collection.Id == Collection.Id && later.From == To
+            ? this with { To = later.To, Transactions = [.. Transactions, .. later.Transactions] }
+            : later;
+}
 
 public sealed record UndoResult(int Restored, IReadOnlyList<string> Skipped, IReadOnlyList<string> Errors)
 {
@@ -248,7 +260,9 @@ public sealed class SmartPriorityService
 
             await library.RefreshAsync(ct).ConfigureAwait(false);
             Changed?.Invoke();
-            return new(true, plan, Summary(plan, raise, newPriority, verification), verification, txId);
+            return new(true, plan, Summary(plan, raise, newPriority, verification), verification, txId,
+                raise ? new PriorityRaise(plan.Mod, plan.ModName, new CollectionInfo(plan.Collection, plan.CollectionName), plan.CurrentPriority, newPriority,
+                    plan.CurrentlyEnabled, plan.CurrentlyInherited, txId is { } id ? [id] : []) : null);
         }
         finally
         {
@@ -357,6 +371,44 @@ public sealed class SmartPriorityService
             }
 
             return new(restored, skipped, errors);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Puts a raised priority back and leaves the mod on. Skipped when the priority is no longer the one Wardrobe set. A mod that was on
+    /// through inheritance goes back to inheriting.
+    /// </summary>
+    public async Task<UndoResult> LowerAsync(PriorityRaise raise, CancellationToken ct = default)
+    {
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var now = await engine.Settings.GetAsync(raise.Collection.Id, raise.Mod, false, ct).ConfigureAwait(false);
+            if (!now.IsSuccess)
+                return new(0, [], [now.Message ?? now.Status.ToString()]);
+            var (enabled, priority) = (now.Value?.Enabled ?? false, now.Value?.Priority ?? 0);
+            if (priority == raise.From)
+                return new(0, [], []);
+            if (priority != raise.To)
+                return new(0, [$"{raise.ModName} (now priority {priority})"], []);
+
+            var change = new PriorityChange(raise.Mod, raise.ModName, raise.From, priority, enabled, enabled, raise.WasInherited && raise.WasEnabled && enabled, true);
+            var r = await RestoreAsync(raise.Collection.Id, change, ct).ConfigureAwait(false);
+            if (!r.IsSuccess)
+                return new(0, [], [r.Message ?? r.Status.ToString()]);
+
+            // Undoing a history entry would also switch the mod off again if it was off, so that entry stays open.
+            if (raise.WasEnabled)
+                foreach (var id in raise.Transactions)
+                    await store.MarkUndoneAsync(id, DateTimeOffset.Now, ct).ConfigureAwait(false);
+            await Record(TransactionKind.Restore, raise.Collection, $"Put the priority of '{raise.ModName}' back to {raise.From} after taking it off.",
+                [new PriorityChange(raise.Mod, raise.ModName, priority, raise.From, enabled, enabled, false, true)], ct).ConfigureAwait(false);
+            await AfterChangeAsync(ct).ConfigureAwait(false);
+            return new(1, [], []);
         }
         finally
         {
