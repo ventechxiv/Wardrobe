@@ -1,11 +1,11 @@
 # Status
 
-Current version: **1.1.0.0** (released 2026-12-22; `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and `repo.json`).
+Current version: **1.2.0.0** (released 2026-12-23; `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and `repo.json`).
 1.1.0.0 added startup isolation, backup pruning, split service registrations, doc fixes,
 CI and release workflows (monorepo root `.github/workflows/wardrobe-*.yml`), "Experimental" marks in the UI and a simpler main window
 (four tabs, View/More menus, one menu per card).
 
-Unreleased on `feature/wear-all`: "Wear all" and "Remove all" in a mod's details. A character as a minion was researched and is not
+1.2.0.0 added "Wear all" and "Remove all" in a mod's details, and an Undo wear that keeps later changes. A character as a minion was researched and is not
 recommended (`COMPANION_RESEARCH.md`).
 
 This page lists only what is still open. History: `PROGRESS.md` (from 2026-12-05) and `PROGRESS_ARCHIVE.md` (older). Tick an item in
@@ -27,7 +27,7 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
 - [ ] Find what switched Nebula Eyes off (no saved outfit's plan does).
 - [ ] An enabled idle mod appears under "Animations & poses" in Save Outfit and is switched on when the outfit is worn.
 - [ ] Wearing a look with only some parts ticked changes only those parts; advanced dyes come back when worn.
-- [ ] Wear all, Remove all and Undo wear (unreleased) at UI scale 150%, and greyed out while busy.
+- [ ] Wear all, Remove all and Undo wear at UI scale 150%, and greyed out while busy.
 - [ ] Whether Glamourer applies a design's linked mods by itself on `ApplyDesign` (would show as temporary settings).
 
 ### Conflicts
@@ -105,7 +105,7 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
 - Database backups: only the newest 3 schema-upgrade backups are kept.
 
 ## Not run yet
-- [ ] The monorepo workflow `.github/workflows/wardrobe-release.yml` has not run on GitHub (Actions can't run locally; 1.1.0.0 was
+- [ ] The monorepo workflow `.github/workflows/wardrobe-release.yml` has not run on GitHub (Actions can't run locally; 1.1.0.0 and 1.2.0.0 were
   published by running its publish script by hand). The workflow needs the `WARDROBE_RELEASE_TOKEN` secret first. Its publish step
   (`.github/scripts/wardrobe-publish.ps1`) passes 42 local checks (including test repo mode) against throwaway repos with a stand-in for `gh`
   (`Test-WardrobePublish.ps1`) under both PowerShell 7.5.4 and Windows PowerShell 5.1; actionlint 1.7.12 finds nothing in either

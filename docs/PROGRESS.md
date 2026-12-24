@@ -1,6 +1,6 @@
 # Progress
 
-## 2026-12-23 — Remove all keeps advanced dyes; the priority goes back (branch `feature/wear-all`, unreleased)
+## 2026-12-23 — Remove all keeps advanced dyes; the priority goes back (1.2.0.0)
 
 Both came out of the in-game check below.
 
@@ -20,7 +20,7 @@ Both came out of the in-game check below.
 
 Covered by tests only, not in game: a priority changed by the user since, one item still worn, several raises, inherited settings.
 
-## 2026-12-23 — "Wear all" and "Remove all" (branch `feature/wear-all`, unreleased)
+## 2026-12-23 — "Wear all" and "Remove all" (1.2.0.0)
 
 ### Done
 - Checked first: `origin/main` has 1.0.0.9 ("Always on") and the 2026-12 maintenance work, and the public repo has nothing the monorepo lacks.

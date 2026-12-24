@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0.0 — 2026-12-23
 - New "Wear all" button in a mod's details, for mods that change gear in two or more slots: turns the mod on once and puts on one item per slot, keeping each slot's dyes. Hover it to see what goes on. If a slot fails, the rest still goes on and one message says which.
 - New "Remove all" button: takes off only what Wardrobe put on for that mod, each slot back to the item, dyes and advanced dyes from before. Slots you changed since stay as they are, and the mod stays on.
 - If putting a mod on raised its priority, "Remove all" and "Undo wear" now put the priority back too, unless you changed it yourself since.
