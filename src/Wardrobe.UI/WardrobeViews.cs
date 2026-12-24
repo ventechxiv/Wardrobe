@@ -2,6 +2,7 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Components;
+using Dalamud.Interface.Utility;
 using Dalamud.Utility;
 using Wardrobe.Contracts.Engine;
 using Wardrobe.Core.Classification;
@@ -149,7 +150,12 @@ public sealed class ModInspector(IModEngine engine, ModThumbnails thumbnails, Ca
     private ModId? loadedFor;
     private Task<EngineResult<ModMetadata>>? metadata;
     private int pictureIndex;
+    private float wearControlsHeight;
 
+    /// <summary>
+    /// The selected mod: name and on/off switch always visible, everything else in tabs so each fits without scrolling in a normal window.
+    /// The chosen tab stays open when another mod is selected.
+    /// </summary>
     /// <returns>False when the user closed the inspector.</returns>
     public bool Draw(ModRow row, bool canToggle, Action<ModId, bool> toggle, Vector2 size)
     {
@@ -172,15 +178,46 @@ public sealed class ModInspector(IModEngine engine, ModThumbnails thumbnails, Ca
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Close");
 
-        var width = ImGui.GetContentRegionAvail().X;
-        DrawPictures(row, width);
-
         var meta = metadata is { IsCompletedSuccessfully: true } t && t.Result.IsSuccess ? t.Result.Value : null;
+        DrawHeader(row, meta, canToggle, toggle);
+
+        if (ImGui.BeginTabBar("##inspectorTabs"))
+        {
+            DrawTab("Wear###wear", () => DrawWearTab(row));
+            DrawTab(options.TabLabel(row.Id), () => options.Draw(row));
+            DrawTab("Details###details", () => DrawDetailsTab(row, meta));
+            ImGui.EndTabBar();
+        }
+
+        ImGui.EndChild();
+        return open;
+    }
+
+    /// <summary>One tab with its own scroll area, so the header and the tabs stay in place when a long tab does scroll.</summary>
+    private static void DrawTab(string label, Action content)
+    {
+        if (!ImGui.BeginTabItem(label))
+            return;
+        if (ImGui.BeginChild("##content", ImGui.GetContentRegionAvail(), false))
+            content();
+        ImGui.EndChild();
+        ImGui.EndTabItem();
+    }
+
+    private void DrawHeader(ModRow row, ModMetadata? meta, bool canToggle, Action<ModId, bool> toggle)
+    {
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
         ImGui.PushTextWrapPos(0);
         ImGui.TextUnformatted(row.Name);
-        ImGui.PopTextWrapPos();
         if (meta is not null && (meta.Author is not null || meta.Version is not null))
-            ImGui.TextColored(Dim, $"by {meta.Author ?? "?"}{(meta.Version is { Length: > 0 } v ? $" · v{v}" : "")}");
+        {
+            ImGui.PushStyleColor(ImGuiCol.Text, Dim);
+            ImGui.TextUnformatted($"by {meta.Author ?? "?"}{(meta.Version is { Length: > 0 } v ? $" · v{v}" : "")}");
+            ImGui.PopStyleColor();
+        }
+
+        ImGui.PopTextWrapPos();
 
         var enabled = row.Enabled;
         if (!canToggle)
@@ -191,13 +228,29 @@ public sealed class ModInspector(IModEngine engine, ModThumbnails thumbnails, Ca
             ImGui.EndDisabled();
         ImGui.SameLine();
         Favourites.DrawStar(categories, corrections, row.Id);
-        SameLineIfFits("Edit categories & tags");
+    }
+
+    /// <summary>The picture takes the height the wear buttons leave free (their height is measured on the frame before).</summary>
+    private void DrawWearTab(ModRow row)
+    {
+        var avail = ImGui.GetContentRegionAvail();
+        var free = avail.Y - wearControlsHeight - ImGui.GetStyle().ItemSpacing.Y;
+        var tallest = Math.Min(avail.X * 0.75f, 260f * ImGuiHelpers.GlobalScale);
+        DrawPictures(row, avail.X, Math.Clamp(free, Math.Min(80f * ImGuiHelpers.GlobalScale, tallest), tallest));
+
+        var top = ImGui.GetCursorPosY();
+        priority.DrawWearSection(row);
+        wearControlsHeight = ImGui.GetCursorPosY() - top;
+    }
+
+    private void DrawDetailsTab(ModRow row, ModMetadata? meta)
+    {
+        var affected = categories.AffectedFor(row.Id);
         if (ImGui.SmallButton("Edit categories & tags"))
             correctionWindow.Open(row.Id, row.Name);
         SameLineIfFits($"Open in {penumbra.Navigation.EngineName}");
         penumbra.Button(row.Id, row.Name, small: true, id: "inspector");
-        penumbra.DrawLastProblem();
-        if (categories.AffectedFor(row.Id).Any(a => Contracts.Equipment.ModelKey.Parse(a.Via) is not null))
+        if (affected.Any(a => Contracts.Equipment.ModelKey.Parse(a.Via) is not null))
         {
             SameLineIfFits("Change item...");
             if (ImGui.SmallButton("Change item..."))
@@ -205,6 +258,7 @@ public sealed class ModInspector(IModEngine engine, ModThumbnails thumbnails, Ca
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip("Show this mod on another item in the same slot: preview, apply to your collection, or save as a new mod.");
         }
+
         if (meta?.Website is { Length: > 0 } site && Uri.TryCreate(site, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
         {
             SameLineIfFits("Open website");
@@ -213,6 +267,8 @@ public sealed class ModInspector(IModEngine engine, ModThumbnails thumbnails, Ca
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip(uri.ToString());
         }
+
+        penumbra.DrawLastProblem();
 
         ImGui.Separator();
         var cats = categories.MostSpecificPrimary(row.Id);
@@ -223,24 +279,23 @@ public sealed class ModInspector(IModEngine engine, ModThumbnails thumbnails, Ca
             ImGui.TextUnformatted("Tags:");
             foreach (var tag in tags)
             {
-                ImGui.SameLine();
+                SameLineIfFits(tag.Tag);
                 ImGui.TextColored(tag.Stage == EffectiveClassification.UserStage ? User : Dim, tag.Tag);
             }
         }
 
-        DrawAffected(row.Id, width);
-        priority.DrawInspectorSection(row, options.Draw);
+        ImGui.Separator();
+        priority.DrawPrioritySection(row);
 
-        if (meta?.Description is { Length: > 0 } description)
+        // Long parts fold away. The IDs are the same for every mod, so what you open stays open.
+        if (affected.Count > 0 && ImGui.CollapsingHeader($"Changes in game ({affected.Count})###affected"))
+            DrawAffected(affected);
+        if (meta?.Description is { Length: > 0 } description && ImGui.CollapsingHeader("Description###description"))
         {
-            ImGui.Separator();
             ImGui.PushTextWrapPos(0);
             ImGui.TextUnformatted(description.Length > 4000 ? description[..4000] + "…" : description);
             ImGui.PopTextWrapPos();
         }
-
-        ImGui.EndChild();
-        return open;
     }
 
     /// <summary>Continues the row only when a small button with this label still fits; otherwise starts a new line.</summary>
@@ -253,10 +308,11 @@ public sealed class ModInspector(IModEngine engine, ModThumbnails thumbnails, Ca
             ImGui.SameLine();
     }
 
-    private void DrawPictures(ModRow row, float width)
+    private void DrawPictures(ModRow row, float width, float height)
     {
         var pictures = thumbnails.ImagesFor(row.Id);
-        var box = new Vector2(width, Math.Min(width * 0.75f, 260f));
+        // The row for switching pictures is part of the height.
+        var box = new Vector2(width, pictures.Count > 1 ? height - ImGui.GetFrameHeightWithSpacing() : height);
         var start = ImGui.GetCursorScreenPos();
         if (pictures.Count > 0)
         {
@@ -266,14 +322,11 @@ public sealed class ModInspector(IModEngine engine, ModThumbnails thumbnails, Ca
             ImGui.Dummy(box);
             if (pictures.Count > 1)
             {
-                for (var i = 0; i < pictures.Count; i++)
-                {
-                    if (i > 0)
-                        ImGui.SameLine();
-                    if (ImGui.RadioButton($"##pic{i}", pictureIndex == i))
-                        pictureIndex = i;
-                }
-
+                if (ImGui.ArrowButton("##previousPicture", ImGuiDir.Left))
+                    pictureIndex = (pictureIndex + pictures.Count - 1) % pictures.Count;
+                ImGui.SameLine();
+                if (ImGui.ArrowButton("##nextPicture", ImGuiDir.Right))
+                    pictureIndex = (pictureIndex + 1) % pictures.Count;
                 ImGui.SameLine();
                 ImGui.TextColored(Dim, $"{pictureIndex + 1} / {pictures.Count}");
             }
@@ -283,7 +336,9 @@ public sealed class ModInspector(IModEngine engine, ModThumbnails thumbnails, Ca
             var s = Math.Min(96f, icon.Width);
             ImGui.SetCursorScreenPos(start + new Vector2((width - s) / 2, 4));
             ImGui.Image(icon.Handle, new Vector2(s));
+            ImGui.PushTextWrapPos(0);
             ImGui.TextColored(Dim, "No picture in this mod; showing the game icon of what it changes.");
+            ImGui.PopTextWrapPos();
         }
         else
         {
@@ -291,13 +346,8 @@ public sealed class ModInspector(IModEngine engine, ModThumbnails thumbnails, Ca
         }
     }
 
-    private void DrawAffected(ModId mod, float width)
+    private void DrawAffected(IReadOnlyList<Contracts.Library.AffectedItem> affected)
     {
-        var affected = categories.AffectedFor(mod);
-        if (affected.Count == 0)
-            return;
-        ImGui.Separator();
-        ImGui.TextUnformatted($"Changes in game ({affected.Count})");
         const float icon = 24f;
         foreach (var item in affected.Take(40))
         {

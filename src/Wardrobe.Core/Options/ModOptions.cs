@@ -22,7 +22,7 @@ public sealed record ModOptionsView(
     bool Temporary,
     bool AlwaysOn)
 {
-    /// <summary>More groups than this make the section collapsible, with a filter box.</summary>
+    /// <summary>More groups than this get a filter box.</summary>
     public const int ManyGroups = 5;
 
     public bool IsLong => Groups.Count > ManyGroups;

@@ -1,5 +1,17 @@
 # Progress
 
+## 2026-12-24 — Mod details in tabs
+
+### Done
+- `ModInspector` draws a fixed header (close, name, author, Enabled, star) and three tabs, each with its own scroll area: Wear, Options,
+  Details. The picture takes the height the wear buttons leave free. Changes in game and Description fold away in Details.
+  `SmartPriorityUi.DrawInspectorSection` is split into `DrawWearSection` and `DrawPrioritySection`. No change to what any button does.
+- Applied from the user's patch on top of the options work: the Options tab holds the option controls, undo and filter from the entry below (it
+  replaces their place under the wear buttons, and its fold-away header). UI only, so no new tests: still 614 (609 passed, 5 skipped).
+
+### Not verified yet (needs the game)
+- [ ] The tabs fit and behave as listed in STATUS.md under "Mod details".
+
 ## 2026-12-24 — Change a mod's options in its details (unreleased)
 
 ### Done

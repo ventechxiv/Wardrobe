@@ -11,7 +11,7 @@ using Wardrobe.Core.Profiles;
 namespace Wardrobe.UI;
 
 /// <summary>
-/// The Options section of the mod details and its question popup. Only draws: what a choice does is decided and applied by
+/// The Options tab of the mod details and its question popup. Only draws: what a choice does is decided and applied by
 /// <see cref="ModOptionsService"/>.
 /// </summary>
 public sealed class ModOptionsUi(ModOptionsService service, SmartPriorityUi priority, OutfitService outfits, ProfileService profiles, PenumbraLinks penumbra, IUserNotifier notifier)
@@ -28,27 +28,25 @@ public sealed class ModOptionsUi(ModOptionsService service, SmartPriorityUi prio
     private OptionReport? notified;
     private (ModOptionsView? View, IReadOnlyList<Outfit>? Outfits, long? Profile, string? Line) outfitLine;
 
+    /// <summary>The tab's title with the number of option groups. The part after ### keeps the tab the same for every mod.</summary>
+    public string TabLabel(ModId mod) => service.View(mod) is { Groups.Count: > 0 and var n } ? $"Options ({n})###options" : "Options###options";
+
+    /// <summary>The contents of the Options tab.</summary>
     public void Draw(ModRow row)
     {
-        if (service.View(row.Id) is not { Groups.Count: > 0 } view)
-            return;
-
         ImGui.PushID("modoptions");
-        ImGui.Separator();
-        if (filterFor != row.Id)
-        {
-            filterFor = row.Id;
-            filter = string.Empty;
-        }
-
-        var open = true;
-        if (view.IsLong)
-            open = ImGui.CollapsingHeader($"Options ({view.Groups.Count})###options", ImGuiTreeNodeFlags.DefaultOpen);
+        if (service.View(row.Id) is not { } view)
+            Wrapped(Dim, service.ViewProblem ?? "Loading…");
+        else if (view.Groups.Count == 0)
+            Wrapped(Dim, "This mod has no options to choose.");
         else
-            ImGui.TextUnformatted("Options");
-
-        if (open)
         {
+            if (filterFor != row.Id)
+            {
+                filterFor = row.Id;
+                filter = string.Empty;
+            }
+
             if (view.IsLong)
             {
                 ImGui.SetNextItemWidth(-1);
@@ -59,9 +57,12 @@ public sealed class ModOptionsUi(ModOptionsService service, SmartPriorityUi prio
             DrawNotes(row, view);
         }
 
+        ImGui.Separator();
         DrawUndo(row);
         if (service.LastReport is { } r && r.Mod == row.Id)
             Wrapped(r.Ok ? Good : Warn, r.Text);
+        penumbra.Button(row.Id, row.Name, small: true, id: "inspectorOptions");
+        penumbra.DrawLastProblem();
         ImGui.PopID();
     }
 

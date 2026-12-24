@@ -31,13 +31,17 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
 - [ ] Whether Glamourer applies a design's linked mods by itself on `ApplyDesign` (would show as temporary settings).
 
 ### Mod options (unreleased)
-- [ ] The Options section shows the same choices as Penumbra, also for a never configured mod, and follows changes made in Penumbra.
+- [ ] The Options tab shows the same choices as Penumbra, also for a never configured mod, and follows changes made in Penumbra.
 - [ ] A dropdown and a checkbox change the look at once (with redraw on); clearing every checkbox works.
 - [ ] A mod that is off stays off; the choice is there when it is turned on.
 - [ ] A new conflict asks; "Switch and make it win", "Just switch" and "Cancel" do what they say.
 - [ ] "Undo option change" puts the option and priority back; inherited settings go back to inheriting and the parent is unchanged.
 - [ ] Temporary settings of another plugin show the warning and lock the options.
 - [ ] Long names, many groups and the filter in a narrow panel and at UI scale 150%.
+
+### Mod details
+- [ ] The Wear, Options and Details tabs: the Wear tab fits without scrolling, the tab stays the same when another mod is selected,
+  and everything fits in a small window and at UI scale 150%.
 
 ### Conflicts
 - [ ] "Ask Penumbra who shows" answers for a tie; "Make … win" and "Disable…" work and the list updates.

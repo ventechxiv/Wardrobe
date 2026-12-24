@@ -32,6 +32,7 @@ public sealed class ModOptionsService : IDisposable
     private bool loading;
     private int busy;
     private volatile ModOptionsView? view;
+    private volatile string? viewProblem;
     private volatile OptionPreview? pending;
     private volatile OptionChange? last;
     private volatile OptionReport? report;
@@ -56,6 +57,9 @@ public sealed class ModOptionsService : IDisposable
 
     public OptionReport? LastReport => report;
 
+    /// <summary>Why <see cref="View"/> has nothing to show; null while loading.</summary>
+    public string? ViewProblem => viewProblem;
+
     // ───────────── showing ─────────────
 
     /// <summary>
@@ -71,6 +75,7 @@ public sealed class ModOptionsService : IDisposable
                 shown = mod;
                 stale = true;
                 report = null;
+                viewProblem = null;
                 definitions.TryRemove(mod, out _); // option edits of a mod that is off raise no event
             }
 
@@ -89,11 +94,12 @@ public sealed class ModOptionsService : IDisposable
     {
         try
         {
-            view = await ReadAsync(mod, fresh: false, CancellationToken.None).ConfigureAwait(false) is { View: { } v } ? v : null;
+            var state = await ReadAsync(mod, fresh: false, CancellationToken.None).ConfigureAwait(false);
+            (view, viewProblem) = (state.View, state.Error);
         }
-        catch (Exception)
+        catch (Exception e)
         {
-            view = null; // the section stays hidden; the next change or selection tries again
+            (view, viewProblem) = (null, e.Message); // the next change or selection tries again
         }
         finally
         {

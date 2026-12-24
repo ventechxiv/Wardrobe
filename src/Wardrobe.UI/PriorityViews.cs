@@ -350,13 +350,12 @@ public sealed class SmartPriorityUi
 
     // ───────────── inspector ─────────────
 
-    /// <param name="belowWear">Drawn under the "Wear this" controls.</param>
-    public void DrawInspectorSection(ModRow row, Action<ModRow> belowWear)
+    /// <summary>"Wear" tab: put the mod's items on and take them off again.</summary>
+    public void DrawWearSection(ModRow row) => DrawWear(row);
+
+    /// <summary>"Details" tab: priority, conflicts, Always on and protection.</summary>
+    public void DrawPrioritySection(ModRow row)
     {
-        ImGui.Separator();
-        DrawWear(row);
-        belowWear(row);
-        ImGui.Separator();
         ImGui.TextUnformatted($"Priority {row.Priority}{(row.Inherited ? " (inherited)" : "")}{(row.HasSettings ? "" : " (not configured)")}");
         ImGui.SameLine();
         if (ImGui.SmallButton("Check conflicts"))
