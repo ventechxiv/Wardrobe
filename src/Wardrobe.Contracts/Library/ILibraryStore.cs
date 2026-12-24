@@ -77,6 +77,9 @@ public interface ILibraryStore
     /// <summary>Stored affected items for active mods.</summary>
     Task<IReadOnlyDictionary<ModId, IReadOnlyList<AffectedItem>>> GetAffectedItemsAsync(CancellationToken ct = default);
 
+    /// <summary>Ring models (one per hand) active mods have files for. Affected items keep a ring once, whichever hand was found first.</summary>
+    Task<IReadOnlyDictionary<ModId, IReadOnlyList<Equipment.ModelKey>>> GetRingModelsAsync(CancellationToken ct = default);
+
     /// <summary>Stored derived tags for active mods.</summary>
     Task<IReadOnlyDictionary<ModId, IReadOnlyList<DerivedTag>>> GetTagsAsync(CancellationToken ct = default);
 }

@@ -1,5 +1,29 @@
 # Progress
 
+## 2026-12-23 — "Wear all" and "Remove all" (branch `feature/wear-all`, unreleased)
+
+### Done
+- Checked first: `origin/main` has 1.0.0.9 ("Always on") and the 2026-12 maintenance work, and the public repo has nothing the monorepo lacks.
+- `WearPlanner` (Core, pure): a mod's items per slot, and one per slot for Wear all (the picked item, then the same model set, then the most
+  similar name, then the set covering most slots). `WearLedger` (Core, pure): what each mod's items replaced, per slot and in order, and
+  what may be restored. `WearService` (Core) runs both through `IGlamourerBridge`. The UI only draws and calls it.
+- Rings: the second hand was lost before the UI. The analysis and the `mod_affected_items` key keep an item once. The hands now come from
+  the stored files (`ILibraryStore.GetRingModelsAsync`, no schema change). On a copy of the user's library 10 of 22 ring models have both hands.
+- Undo wear: one saved look per run of wears of the same mod. Dropped after Remove all, after an outfit replaces the look
+  (`OutfitService.LookReplaced`), for another character, and when anything outside the worn slots changed since.
+- Remove all: a slot counts as changed when its item or dyes differ from what Wardrobe left there. A mod worn over another one goes back to what
+  was there before both once the lower one is removed.
+- The details buttons are now also disabled while "Enable without changing priority" is still running.
+- Character as a minion: research only, `COMPANION_RESEARCH.md`. Recommendation: don't build it.
+- Debug build 0 warnings. Tests 545 → 564: 559 passed, 5 skipped, 0 failed. The buttons themselves have no automated tests.
+
+### Not verified yet (needs the game)
+- [ ] Wear all puts on one item per slot, as its tooltip lists; both rings go on for a two-hand ring mod.
+- [ ] Remove all gives each slot its old item back, also a slot that was empty; a slot changed since stays; the mod stays on.
+- [ ] Dyes: kept by Wear this and Wear all, restored by Remove all; what happens to advanced dyes in those slots.
+- [ ] Undo wear after Wear this then Wear all restores the first look; after a change elsewhere it leaves the look alone and says so.
+- [ ] The buttons wrap in a narrow details panel and at UI scale 150%, and are greyed out while busy.
+
 ## 2026-12-22 — First CI runs on GitHub (tests only, no plugin change)
 
 ### Done

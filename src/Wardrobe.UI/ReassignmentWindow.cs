@@ -364,7 +364,7 @@ public sealed class ReassignmentWindow : Window
             return;
         }
 
-        priority.Wear(id, new SmartPriorityUi.WearItem(slot, target.ItemId, target.Name));
+        priority.Wear(id, new Contracts.Outfits.WearItem(slot, target.ItemId, target.Name));
         (result, resultIsError) = ($"{message} Turning it on with Smart Priority and putting {target.Name} on; confirm if Wardrobe asks. "
                                    + "Others see it once your sync plugin uploads the new files.", false);
     }

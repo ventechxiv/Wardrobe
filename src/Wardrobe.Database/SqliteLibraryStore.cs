@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Wardrobe.Contracts.Engine;
 using Wardrobe.Contracts.GameData;
+using Wardrobe.Contracts.Equipment;
 using Wardrobe.Contracts.Library;
 
 namespace Wardrobe.Database;
@@ -474,6 +475,30 @@ public sealed class SqliteLibraryStore(WardrobeDatabase db) : ILibraryStore
             }
 
             return map.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<AffectedItem>)kv.Value);
+        }, ct);
+
+    public Task<IReadOnlyDictionary<ModId, IReadOnlyList<ModelKey>>> GetRingModelsAsync(CancellationToken ct = default)
+        => Task.Run<IReadOnlyDictionary<ModId, IReadOnlyList<ModelKey>>>(() =>
+        {
+            using var c = db.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = """
+                SELECT DISTINCT m.mod_dir, r.primary_id, r.slot
+                FROM game_resources r JOIN mod_files f ON f.game_path = r.path JOIN mods m ON m.id = f.mod_id
+                WHERE r.slot IN ('rir', 'ril') AND r.domain = 'Accessory' AND r.primary_id IS NOT NULL AND m.removed_at IS NULL
+                ORDER BY m.mod_dir, r.primary_id, r.slot;
+                """;
+            using var r = cmd.ExecuteReader();
+            var map = new Dictionary<ModId, List<ModelKey>>();
+            while (r.Read())
+            {
+                var id = new ModId(r.GetString(0));
+                if (!map.TryGetValue(id, out var list))
+                    map[id] = list = new List<ModelKey>();
+                list.Add(new ModelKey('a', r.GetInt32(1), r.GetString(2)));
+            }
+
+            return map.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<ModelKey>)kv.Value);
         }, ct);
 
     public Task<IReadOnlyDictionary<ModId, IReadOnlyList<DerivedTag>>> GetTagsAsync(CancellationToken ct = default)

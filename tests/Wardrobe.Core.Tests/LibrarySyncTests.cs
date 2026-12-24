@@ -52,6 +52,9 @@ internal sealed class RecordingStore : ILibraryStore
     {
         lock (this) return Task.FromResult<IReadOnlyDictionary<ModId, IReadOnlyList<AffectedItem>>>(SavedAnalyses.GroupBy(a => a.Mod).ToDictionary(g => g.Key, g => g.Last().AffectedItems ?? []));
     }
+    public readonly Dictionary<ModId, IReadOnlyList<Contracts.Equipment.ModelKey>> Rings = new();
+    public Task<IReadOnlyDictionary<ModId, IReadOnlyList<Contracts.Equipment.ModelKey>>> GetRingModelsAsync(CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyDictionary<ModId, IReadOnlyList<Contracts.Equipment.ModelKey>>>(Rings);
     public Task<IReadOnlyDictionary<ModId, IReadOnlyList<DerivedTag>>> GetTagsAsync(CancellationToken ct = default)
     {
         lock (this) return Task.FromResult<IReadOnlyDictionary<ModId, IReadOnlyList<DerivedTag>>>(SavedAnalyses.GroupBy(a => a.Mod).ToDictionary(g => g.Key, g => g.Last().Tags ?? []));

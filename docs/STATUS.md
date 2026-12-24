@@ -5,6 +5,9 @@ Current version: **1.1.0.0** (released 2026-12-22; `src/Wardrobe.Plugin/Wardrobe
 CI and release workflows (monorepo root `.github/workflows/wardrobe-*.yml`), "Experimental" marks in the UI and a simpler main window
 (four tabs, View/More menus, one menu per card).
 
+Unreleased on `feature/wear-all`: "Wear all" and "Remove all" in a mod's details. A character as a minion was researched and is not
+recommended (`COMPANION_RESEARCH.md`).
+
 This page lists only what is still open. History: `PROGRESS.md` (from 2026-12-05) and `PROGRESS_ARCHIVE.md` (older). Tick an item in
 the PROGRESS entry it came from once it is confirmed in game, then remove it here. Features marked "Experimental" in the UI
 are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there once its checks below pass.
@@ -24,7 +27,12 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
 - [ ] Find what switched Nebula Eyes off (no saved outfit's plan does).
 - [ ] An enabled idle mod appears under "Animations & poses" in Save Outfit and is switched on when the outfit is worn.
 - [ ] Wearing a look with only some parts ticked changes only those parts; advanced dyes come back when worn.
-- [ ] "Wear this" puts the item on (are dyes kept?) and Undo wear restores the look.
+- [ ] "Wear this" puts the item on and Undo wear restores the look.
+- [ ] Wear all (unreleased): one item per slot goes on, the tooltip lists the same items, both rings go on for a two-hand ring mod.
+- [ ] Remove all (unreleased): each slot gets its old item back, also a slot that was empty; a slot changed since stays; the mod stays on.
+- [ ] Dyes (unreleased): kept by Wear this and Wear all, restored by Remove all. What happens to advanced dyes in those slots?
+- [ ] Undo wear (unreleased): after Wear this then Wear all it restores the first look; after other changes it leaves the look alone and says so.
+- [ ] Wear all, Remove all and Undo wear wrap in a narrow details panel and at UI scale 150%.
 - [ ] Whether Glamourer applies a design's linked mods by itself on `ApplyDesign` (would show as temporary settings).
 
 ### Conflicts
@@ -90,6 +98,8 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
 - Smart Priority never treats a tie as winning (Penumbra's tie order isn't part of its API); metadata manipulations are counted by
   type only; essential dependencies are protected only when you mark them (no automatic detection).
 - Smart Priority works on your character's effective collection; character profiles don't change which collection it uses.
+- Remove all and Undo wear only know what Wardrobe put on since it started; wearing an outfit or switching character clears that. Remove all
+  restores items and normal dyes, not advanced dyes, and restored slots stay fixed in Glamourer until you revert them there.
 - Change item: same slot only, same-length name edits in models and materials; race/body compatibility of the target isn't
   computed.
 - Job automation reacts to job changes and login only, and doesn't wear an outfit that needs your attention (missing mods,

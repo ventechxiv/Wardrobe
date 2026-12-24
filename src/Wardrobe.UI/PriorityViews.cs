@@ -7,6 +7,7 @@ using Wardrobe.Core.Profiles;
 using Wardrobe.Contracts.Priority;
 using Wardrobe.Core.Imports;
 using Wardrobe.Core.Library;
+using Wardrobe.Core.Outfits;
 using Wardrobe.Core.Priority;
 
 namespace Wardrobe.UI;
@@ -28,20 +29,17 @@ public sealed class SmartPriorityUi
     private readonly SmartPriorityService service;
     private readonly ModLibraryService library;
     private readonly IUserNotifier notifier;
-    private readonly IGlamourerBridge glamourer;
+    private readonly WearService wear;
     private readonly ProfileService profiles;
     private readonly CategoryIndex categories;
 
-    /// <summary>A gear item that one item of a mod replaces, which "Wear this" can put on through Glamourer.</summary>
-    public sealed record WearItem(GearSlot Slot, uint ItemId, string Name);
-
     private ModId? wearFor;
-    private WearItem? wearItem;
-    private string? wearUndoState;
-    private string? wearUndoLabel;
+    private IReadOnlyList<WearItem> wearItems = [];
     private Task? dressing;
+    private Task? enabling;
     private ModId? wearPickFor;
     private int wearPick;
+    private (ModId? Mod, object? Affected, object? Rings, IReadOnlyList<WearItem> Items) wearList = (null, null, null, []);
 
     private Task<PlanResult>? enablePlanning;
     private int lastPopupFrame = -1;
@@ -60,14 +58,14 @@ public sealed class SmartPriorityUi
 
     private readonly PenumbraLinks? penumbra;
 
-    public SmartPriorityUi(SmartPriorityService service, ModLibraryService library, IUserNotifier notifier, IGlamourerBridge glamourer,
+    public SmartPriorityUi(SmartPriorityService service, ModLibraryService library, IUserNotifier notifier, WearService wear,
         ProfileService profiles, CategoryIndex categories, PenumbraLinks? penumbra = null)
     {
         this.penumbra = penumbra;
         this.service = service;
         this.library = library;
         this.notifier = notifier;
-        this.glamourer = glamourer;
+        this.wear = wear;
         this.profiles = profiles;
         this.categories = categories;
         service.Changed += () =>
@@ -79,7 +77,7 @@ public sealed class SmartPriorityUi
     }
 
     public bool IsBusy => enablePlanning is { IsCompleted: false } || applying is { IsCompleted: false } || running is { IsCompleted: false }
-                          || dressing is { IsCompleted: false };
+                          || dressing is { IsCompleted: false } || enabling is { IsCompleted: false };
 
     /// <summary>The user switched a mod on or off. Turning on goes through Smart Priority when it is enabled.</summary>
     public void Toggle(ModId mod, bool enabled, Action<string?> reportError)
@@ -108,78 +106,47 @@ public sealed class SmartPriorityUi
     }
 
     /// <summary>
-    /// "Wear this": turn the mod on through Smart Priority (same checks and confirmation as a toggle), then, when an item is
-    /// given and Glamourer is available, put that item on your character. Your Glamourer look is saved first for "Undo wear".
+    /// "Wear this" and "Wear all": turn the mod on through Smart Priority (same checks and confirmation as a toggle), then put the given
+    /// items on your character through Glamourer. Your Glamourer look is saved first for "Undo wear".
     /// </summary>
-    public void Wear(ModId mod, WearItem? item)
+    public void Wear(ModId mod, params IReadOnlyList<WearItem> items)
     {
         if (IsBusy)
             return;
         wearFor = mod;
-        wearItem = item;
+        wearItems = items;
         enablePlanning = service.PlanAsync(mod);
     }
 
-    private void Dress()
+    private void Dress(ModId mod)
     {
-        var item = wearItem;
+        var items = wearItems;
         wearFor = null;
-        wearItem = null;
-        if (item is null)
+        wearItems = [];
+        if (items.Count == 0)
         {
             Notify("Mod is on", "Wardrobe does not know which gear item this mod replaces, so your outfit was not changed. Put the item on in Glamourer.",
                 NoticeKind.Info);
             return;
         }
 
-        dressing = Task.Run(async () =>
-        {
-            if (!glamourer.IsAvailable)
-                await glamourer.RefreshAsync().ConfigureAwait(false);
-            if (!glamourer.IsAvailable)
-            {
-                Notify("Glamourer not available", $"The mod is on, but Wardrobe could not put on {item.Name}: {glamourer.Status}", NoticeKind.Warning);
-                return;
-            }
-
-            var (saved, state) = await glamourer.GetPlayerStateAsync().ConfigureAwait(false);
-            if (!saved.Ok)
-            {
-                Notify("Not changed", $"Glamourer could not save your current look, so {item.Name} was not put on: {saved.Error}", NoticeKind.Warning);
-                return;
-            }
-
-            var r = await glamourer.SetItemAsync(item.Slot, item.ItemId).ConfigureAwait(false);
-            if (r.Ok)
-            {
-                wearUndoState = state;
-                wearUndoLabel = item.Name;
-                Notify("Wearing", $"{item.Name} is now on your character (Glamourer). Undo wear restores your previous look.", NoticeKind.Success);
-            }
-            else
-            {
-                Notify("Not changed", r.Error ?? "Glamourer refused the item.", NoticeKind.Warning);
-            }
-        });
+        Run(() => wear.WearAsync(mod, items));
     }
 
-    private void UndoWear()
-    {
-        if (wearUndoState is not { } state || IsBusy)
-            return;
-        dressing = Task.Run(async () =>
+    /// <summary>Runs one wear action in the background and shows its one message.</summary>
+    private void Run(Func<Task<WearReport>> action)
+        => dressing = Task.Run(async () =>
         {
-            var r = await glamourer.ApplyPlayerStateAsync(state).ConfigureAwait(false);
-            if (r.Ok)
+            try
             {
-                wearUndoState = null;
-                wearUndoLabel = null;
+                var r = await action().ConfigureAwait(false);
+                Notify(r.Title, r.Text, r.Ok ? NoticeKind.Success : NoticeKind.Warning);
             }
-
-            Notify(r.Ok ? "Look restored" : "Could not restore", r.Ok ? "Your previous Glamourer look is back." : r.Error ?? "Failed.",
-                r.Ok ? NoticeKind.Success : NoticeKind.Warning);
+            catch (Exception e)
+            {
+                Notify("Not changed", e.Message, NoticeKind.Error);
+            }
         });
-    }
 
     /// <summary>Call once per frame from the main window (outside any child) so popups share one ID scope.</summary>
     public void DrawPopups()
@@ -197,7 +164,7 @@ public sealed class SmartPriorityUi
                 Notify("Could not enable", p.Exception?.GetBaseException().Message ?? p.Result.Error ?? "Unknown error.", NoticeKind.Error);
             else if (wearFor == p.Result.Plan.Mod && p.Result.Plan is { CurrentlyEnabled: true, ChangesPriority: false } already
                      && already.Outcome is not (PlanOutcome.Blocked or PlanOutcome.CannotWin))
-                Dress(); // already on and already winning: only the glamour changes
+                Dress(already.Mod); // already on and already winning: only the glamour changes
             else if (NeedsConfirmation(p.Result.Plan))
                 confirm = p.Result.Plan;
             else
@@ -212,7 +179,7 @@ public sealed class SmartPriorityUi
             else if (a.Result.Applied && wearFor is { } w && a.Result.Plan?.Mod == w)
             {
                 Notify("Mod enabled", a.Result.Summary, NoticeKind.Success);
-                Dress();
+                Dress(w);
             }
             else
                 Notify(a.Result.Applied ? "Mod enabled" : "Not changed", a.Result.Summary,
@@ -303,7 +270,7 @@ public sealed class SmartPriorityUi
         {
             confirm = null;
             wearFor = null;
-            wearItem = null;
+            wearItems = [];
             ImGui.CloseCurrentPopup();
         }
 
@@ -315,13 +282,13 @@ public sealed class SmartPriorityUi
         confirm = null;
         ImGui.CloseCurrentPopup();
         var dress = wearFor == mod;
-        _ = library.SetEnabledAsync(mod, true).ContinueWith(t =>
+        enabling = library.SetEnabledAsync(mod, true).ContinueWith(t =>
         {
             var ok = t.IsCompletedSuccessfully && t.Result.IsSuccess;
             Notify("Mod enabled", ok ? "Enabled without changing priorities. Conflicting mods with a higher priority still win." : "Could not enable the mod.",
                 ok ? NoticeKind.Info : NoticeKind.Error);
             if (ok && dress)
-                Dress();
+                Dress(mod);
         }, TaskScheduler.Default);
     }
 
@@ -453,13 +420,14 @@ public sealed class SmartPriorityUi
 
     /// <summary>Gear items this mod replaces that Glamourer can put on, from the affected-items analysis.</summary>
     private IReadOnlyList<WearItem> WearItems(ModId mod)
-        => categories.AffectedFor(mod)
-            .Where(i => i.Kind == GameEntityKind.Item)
-            .Select(i => GearSlots.FromCode(i.Via.Split(' ').LastOrDefault()) is { } slot ? new WearItem(slot, i.Id, i.Name) : null)
-            .OfType<WearItem>()
-            .DistinctBy(i => i.ItemId)
-            .OrderBy(i => i.Slot).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+    {
+        // Both lists are replaced as a whole when the library is analysed again, so comparing references is enough.
+        var affected = categories.AffectedFor(mod);
+        var rings = categories.RingModelsFor(mod);
+        if (wearList.Mod != mod || !ReferenceEquals(wearList.Affected, affected) || !ReferenceEquals(wearList.Rings, rings))
+            wearList = (mod, affected, rings, WearPlanner.Items(affected, rings));
+        return wearList.Items;
+    }
 
     private void DrawWear(ModRow row)
     {
@@ -478,23 +446,18 @@ public sealed class SmartPriorityUi
         }
 
         var busy = IsBusy; // read once: clicking starts work and flips it mid-frame
-        if (busy)
-            ImGui.BeginDisabled();
-        if (ImGui.Button("Wear this"))
-            Wear(row.Id, items.Count > 0 ? items[Math.Clamp(wearPick, 0, items.Count - 1)] : null);
-        if (busy)
-            ImGui.EndDisabled();
-        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip(items.Count == 0
+        var picked = items.Count > 0 ? items[Math.Clamp(wearPick, 0, items.Count - 1)] : null;
+        if (WearButton("Wear this", busy, items.Count == 0
                 ? "Turns the mod on and makes it win its conflicts (Smart Priority). Wardrobe does not know a gear item for it, so your outfit is not changed."
                 : "Turns the mod on (Smart Priority), then puts the chosen item on your character with Glamourer, keeping that slot's dyes. "
-                  + "Your previous look is saved for Undo wear.");
+                  + "Your previous look is saved for Undo wear."))
+            Wear(row.Id, picked is null ? [] : [picked]);
 
         if (items.Count > 1)
         {
             ImGui.SameLine();
             ImGui.SetNextItemWidth(Math.Max(120, ImGui.GetContentRegionAvail().X));
-            var labels = items.Select(i => $"{i.Name} ({i.Slot})").ToArray();
+            var labels = items.Select(i => $"{i.Name} ({WearPlanner.Label(i.Slot)})").ToArray();
             ImGui.Combo("##wearitem", ref wearPick, labels, labels.Length);
         }
         else if (items.Count == 1)
@@ -503,13 +466,69 @@ public sealed class SmartPriorityUi
             ImGui.TextColored(Dim, items[0].Name);
         }
 
-        if (wearUndoState is not null)
+        var first = true;
+        if (WearPlanner.CanWearAll(items))
         {
-            if (ImGui.SmallButton($"Undo wear ({wearUndoLabel})"))
-                UndoWear();
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Puts your Glamourer look from before \"Wear this\" back. The mod stays on; undo its priority in the Priority tab (turn on advanced tabs with the gear).");
+            var all = WearPlanner.PickAll(items, picked);
+            if (WearButton("Wear all", busy, "Turns the mod on (Smart Priority), then puts these on with Glamourer, keeping each slot's dyes:\n"
+                    + string.Join("\n", all.Select(i => $"  {WearPlanner.Label(i.Slot)}: {i.Name}"))
+                    + "\n\nThe item chosen above is used for its slot. Undo wear puts your previous look back."))
+                Wear(row.Id, all);
+            first = false;
         }
+
+        var on = wear.ItemsOn(row.Id);
+        if (items.Count > 0 || on.Count > 0)
+        {
+            if (!first)
+                Flow("Remove all");
+            if (WearButton("Remove all", busy || on.Count == 0, on.Count == 0
+                    ? "Nothing to remove: Wardrobe has not put any of this mod's items on you since the plugin started or since you last wore an outfit.\n"
+                      + "It can only take off what it put on with Wear this or Wear all, because only then does it know what was there before."
+                    : "Takes off only what Wardrobe put on for this mod, each slot back to the item and dyes from before:\n"
+                      + string.Join("\n", on.Select(i => $"  {WearPlanner.Label(i.Slot)}: {i.Name}"))
+                      + "\n\nSlots you changed since are left alone. The mod stays on."))
+                Run(() => wear.RemoveAsync(row.Id));
+            first = false;
+        }
+
+        if (wear.UndoLabel is { } undo)
+        {
+            var label = $"Undo wear ({undo})###undowear";
+            if (!first)
+                Flow($"Undo wear ({undo})");
+            if (WearButton(label, busy, "Puts your whole Glamourer look from before the last mod you wore back, unless you changed other parts of it since. "
+                    + "The mod stays on; undo its priority in the Priority tab (turn on advanced tabs with the gear)."))
+                Run(() => wear.UndoAsync());
+        }
+    }
+
+    private static bool WearButton(string label, bool disabled, string tooltip)
+    {
+        if (disabled)
+            ImGui.BeginDisabled();
+        var clicked = ImGui.Button(label);
+        if (disabled)
+            ImGui.EndDisabled();
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        {
+            ImGui.BeginTooltip();
+            ImGui.PushTextWrapPos(ImGui.GetFontSize() * 30);
+            ImGui.TextUnformatted(tooltip);
+            ImGui.PopTextWrapPos();
+            ImGui.EndTooltip();
+        }
+
+        return clicked;
+    }
+
+    /// <summary>Puts the next button beside the last one if it fits in the panel, otherwise on a new line.</summary>
+    private static void Flow(string nextLabel)
+    {
+        var style = ImGui.GetStyle();
+        var right = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
+        if (ImGui.GetItemRectMax().X + style.ItemSpacing.X + ImGui.CalcTextSize(nextLabel).X + style.FramePadding.X * 2 <= right)
+            ImGui.SameLine();
     }
 
     private static async Task<UndoResult> Wrap(Task t)

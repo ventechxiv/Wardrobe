@@ -179,19 +179,25 @@ public sealed class GlamourerBridge : IGlamourerBridge, IDisposable
     }
 
     /// <summary>
-    /// <c>SetItem(objectIndex 0, slot, itemId, stains, key 0, Once)</c> (Glamourer.Api 2.8.2). An empty stain list is passed:
-    /// how Glamourer treats it (keep or clear dyes) is to be confirmed in game.
+    /// Reads the slot's current dyes and passes them along: <c>SetItem</c> always sets dyes, so an empty list would clear them.
     /// </summary>
     public async Task<BridgeResult> SetItemAsync(GearSlot slot, ulong itemId, CancellationToken ct = default)
     {
         if (!IsAvailable)
             await RefreshAsync(ct).ConfigureAwait(false);
-        if (!Has(SetItem.Label))
-            return BridgeResult.Fail("This Glamourer version cannot set single items.");
 
         // Keep the slot's current dyes (Glamourer's state "Equipment.<Slot>.Stain/Stain2").
         var (_, worn) = await GetWornAsync(ct).ConfigureAwait(false);
-        var stains = worn.FirstOrDefault(w => w.Slot == slot)?.Stains ?? [];
+        return await SetItemAsync(slot, itemId, worn.FirstOrDefault(w => w.Slot == slot)?.Stains ?? [], ct).ConfigureAwait(false);
+    }
+
+    /// <summary><c>SetItem(objectIndex 0, slot, itemId, stains, key 0, Once)</c> (Glamourer.Api 2.8.2).</summary>
+    public async Task<BridgeResult> SetItemAsync(GearSlot slot, ulong itemId, IReadOnlyList<byte> stains, CancellationToken ct = default)
+    {
+        if (!IsAvailable)
+            await RefreshAsync(ct).ConfigureAwait(false);
+        if (!Has(SetItem.Label))
+            return BridgeResult.Fail("This Glamourer version cannot set single items.");
         var result = await Call(() => setItem.Invoke(0, (ApiEquipSlot)(byte)slot, itemId, stains.ToList(), 0, ApplyFlag.Once), "put the item on")
             .ConfigureAwait(false);
         log.Information("Glamourer SetItem {Slot} {Item} (dyes {Stains}): {Result}", slot, itemId, string.Join(",", stains), result.Ok ? "ok" : result.Error ?? "failed");

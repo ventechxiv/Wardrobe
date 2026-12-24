@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+- New "Wear all" button in a mod's details, for mods that change gear in two or more slots: turns the mod on once and puts on one item per slot, keeping each slot's dyes. Hover it to see what goes on. If a slot fails, the rest still goes on and one message says which.
+- New "Remove all" button: takes off only what Wardrobe put on for that mod, each slot back to the item and dyes from before. Slots you changed since stay as they are, and the mod stays on.
+- Rings are offered for each hand the mod changes. Before, only one hand could be put on.
+- "Undo wear" goes back to before the first item when you wear several from the same mod. It no longer puts an old look over other changes you made since, over an outfit you wore since, or on another character.
+
 ## 1.1.0.0 — 2026-12-22
 - A simpler window: Wardrobe opens on Outfits, with four tabs (Outfits, Mods, Items and Imports). Conflicts, Priority, Report, Engine and Diagnostics are still there: click the gear beside the tabs and tick "Show advanced tabs".
 - The Outfits toolbar keeps saving, search, favourites and undo. Category, sorting, card size and variants moved into "View"; job automation, importing designs, Studio, outfit families and character profiles into "More".

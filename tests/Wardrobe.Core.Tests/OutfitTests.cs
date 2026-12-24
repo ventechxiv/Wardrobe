@@ -95,6 +95,9 @@ public sealed class OutfitTests
             State = $"LOOK-ITEM-{itemId}";
             return Task.FromResult(BridgeResult.Success);
         }
+
+        public Task<BridgeResult> SetItemAsync(GearSlot slot, ulong itemId, IReadOnlyList<byte> stains, CancellationToken ct = default)
+            => SetItemAsync(slot, itemId, ct);
     }
 
     private static ModAnalysis A(string mod, string category)
@@ -223,6 +226,29 @@ public sealed class OutfitTests
         Assert.Equal(["Short"], rig.Engine.SettingsStore[(rig.Coll, new ModId("Skirt"))].SelectedOptions["Length"]);
         Assert.Equal("LOOK-BEFORE", rig.Glamourer.State);
         Assert.Null(rig.Service.LastApply);
+    }
+
+    [Fact]
+    public async Task Wearing_or_undoing_an_outfit_forgets_items_worn_from_a_mod()
+    {
+        using var rig = await Create();
+        var wear = new WearService(rig.Glamourer, null, rig.Service);
+        var mod = new ModId("Skirt");
+        rig.Glamourer.StateJson = """{"Equipment":{"Body":{"ItemId":5,"Stain":1,"Stain2":0}}}""";
+        async Task Wear()
+        {
+            Assert.True((await wear.WearAsync(mod, [new WearItem(GearSlot.Body, 5, "Coat")], Ct)).Ok);
+            Assert.Single(wear.ItemsOn(mod));
+        }
+
+        await Wear();
+        await rig.Service.ApplyAsync(await rig.Service.PlanAsync(Outfit(Guid.NewGuid()), Ct), new HashSet<ModId>(), Ct);
+        Assert.Empty(wear.ItemsOn(mod));
+        Assert.Null(wear.UndoLabel);
+
+        await Wear();
+        await rig.Service.UndoAsync(Ct);
+        Assert.Empty(wear.ItemsOn(mod));
     }
 
     [Fact]

@@ -312,6 +312,9 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
 
     public IReadOnlyList<Outfit> Outfits => outfits;
     public UndoRecord? LastApply { get; private set; }
+
+    /// <summary>A saved look, a design or the look from before an outfit was put on the character: looks remembered elsewhere are outdated.</summary>
+    public event Action? LookReplaced;
     public bool IsBusy { get; private set; }
     public string? LastError { get; private set; }
 
@@ -742,6 +745,7 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
                 if (filtered is not null)
                 {
                     var r = await glamourer!.ApplyPlayerStateJsonAsync(filtered, ct).ConfigureAwait(false);
+                    LookReplaced?.Invoke();
                     if (!r.Ok)
                         problems.Add(r.Error ?? "Applying the saved look failed.");
                 }
@@ -749,6 +753,7 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
             else if (glamourerState is not null && plan.Outfit.DesignId is { } design)
             {
                 var r = await glamourer!.ApplyDesignToPlayerAsync(design, ct).ConfigureAwait(false);
+                LookReplaced?.Invoke();
                 if (!r.Ok)
                     problems.Add(r.Error ?? "Glamourer design failed.");
             }
@@ -949,6 +954,7 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
             if (undo.GlamourerState is { } state && glamourer is not null)
             {
                 var r = await glamourer.ApplyPlayerStateAsync(state, ct).ConfigureAwait(false);
+                LookReplaced?.Invoke();
                 if (!r.Ok)
                     problems.Add(r.Error ?? "Could not restore the Glamourer look.");
             }

@@ -123,6 +123,9 @@ public sealed record GlamourerDesignMod(ModId Mod, string Name, bool Enabled, in
 /// <summary>An item the local player wears right now according to Glamourer, with its dyes.</summary>
 public sealed record WornItem(GearSlot Slot, ulong ItemId, IReadOnlyList<byte> Stains);
 
+/// <summary>A gear item that one item of a mod replaces, which Wardrobe can put on through Glamourer. <see cref="Model"/> is the model it uses.</summary>
+public sealed record WearItem(GearSlot Slot, uint ItemId, string Name, Equipment.ModelKey? Model = null);
+
 /// <summary>Equipment slots Wardrobe can dress through Glamourer (values follow Glamourer.Api's ApiEquipSlot).</summary>
 public enum GearSlot : byte
 {
@@ -205,6 +208,9 @@ public interface IGlamourerBridge
 
     /// <summary>Puts one game item on the local player's glamour, keeping the dyes that slot has now, without locking it.</summary>
     Task<BridgeResult> SetItemAsync(GearSlot slot, ulong itemId, CancellationToken ct = default);
+
+    /// <summary>Puts one game item with exactly these dyes on the local player's glamour, without locking it.</summary>
+    Task<BridgeResult> SetItemAsync(GearSlot slot, ulong itemId, IReadOnlyList<byte> stains, CancellationToken ct = default);
 }
 
 /// <summary>Crop shapes offered by the screenshot editor.</summary>

@@ -39,6 +39,28 @@ public sealed class AnalysisStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Ring_models_list_every_hand_a_mod_has_files_for()
+    {
+        var (db, store) = Create();
+        using var _ = db;
+        await store.ApplyFullScanAsync([Indexed("both"), Indexed("left"), Indexed("top"), Indexed("gone")], 0, DateTimeOffset.Now, Ct);
+        await store.SaveAnalysesAsync(
+        [
+            Analysis("both", "chara/accessory/a0053/model/c0101a0053_rir.mdl", "chara/accessory/a0053/model/c0101a0053_ril.mdl",
+                "chara/accessory/a0053/material/v0001/mt_c0101a0053_ril_a.mtrl"),
+            Analysis("left", "chara/accessory/a0053/model/c0101a0053_ril.mdl"),
+            Analysis("top", "chara/equipment/e0100/model/c0101e0100_top.mdl"),
+            Analysis("gone", "chara/accessory/a0099/model/c0101a0099_rir.mdl"),
+        ], Ct);
+        await store.ApplyIncrementalAsync([], [new ModId("gone")], 0, DateTimeOffset.Now, Ct);
+
+        var rings = await store.GetRingModelsAsync(Ct);
+        Assert.Equal(["a0053 ril", "a0053 rir"], rings[new ModId("both")].Select(k => k.ToString()));
+        Assert.Equal(["a0053 ril"], rings[new ModId("left")].Select(k => k.ToString()));
+        Assert.Equal(2, rings.Count);
+    }
+
+    [Fact]
     public async Task User_categories_are_added_kept_by_sync_and_deleted_with_their_children_and_assignments()
     {
         var (db, store) = Create();

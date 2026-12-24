@@ -124,6 +124,12 @@ Job automation (2026-12-05):
 - `StateFinalized` (label `Glamourer.StateFinalized`, `StateFinalized.Subscriber(pi, Action<nint, StateFinalizationType>)`, 2.8.2 package): Wardrobe only listens for `ReapplyAutomation` / `RevertAutomation` on the local player's address (`IObjectTable.LocalPlayer.Address`) to say that Glamourer's automation changed the look after Wardrobe's. It never reacts by re-applying.
 - Glamourer's automation sets are **not** available over IPC. Wardrobe reads `pluginConfigs/Glamourer/automation.json` read-only (shared read, cached by write time) to warn about overlapping job sets; it never writes or changes Glamourer's automation. Shape checked on the user's file: `{Version, Data:[{Name, Enabled, Priority, Identifier{Type, PlayerName, HomeWorld}, Designs[{Design, Type, Conditions{JobGroup}}]}]}`; `JobGroup` is a ClassJobCategory row (a design without it counts as row 1, all classes). Rows are mapped to jobs through `ClassJobCategory`'s per-job bool columns (named after the job abbreviations in Lumina).
 
+"Wear all" / "Remove all" (2026-12-23) use the same calls. Read in Glamourer's `ItemsApi` / `ItemManager` (upstream main, behaviour only):
+`SetItem` always sets the dyes to the given list (missing ones become 0), so Wardrobe reads the look first and passes both dyes; the
+item ids `GetState` reports for an empty slot ("Nothing", Smallclothes) and for model-only items are accepted back; both ring slots take ring items; it returns
+Success without checking that the change went through, so Wardrobe reads the look again. A restored slot is a manual Glamourer change, like
+every `SetItem`: it no longer follows the gear you really wear until Glamourer reverts it.
+
 No preview-without-changing-live-state API exists. "Preview" in Wardrobe therefore means
 apply-then-revert, and the UI must say so.
 

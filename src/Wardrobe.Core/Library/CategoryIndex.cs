@@ -1,4 +1,5 @@
 using Wardrobe.Contracts.Engine;
+using Wardrobe.Contracts.Equipment;
 using Wardrobe.Contracts.Library;
 using Wardrobe.Core.Classification;
 
@@ -35,6 +36,10 @@ public sealed class CategoryIndex : IDisposable
 
     public IReadOnlyList<AffectedItem> AffectedFor(ModId mod)
         => current.Affected.TryGetValue(mod, out var a) ? a : [];
+
+    /// <summary>Ring models the mod has files for, one per hand (<see cref="AffectedFor"/> lists a ring under one hand only).</summary>
+    public IReadOnlyList<ModelKey> RingModelsFor(ModId mod)
+        => current.Rings.TryGetValue(mod, out var r) ? r : [];
 
     /// <summary>Every game entity at least one active mod changes, with those mods (reverse of <see cref="AffectedFor"/>).</summary>
     public IReadOnlyList<AffectedEntity> Entities => current.Entities;
@@ -103,20 +108,21 @@ public sealed class CategoryIndex : IDisposable
         var categories = await store.GetCategoriesAsync(ct).ConfigureAwait(false);
         var claims = await store.GetClassificationsAsync(ct).ConfigureAwait(false);
         var affected = await store.GetAffectedItemsAsync(ct).ConfigureAwait(false);
+        var rings = await store.GetRingModelsAsync(ct).ConfigureAwait(false);
         var tags = await store.GetTagsAsync(ct).ConfigureAwait(false);
         var userEdits = await LoadEditsAsync(ct).ConfigureAwait(false);
 
         await Publish(s => Build(
             categories.Count > 0 ? categories : Taxonomy.BuiltIn,
             categories.ToDictionary(c => c.Key, c => c.Name),
-            claims, affected, tags, userEdits), ct).ConfigureAwait(false);
+            claims, affected, rings, tags, userEdits), ct).ConfigureAwait(false);
     }
 
     /// <summary>Reloads only the user's corrections (after an edit) on top of the current analysis.</summary>
     public async Task ReloadEditsAsync(CancellationToken ct = default)
     {
         var userEdits = await LoadEditsAsync(ct).ConfigureAwait(false);
-        await Publish(s => Build(s.Categories, s.Names, s.AutoClaims, s.Affected, s.AutoTags, userEdits), ct).ConfigureAwait(false);
+        await Publish(s => Build(s.Categories, s.Names, s.AutoClaims, s.Affected, s.Rings, s.AutoTags, userEdits), ct).ConfigureAwait(false);
     }
 
     private async Task<IReadOnlyDictionary<ModId, UserModEdits>> LoadEditsAsync(CancellationToken ct)
@@ -142,6 +148,7 @@ public sealed class CategoryIndex : IDisposable
         IReadOnlyDictionary<string, string> names,
         IReadOnlyDictionary<ModId, IReadOnlyList<CategoryClaim>> autoClaims,
         IReadOnlyDictionary<ModId, IReadOnlyList<AffectedItem>> affected,
+        IReadOnlyDictionary<ModId, IReadOnlyList<ModelKey>> rings,
         IReadOnlyDictionary<ModId, IReadOnlyList<DerivedTag>> autoTags,
         IReadOnlyDictionary<ModId, UserModEdits> userEdits)
     {
@@ -171,7 +178,7 @@ public sealed class CategoryIndex : IDisposable
                 counts[k] = counts.GetValueOrDefault(k) + 1;
         }
 
-        return new Snapshot(categories, names, autoClaims, claims, counts, affected, autoTags, tags, userEdits, review,
+        return new Snapshot(categories, names, autoClaims, claims, counts, affected, rings, autoTags, tags, userEdits, review,
             AffectedEntities.Invert(affected));
     }
 
@@ -189,6 +196,7 @@ public sealed class CategoryIndex : IDisposable
         IReadOnlyDictionary<ModId, IReadOnlyList<CategoryClaim>> Claims,
         IReadOnlyDictionary<string, int> Counts,
         IReadOnlyDictionary<ModId, IReadOnlyList<AffectedItem>> Affected,
+        IReadOnlyDictionary<ModId, IReadOnlyList<ModelKey>> Rings,
         IReadOnlyDictionary<ModId, IReadOnlyList<DerivedTag>> AutoTags,
         IReadOnlyDictionary<ModId, IReadOnlyList<DerivedTag>> Tags,
         IReadOnlyDictionary<ModId, UserModEdits> Edits,
@@ -202,6 +210,7 @@ public sealed class CategoryIndex : IDisposable
             new Dictionary<ModId, IReadOnlyList<CategoryClaim>>(),
             new Dictionary<string, int>(),
             new Dictionary<ModId, IReadOnlyList<AffectedItem>>(),
+            new Dictionary<ModId, IReadOnlyList<ModelKey>>(),
             new Dictionary<ModId, IReadOnlyList<DerivedTag>>(),
             new Dictionary<ModId, IReadOnlyList<DerivedTag>>(),
             new Dictionary<ModId, UserModEdits>(),
