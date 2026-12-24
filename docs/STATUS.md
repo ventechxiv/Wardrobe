@@ -27,12 +27,7 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
 - [ ] Find what switched Nebula Eyes off (no saved outfit's plan does).
 - [ ] An enabled idle mod appears under "Animations & poses" in Save Outfit and is switched on when the outfit is worn.
 - [ ] Wearing a look with only some parts ticked changes only those parts; advanced dyes come back when worn.
-- [ ] "Wear this" puts the item on and Undo wear restores the look.
-- [ ] Wear all (unreleased): one item per slot goes on, the tooltip lists the same items, both rings go on for a two-hand ring mod.
-- [ ] Remove all (unreleased): each slot gets its old item back, also a slot that was empty; a slot changed since stays; the mod stays on.
-- [ ] Dyes (unreleased): kept by Wear this and Wear all, restored by Remove all. What happens to advanced dyes in those slots?
-- [ ] Undo wear (unreleased): after Wear this then Wear all it restores the first look; after other changes it leaves the look alone and says so.
-- [ ] Wear all, Remove all and Undo wear wrap in a narrow details panel and at UI scale 150%.
+- [ ] Wear all, Remove all and Undo wear (unreleased) at UI scale 150%, and greyed out while busy.
 - [ ] Whether Glamourer applies a design's linked mods by itself on `ApplyDesign` (would show as temporary settings).
 
 ### Conflicts
@@ -100,6 +95,7 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
 - Smart Priority works on your character's effective collection; character profiles don't change which collection it uses.
 - Remove all and Undo wear only know what Wardrobe put on since it started; wearing an outfit or switching character clears that. Remove all
   restores items and normal dyes, not advanced dyes, and restored slots stay fixed in Glamourer until you revert them there.
+  Undo wear does bring advanced dyes back. Neither one lowers a priority that wearing the mod raised.
 - Change item: same slot only, same-length name edits in models and materials; race/body compatibility of the target isn't
   computed.
 - Job automation reacts to job changes and login only, and doesn't wear an outfit that needs your attention (missing mods,

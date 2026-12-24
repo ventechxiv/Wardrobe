@@ -17,12 +17,21 @@
 - Character as a minion: research only, `COMPANION_RESEARCH.md`. Recommendation: don't build it.
 - Debug build 0 warnings. Tests 545 → 564: 559 passed, 5 skipped, 0 failed. The buttons themselves have no automated tests.
 
+### Checked in game (2026-12-23, dev build of this branch, Glamourer 1.7.1.3; read from Glamourer's Actors tab and the `SetItem` log lines)
+- [x] Wear all puts on one item per slot, as its tooltip lists (body, legs, feet); a two-hand ring mod sets hands, right ring and left ring.
+- [x] Remove all gives each slot its old item back, also slots that were "Nothing"; a slot changed since stays and the message names it;
+  the mod stays on.
+- [x] Dyes: a dyed body slot kept its dye through Wear all and got it back with Remove all.
+- [x] Advanced dyes: wearing an item over a slot that has one can drop that slot's advanced dyes. Undo wear brings them back, Remove all
+  does not (seen on legs; slots that were "Nothing" kept theirs). This matches the known limitation in STATUS.md.
+- [x] Undo wear after Wear this then Wear all restores the first look; after a change to another slot it leaves the look alone and says so.
+- [x] The buttons wrap: a long "Undo wear (item name)" moves to its own row in the normal details panel.
+
+Notes: Wear all raises the mod's priority through Smart Priority like Wear this does, and neither Remove all nor Undo wear lowers it again.
+In the test this put a mod above an add-on meant to sit over it. The result message is cut off until the notification is expanded.
+
 ### Not verified yet (needs the game)
-- [ ] Wear all puts on one item per slot, as its tooltip lists; both rings go on for a two-hand ring mod.
-- [ ] Remove all gives each slot its old item back, also a slot that was empty; a slot changed since stays; the mod stays on.
-- [ ] Dyes: kept by Wear this and Wear all, restored by Remove all; what happens to advanced dyes in those slots.
-- [ ] Undo wear after Wear this then Wear all restores the first look; after a change elsewhere it leaves the look alone and says so.
-- [ ] The buttons wrap in a narrow details panel and at UI scale 150%, and are greyed out while busy.
+- [ ] The buttons at UI scale 150%, and that they are greyed out while busy.
 
 ## 2026-12-22 — First CI runs on GitHub (tests only, no plugin change)
 
