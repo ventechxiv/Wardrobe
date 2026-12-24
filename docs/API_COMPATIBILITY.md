@@ -60,8 +60,28 @@ Verified operations (from `Penumbra.Api/Api/*.cs`):
 
 ### Used by Smart Priority (checked against the Penumbra.Api 5.19.2 XML docs, 2026-12-01)
 `GetAllModSettings(collection, ignoreInheritance, ignoreTemporary: false, key: 0)` · `GetCurrentModSettings` · `TrySetModPriority` · `TrySetMod` · `TryInheritMod(inherit: true)` for undo of an inherited setting · `ResolvePath` (returns `CollectionInactive` for a collection not in use, or the input path when nothing redirects it) · `RedrawObject(0)` · `GetCollection(type)` to warn when the collection is also the Base collection.
-Not documented: whether `TrySetModPriority` on an inherited setting creates a local copy (`TrySetModSetting` is documented to remove inheritance). Wardrobe reads the settings back after applying and reports what it finds.
+`TrySetModPriority` on an inherited setting creates a local copy, like `TrySetModSetting(s)` (upstream source, see "Used by mod options"). Wardrobe reads the settings back after applying and reports what it finds.
 No IPC exists for editing a mod's file mappings or "changed items"; item reassignment cannot be done through settings calls (see `SMART_PRIORITY.md`).
+
+### Used by mod options (2026-12-24)
+Behaviour read in Penumbra's source (`xivdev/Penumbra`, branch `testing`, 2026-12-24; behaviour only, no code copied). No tag for the installed 1.7.2.1
+was found, so this is not proven for that build; Wardrobe reads every change back.
+- `GetAvailableModSettings(dir, name)`: every group in the mod's own order, with its type. Imc and Combining groups are included.
+- `TrySetModSettings(collection, dir, "", group, names)` sets one group; the other groups, the priority and the on/off state stay as they are.
+  - Single: the last name counts. An empty list gives `OptionMissing`: a Single group can't be cleared.
+  - Multi (also Imc, Combining): exactly the named options are on. **An empty list clears every checkbox** and succeeds.
+  - Unknown group or option: `OptionGroupMissing` / `OptionMissing`. Options are found by name, so of two with the same name only the first can be set.
+  - The same value as now: `NothingChanged`, and an inherited setting stays inherited.
+  - Any other value on inherited settings gives the mod its own copy in this collection; a never configured mod gets its defaults, switched off,
+    priority 0. The parent collection is not changed and the mod is never switched on.
+  - `TryInheritMod(inherit: true)` removes the mod's own settings, which also puts a never configured mod back to unconfigured.
+- Temporary settings of another plugin do **not** make it refuse: it changes the permanent settings underneath and returns `Success`, while the
+  temporary ones stay in effect. `GetCurrentModSettings` ignores them; `GetAllModSettings(ignoreTemporary: false)` reports them with a flag, so
+  Wardrobe reads through that one and changes nothing while they are there.
+- `ModSettingChanged` fires for setting changes, and with `Edited` for option edits of enabled mods only; Wardrobe reads the options again when a mod
+  is selected and right before a change.
+- **Imc** groups switch model attributes instead of files, and **Combining** groups keep their files in `Containers` (one per combination).
+  `PenumbraContentsReader` reads neither, so `ActiveResources` is not right for them: shown read-only, like Unknown and groups with duplicate names.
 
 ### Used by item reassignment (2026-12-01)
 `AddTemporaryMod(string tag, Guid collectionId, Dictionary<string, string> paths, string manipString, int priority)` → CollectionMissing,

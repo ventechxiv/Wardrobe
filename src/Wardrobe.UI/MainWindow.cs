@@ -38,6 +38,7 @@ public sealed class MainWindow : Window
     private readonly ImportsTab imports;
     private readonly ModGridView grid;
     private readonly ModInspector inspector;
+    private readonly ModOptionsUi modOptions;
     private bool overlapsEnabledOnly = true;
     private bool gridView = true;
     private ModId? selectedMod;
@@ -65,7 +66,7 @@ public sealed class MainWindow : Window
     public MainWindow(IModEngine engine, ModLibraryService library, EngineModeController modes, LibrarySyncService sync,
         IStorageDiagnostics storage, CategoryIndex categories, GameDataHolder gameData,
         CorrectionWindow correctionWindow, ModCorrections corrections, LibraryReportService report,
-        ImportsTab imports, ModGridView grid, ModInspector inspector, ItemsTab items, SmartPriorityUi priority, OutfitsTab outfits, ConflictsTab conflicts, EquipmentTab equipment,
+        ImportsTab imports, ModGridView grid, ModInspector inspector, ModOptionsUi modOptions, ItemsTab items, SmartPriorityUi priority, OutfitsTab outfits, ConflictsTab conflicts, EquipmentTab equipment,
         LibraryNavigator navigator, PenumbraLinks penumbra, Wardrobe.Core.Outfits.ExternalAppearanceService externalAppearance,
         ISettingsStore settings, WhatsNewWindow whatsNew)
         : base("Wardrobe###WardrobeMain")
@@ -83,6 +84,7 @@ public sealed class MainWindow : Window
         this.imports = imports;
         this.grid = grid;
         this.inspector = inspector;
+        this.modOptions = modOptions;
         this.items = items;
         this.priority = priority;
         this.outfits = outfits;
@@ -132,6 +134,7 @@ public sealed class MainWindow : Window
         }
 
         priority.DrawPopups();
+        modOptions.DrawPopups();
 
         if (!ImGui.BeginTabBar("##wardrobeTabs"))
             return;

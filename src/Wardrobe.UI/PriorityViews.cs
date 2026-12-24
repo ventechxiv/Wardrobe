@@ -7,6 +7,7 @@ using Wardrobe.Core.Profiles;
 using Wardrobe.Contracts.Priority;
 using Wardrobe.Core.Imports;
 using Wardrobe.Core.Library;
+using Wardrobe.Core.Options;
 using Wardrobe.Core.Outfits;
 using Wardrobe.Core.Priority;
 
@@ -57,10 +58,12 @@ public sealed class SmartPriorityUi
     private string? message;
 
     private readonly PenumbraLinks? penumbra;
+    private readonly ModOptionsService? options;
 
     public SmartPriorityUi(SmartPriorityService service, ModLibraryService library, IUserNotifier notifier, WearService wear,
-        ProfileService profiles, CategoryIndex categories, PenumbraLinks? penumbra = null)
+        ProfileService profiles, CategoryIndex categories, PenumbraLinks? penumbra = null, ModOptionsService? options = null)
     {
+        this.options = options;
         this.penumbra = penumbra;
         this.service = service;
         this.library = library;
@@ -77,7 +80,7 @@ public sealed class SmartPriorityUi
     }
 
     public bool IsBusy => enablePlanning is { IsCompleted: false } || applying is { IsCompleted: false } || running is { IsCompleted: false }
-                          || dressing is { IsCompleted: false } || enabling is { IsCompleted: false };
+                          || dressing is { IsCompleted: false } || enabling is { IsCompleted: false } || options?.IsBusy == true;
 
     /// <summary>The user switched a mod on or off. Turning on goes through Smart Priority when it is enabled.</summary>
     public void Toggle(ModId mod, bool enabled, Action<string?> reportError)
@@ -347,10 +350,13 @@ public sealed class SmartPriorityUi
 
     // ───────────── inspector ─────────────
 
-    public void DrawInspectorSection(ModRow row)
+    /// <param name="belowWear">Drawn under the "Wear this" controls.</param>
+    public void DrawInspectorSection(ModRow row, Action<ModRow> belowWear)
     {
         ImGui.Separator();
         DrawWear(row);
+        belowWear(row);
+        ImGui.Separator();
         ImGui.TextUnformatted($"Priority {row.Priority}{(row.Inherited ? " (inherited)" : "")}{(row.HasSettings ? "" : " (not configured)")}");
         ImGui.SameLine();
         if (ImGui.SmallButton("Check conflicts"))
@@ -537,7 +543,7 @@ public sealed class SmartPriorityUi
         return new UndoResult(0, [], []) ;
     }
 
-    private static string Label(ProtectionKind k) => k switch
+    internal static string Label(ProtectionKind k) => k switch
     {
         ProtectionKind.Protected => "Protected",
         ProtectionKind.PriorityLocked => "Priority locked",

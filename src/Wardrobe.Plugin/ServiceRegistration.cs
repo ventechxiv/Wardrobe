@@ -81,7 +81,8 @@ internal static class ServiceRegistration
         => services
             .AddSingleton<IPriorityStore, SqlitePriorityStore>()
             .AddSingleton(sp => new SmartPriorityService(sp.GetRequiredService<IModEngine>(), sp.GetRequiredService<ModLibraryService>(),
-                sp.GetRequiredService<IPriorityStore>(), sp.GetRequiredService<ISettingsStore>()));
+                sp.GetRequiredService<IPriorityStore>(), sp.GetRequiredService<ISettingsStore>()))
+            .AddSingleton<Wardrobe.Core.Options.ModOptionsService>();
 
     public static IServiceCollection AddWardrobeEquipment(this IServiceCollection services)
         => services
@@ -161,6 +162,7 @@ internal static class ServiceRegistration
             .AddSingleton<ConflictsTab>()
             .AddSingleton<EquipmentTab>()
             .AddSingleton<ReassignmentWindow>()
+            .AddSingleton<ModOptionsUi>()
             .AddSingleton<ModInspector>()
             .AddSingleton<ItemsTab>()
             .AddSingleton<SaveOutfitWindow>()

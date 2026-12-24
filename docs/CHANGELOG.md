@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+- Change a mod's options in its details, without opening Penumbra: dropdowns and checkboxes with the names and order the mod's author chose. Mods with many options get a filter box.
+- If a new choice clashes with another mod you have on, Wardrobe asks first: switch and make it win, just switch, or cancel. It also asks before taking files from a protected or Always on mod.
+- "Undo option change" takes your last option change back, and the priority if it was raised for it. Anything you changed since is left alone.
+- Choosing an option never turns a mod on. If the mod is off, the choice is saved for when you turn it on.
+- A few special kinds of option groups are shown but still have to be changed in Penumbra.
+
 ## 1.2.0.0 — 2026-12-23
 - New "Wear all" button in a mod's details, for mods that change gear in two or more slots: turns the mod on once and puts on one item per slot, keeping each slot's dyes. Hover it to see what goes on. If a slot fails, the rest still goes on and one message says which.
 - New "Remove all" button: takes off only what Wardrobe put on for that mod, each slot back to the item, dyes and advanced dyes from before. Slots you changed since stay as they are, and the mod stays on.

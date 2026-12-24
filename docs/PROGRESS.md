@@ -1,5 +1,21 @@
 # Progress
 
+## 2026-12-24 — Change a mod's options in its details (unreleased)
+
+### Done
+- Core `Options/`: `ModOptions` (what is shown, current choice or defaults), `OptionDecider` (compares the plan for the current options with
+  the plan for the new ones: apply, or ask), `OptionUndoPlanner` (what undo may still put back), all pure; `ModOptionsService` loads in the
+  background, caches per mod, plans, checks again right before applying, applies, reads back and undoes. Undo lives in memory: no database change.
+- `SmartPriorityService.PrepareAsync` reads a plan's inputs once, so options that are not applied yet can be planned. "Switch and make it
+  win" goes through `ActivateAsync`, so protections, history and checks are the usual ones.
+- Imc and Combining checked: Penumbra lists them like checkboxes, but `ActiveResources` can't follow them. Read-only, with Open in Penumbra.
+- Penumbra does not refuse a change under another plugin's temporary settings, so Wardrobe looks for them itself and changes nothing then.
+- If a mod that is on can't be read for conflicts, Wardrobe asks instead of claiming there are none.
+- Tests 575 → 614: 609 passed, 5 skipped, 0 failed. Debug build 0 warnings. The section and the popup have no automated tests.
+
+### Not verified yet (needs the game)
+- [ ] Everything listed in STATUS.md under "Mod options".
+
 ## 2026-12-23 — Remove all keeps advanced dyes; the priority goes back (1.2.0.0)
 
 Both came out of the in-game check below.

@@ -141,14 +141,13 @@ public sealed class ModGridView(ModThumbnails thumbnails, CategoryIndex categori
 
 /// <summary>Details of the selected mod: its pictures, text, categories, tags and what it changes in game.</summary>
 public sealed class ModInspector(IModEngine engine, ModThumbnails thumbnails, CategoryIndex categories, ModCorrections corrections, CorrectionWindow correctionWindow, SmartPriorityUi priority, ReassignmentWindow reassign,
-    PenumbraLinks penumbra)
+    PenumbraLinks penumbra, ModOptionsUi options)
 {
     private static readonly Vector4 Dim = new(0.6f, 0.6f, 0.6f, 1f);
     private static readonly Vector4 User = new(0.55f, 0.75f, 1f, 1f);
 
     private ModId? loadedFor;
     private Task<EngineResult<ModMetadata>>? metadata;
-    private Task<EngineResult<IReadOnlyList<ModOptionGroup>>>? options;
     private int pictureIndex;
 
     /// <returns>False when the user closed the inspector.</returns>
@@ -159,7 +158,6 @@ public sealed class ModInspector(IModEngine engine, ModThumbnails thumbnails, Ca
             loadedFor = row.Id;
             pictureIndex = 0;
             metadata = engine.Mods.GetMetadataAsync(row.Id);
-            options = engine.Capabilities.Supports(EngineCapability.ReadModOptions) ? engine.Mods.GetOptionGroupsAsync(row.Id) : null;
         }
 
         var open = true;
@@ -231,15 +229,7 @@ public sealed class ModInspector(IModEngine engine, ModThumbnails thumbnails, Ca
         }
 
         DrawAffected(row.Id, width);
-        priority.DrawInspectorSection(row);
-
-        if (options is { IsCompletedSuccessfully: true } o && o.Result.IsSuccess && o.Result.Value!.Count > 0)
-        {
-            ImGui.Separator();
-            ImGui.TextUnformatted("Options");
-            foreach (var g in o.Result.Value!)
-                ImGui.TextColored(Dim, $"  {g.Name}: {string.Join(", ", g.Options.Take(8))}{(g.Options.Count > 8 ? $" … +{g.Options.Count - 8}" : "")}");
-        }
+        priority.DrawInspectorSection(row, options.Draw);
 
         if (meta?.Description is { Length: > 0 } description)
         {

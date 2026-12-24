@@ -30,6 +30,15 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
 - [ ] Wear all, Remove all and Undo wear at UI scale 150%, and greyed out while busy.
 - [ ] Whether Glamourer applies a design's linked mods by itself on `ApplyDesign` (would show as temporary settings).
 
+### Mod options (unreleased)
+- [ ] The Options section shows the same choices as Penumbra, also for a never configured mod, and follows changes made in Penumbra.
+- [ ] A dropdown and a checkbox change the look at once (with redraw on); clearing every checkbox works.
+- [ ] A mod that is off stays off; the choice is there when it is turned on.
+- [ ] A new conflict asks; "Switch and make it win", "Just switch" and "Cancel" do what they say.
+- [ ] "Undo option change" puts the option and priority back; inherited settings go back to inheriting and the parent is unchanged.
+- [ ] Temporary settings of another plugin show the warning and lock the options.
+- [ ] Long names, many groups and the filter in a narrow panel and at UI scale 150%.
+
 ### Conflicts
 - [ ] "Ask Penumbra who shows" answers for a tie; "Make … win" and "Disable…" work and the list updates.
 
@@ -96,6 +105,7 @@ are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there 
 - Remove all and Undo wear only know what Wardrobe put on since it started; wearing an outfit or switching character clears that. Remove all
   restores items, dyes and advanced dyes, and restored slots stay fixed in Glamourer until you revert them there. A raised priority is
   forgotten the same way; undo it in the Priority tab then.
+- Mod options: Imc, Combining and unknown groups, and groups with two choices of the same name, are read-only. Undo covers the last change of this session only.
 - Change item: same slot only, same-length name edits in models and materials; race/body compatibility of the target isn't
   computed.
 - Job automation reacts to job changes and login only, and doesn't wear an outfit that needs your attention (missing mods,

@@ -87,6 +87,17 @@ public sealed class SmartPriorityService
 
     public async Task<PlanResult> PlanAsync(ModId mod, bool allowProtectedOverride = false, CancellationToken ct = default, IReadOnlySet<ModId>? ignore = null)
     {
+        var (request, error) = await PrepareAsync(mod, allowProtectedOverride, ct, ignore).ConfigureAwait(false);
+        return request is null ? new(null, error) : new(SmartPriorityPlanner.Plan(request), null);
+    }
+
+    /// <summary>
+    /// Everything a plan needs, read once. A caller can plan several variants from it (for example options that are not applied yet).
+    /// Changes nothing.
+    /// </summary>
+    public async Task<(PlanRequest? Request, string? Error)> PrepareAsync(ModId mod, bool allowProtectedOverride = false, CancellationToken ct = default,
+        IReadOnlySet<ModId>? ignore = null)
+    {
         var collection = library.Snapshot.Collection;
         if (collection is null)
         {
@@ -95,11 +106,11 @@ public sealed class SmartPriorityService
         }
 
         if (collection is null)
-            return new(null, "No collection is active for your character (are you logged in?).");
+            return (null, "No collection is active for your character (are you logged in?).");
 
         var all = await engine.Settings.GetAllAsync(collection.Id, ignoreInheritance: false, ct).ConfigureAwait(false);
         if (!all.IsSuccess || all.Value is null)
-            return new(null, $"Could not read the collection's settings: {all.Message ?? all.Status.ToString()}");
+            return (null, $"Could not read the collection's settings: {all.Message ?? all.Status.ToString()}");
 
         var names = library.Snapshot.Mods.ToDictionary(m => m.Id, m => m.Name);
         var name = names.GetValueOrDefault(mod, mod.Directory);
@@ -111,7 +122,7 @@ public sealed class SmartPriorityService
         var fresh = await engine.Mods.GetContentsAsync(mod, ct).ConfigureAwait(false);
         var contents = fresh.IsSuccess && fresh.Value is not null ? fresh.Value : stored.GetValueOrDefault(mod);
         if (contents is null)
-            return new(null, $"Could not read what '{name}' changes: {fresh.Message ?? fresh.Status.ToString()}");
+            return (null, $"Could not read what '{name}' changes: {fresh.Message ?? fresh.Status.ToString()}");
 
         var enabled = all.Value.Where(kv => kv.Value.Enabled && kv.Key != mod)
             .Select(kv => new EnabledMod(kv.Key, names.GetValueOrDefault(kv.Key, kv.Key.Directory), kv.Value, stored.GetValueOrDefault(kv.Key)))
@@ -120,9 +131,8 @@ public sealed class SmartPriorityService
         var protections = (await store.GetProtectionsAsync(ct).ConfigureAwait(false))
             .GroupBy(p => p.Mod).ToDictionary(g => g.Key, g => (IReadOnlyList<ProtectionKind>)g.Select(p => p.Kind).ToList());
 
-        var plan = SmartPriorityPlanner.Plan(new PlanRequest(mod, name, collection, all.Value.GetValueOrDefault(mod), contents, enabled,
-            protections, allowProtectedOverride, await CollectionNotesAsync(collection, ct).ConfigureAwait(false), ignore));
-        return new(plan, null);
+        return (new PlanRequest(mod, name, collection, all.Value.GetValueOrDefault(mod), contents, enabled,
+            protections, allowProtectedOverride, await CollectionNotesAsync(collection, ct).ConfigureAwait(false), ignore), null);
     }
 
     /// <summary>Every conflict between enabled mods in the local player's effective collection (for the dashboard). Changes nothing.</summary>
@@ -380,9 +390,9 @@ public sealed class SmartPriorityService
 
     /// <summary>
     /// Puts a raised priority back and leaves the mod on. Skipped when the priority is no longer the one Wardrobe set. A mod that was on
-    /// through inheritance goes back to inheriting.
+    /// through inheritance goes back to inheriting. With <paramref name="finish"/> off, the caller redraws and refreshes itself.
     /// </summary>
-    public async Task<UndoResult> LowerAsync(PriorityRaise raise, CancellationToken ct = default)
+    public async Task<UndoResult> LowerAsync(PriorityRaise raise, CancellationToken ct = default, bool finish = true)
     {
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -407,7 +417,8 @@ public sealed class SmartPriorityService
                     await store.MarkUndoneAsync(id, DateTimeOffset.Now, ct).ConfigureAwait(false);
             await Record(TransactionKind.Restore, raise.Collection, $"Put the priority of '{raise.ModName}' back to {raise.From} after taking it off.",
                 [new PriorityChange(raise.Mod, raise.ModName, priority, raise.From, enabled, enabled, false, true)], ct).ConfigureAwait(false);
-            await AfterChangeAsync(ct).ConfigureAwait(false);
+            if (finish)
+                await AfterChangeAsync(ct).ConfigureAwait(false);
             return new(1, [], []);
         }
         finally
@@ -590,9 +601,10 @@ public sealed class SmartPriorityService
                 .ConfigureAwait(false);
     }
 
-    private async Task AfterChangeAsync(CancellationToken ct)
+    /// <summary>Redraws your character (when that preference is on), refreshes the library and raises <see cref="Changed"/>.</summary>
+    internal async Task AfterChangeAsync(CancellationToken ct, bool redraw = true)
     {
-        if (Settings.RedrawAfterChange && engine.Capabilities.Supports(EngineCapability.Redraw))
+        if (redraw && Settings.RedrawAfterChange && engine.Capabilities.Supports(EngineCapability.Redraw))
             await engine.Redraw.RedrawAsync(RedrawScope.LocalPlayer, null, ct).ConfigureAwait(false);
         await library.RefreshAsync(ct).ConfigureAwait(false);
         Changed?.Invoke();

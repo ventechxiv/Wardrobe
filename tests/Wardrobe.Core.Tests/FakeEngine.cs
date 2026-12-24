@@ -69,7 +69,15 @@ internal sealed class FakeEngine : IModEngine, IModCatalog, IModSettingsService,
             : EngineResult<ModMetadata>.Unsupported("fake"));
 
     public Task<EngineResult<IReadOnlyList<ModOptionGroup>>> GetOptionGroupsAsync(ModId mod, CancellationToken ct = default)
-        => Task.FromResult(EngineResult<IReadOnlyList<ModOptionGroup>>.Unsupported("fake"));
+        => Task.FromResult(OptionGroups.TryGetValue(mod, out var g)
+            ? EngineResult<IReadOnlyList<ModOptionGroup>>.Ok(g)
+            : EngineResult<IReadOnlyList<ModOptionGroup>>.Unsupported("fake"));
+
+    public readonly Dictionary<ModId, IReadOnlyList<ModOptionGroup>> OptionGroups = new();
+
+    /// <summary>Makes SetOptionsAsync fail (Penumbra refusing), or runs something just before it.</summary>
+    public Func<EngineResult>? OnSetOptions;
+    public int Redraws;
 
     public readonly Dictionary<ModId, ModContents> Contents = new();
 
@@ -146,6 +154,8 @@ internal sealed class FakeEngine : IModEngine, IModCatalog, IModSettingsService,
     public Task<EngineResult> SetOptionsAsync(CollectionId collection, ModId mod, string group, IReadOnlyList<string> options, CancellationToken ct = default)
     {
         SetOptionsCalls.Add((mod, group, options));
+        if (OnSetOptions?.Invoke() is { IsSuccess: false } refused)
+            return Task.FromResult(refused);
         if (!InstalledMods.ContainsKey(mod))
             return Task.FromResult(EngineResult.Fail(EngineStatus.NotFound, "missing"));
         var old = SettingsStore.GetValueOrDefault((collection, mod));
@@ -197,5 +207,8 @@ internal sealed class FakeEngine : IModEngine, IModCatalog, IModSettingsService,
         => Task.FromResult(EngineResult<IReadOnlyDictionary<string, object?>>.Unsupported("fake"));
 
     public Task<EngineResult> RedrawAsync(RedrawScope scope, CollectionId? collection = null, CancellationToken ct = default)
-        => Task.FromResult(EngineResult.Unsupported("fake"));
+    {
+        Redraws++;
+        return Task.FromResult(EngineResult.Unsupported("fake"));
+    }
 }
