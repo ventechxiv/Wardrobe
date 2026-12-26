@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.1.0 — 2026-12-25
+- New "Hide my weapon when it's put away" in Wardrobe's settings menu: your weapon or tool shows only while it is drawn, with every job and outfit. Only you see it this way, and the game's own setting stays as it is.
+
 ## 1.3.0.0 — 2026-12-24
 - Change a mod's options in the Options tab of its details, without opening Penumbra: dropdowns and checkboxes with the names and order the mod's author chose. Mods with many options get a filter box.
 - If a new choice clashes with another mod you have on, Wardrobe asks first: switch and make it win, just switch, or cancel. It also asks before taking files from a protected or Always on mod.

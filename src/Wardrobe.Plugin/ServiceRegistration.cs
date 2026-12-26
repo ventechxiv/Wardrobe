@@ -23,6 +23,7 @@ using Wardrobe.Core.Profiles;
 using Wardrobe.Core.Reassignment;
 using Wardrobe.Database;
 using Wardrobe.Engine.Penumbra;
+using Wardrobe.Core.NativeLook;
 using Wardrobe.GameData;
 using Wardrobe.Integrations.Glamourer;
 using Wardrobe.UI;
@@ -106,6 +107,8 @@ internal static class ServiceRegistration
             .AddSingleton<ProfileService>()
             .AddSingleton(objectTable)
             .AddSingleton<IGlamourerBridge, GlamourerBridge>()
+            .AddSingleton<IWeaponGame>(sp => new WeaponGame(objectTable, sp.GetRequiredService<IFramework>()))
+            .AddSingleton(sp => new HideWeapon(sp.GetRequiredService<IWeaponGame>(), sp.GetRequiredService<ISettingsStore>()))
             // Optional appearance integrations: each reports itself unavailable when its plugin is missing; Wardrobe works without them.
             .AddSingleton<IBodyScaleBridge, CustomizePlusBridge>()
             .AddSingleton<IHeelsBridge, SimpleHeelsBridge>()

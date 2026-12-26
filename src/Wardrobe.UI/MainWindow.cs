@@ -51,6 +51,7 @@ public sealed class MainWindow : Window
     private readonly Wardrobe.Core.Outfits.ExternalAppearanceService externalAppearance;
     private readonly ISettingsStore settings;
     private readonly WhatsNewWindow whatsNew;
+    private readonly Wardrobe.Core.NativeLook.HideWeapon hideWeapon;
     private bool focusMods;
 
     private const string AdvancedTabsKey = "ui.advancedTabs";
@@ -68,7 +69,7 @@ public sealed class MainWindow : Window
         CorrectionWindow correctionWindow, ModCorrections corrections, LibraryReportService report,
         ImportsTab imports, ModGridView grid, ModInspector inspector, ModOptionsUi modOptions, ItemsTab items, SmartPriorityUi priority, OutfitsTab outfits, ConflictsTab conflicts, EquipmentTab equipment,
         LibraryNavigator navigator, PenumbraLinks penumbra, Wardrobe.Core.Outfits.ExternalAppearanceService externalAppearance,
-        ISettingsStore settings, WhatsNewWindow whatsNew)
+        ISettingsStore settings, WhatsNewWindow whatsNew, Wardrobe.Core.NativeLook.HideWeapon hideWeapon)
         : base("Wardrobe###WardrobeMain")
     {
         this.engine = engine;
@@ -94,6 +95,7 @@ public sealed class MainWindow : Window
         this.externalAppearance = externalAppearance;
         this.settings = settings;
         this.whatsNew = whatsNew;
+        this.hideWeapon = hideWeapon;
         equipment.ShowMod += ShowInMods;
         items.ShowMod += ShowInMods;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(560, 360), MaximumSize = new Vector2(4000, 4000) };
@@ -160,7 +162,7 @@ public sealed class MainWindow : Window
         var openSettings = ImGui.TabItemButton(FontAwesomeIcon.Cog.ToIconString() + "###wardrobeGear", ImGuiTabItemFlags.Trailing);
         ImGui.PopFont();
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Advanced tabs and what's new");
+            ImGui.SetTooltip("Hide my weapon, advanced tabs and what's new");
         ImGui.EndTabBar();
 
         // Opened outside the tab bar, so the popup's ID does not depend on it.
@@ -181,6 +183,11 @@ public sealed class MainWindow : Window
     {
         if (!ImGui.BeginPopup(SettingsPopup))
             return;
+        var hide = hideWeapon.On;
+        if (ImGui.Checkbox("Hide my weapon when it's put away", ref hide))
+            _ = hideWeapon.SetAsync(hide);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Your weapon or tool shows only while it is drawn, with every job and outfit. Only you see it this way.");
         var on = showAdvanced;
         if (ImGui.Checkbox("Show advanced tabs", ref on))
         {

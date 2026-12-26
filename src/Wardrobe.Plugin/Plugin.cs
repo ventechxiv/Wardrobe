@@ -11,6 +11,7 @@ using Wardrobe.Core.GameData;
 using Wardrobe.GameData;
 using Wardrobe.Core.Imports;
 using Wardrobe.Core.Library;
+using Wardrobe.Core.NativeLook;
 using Wardrobe.Core.Outfits;
 using Wardrobe.Contracts.Outfits;
 using Wardrobe.Contracts.Profiles;
@@ -131,6 +132,7 @@ public sealed class Plugin : IDalamudPlugin
                     new("Could not start the import queue.", () => services.GetRequiredService<ImportQueue>().StartAsync()),
                     new("Could not load Smart Priority settings.", () => services.GetRequiredService<SmartPriorityService>().LoadSettingsAsync()),
                     new("Could not load character profiles.", () => services.GetRequiredService<ProfileService>().ReloadAsync()),
+                    new("Could not load the weapon setting.", () => services.GetRequiredService<HideWeapon>().LoadAsync()),
                     // Automation needs the outfits before the Outfits tab is ever opened (logging in wears the job's outfit).
                     new("Could not load outfits.", () => services.GetRequiredService<OutfitService>().ReloadAsync()),
                     new("Could not load outfit automation.", () => services.GetRequiredService<AutomationService>().LoadAsync()),

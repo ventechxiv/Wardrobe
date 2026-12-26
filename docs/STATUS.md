@@ -1,6 +1,6 @@
 # Status
 
-Current version: **1.3.0.0** (released 2026-12-24; `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and `repo.json`).
+Current version: **1.3.1.0** (2026-12-25; `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and `repo.json`).
 1.1.0.0 added startup isolation, backup pruning, split service registrations, doc fixes,
 CI and release workflows (monorepo root `.github/workflows/wardrobe-*.yml`), "Experimental" marks in the UI and a simpler main window
 (four tabs, View/More menus, one menu per card).
@@ -10,11 +10,19 @@ recommended (`COMPANION_RESEARCH.md`).
 
 1.3.0.0 added changing a mod's options in its details, and the Wear, Options and Details tabs. It was released before its in-game checks below.
 
+1.3.1.0 added "Hide my weapon when it's put away" in the settings menu.
+
 This page lists only what is still open. History: `PROGRESS.md` (from 2026-12-05) and `PROGRESS_ARCHIVE.md` (older). Tick an item in
 the PROGRESS entry it came from once it is confirmed in game, then remove it here. Features marked "Experimental" in the UI
 are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there once its checks below pass.
 
 ## Not verified yet in game
+
+### Hide my weapon when it's put away (1.3.1.0)
+Hiding and coming back confirmed by the user 2026-12-25, with Glamourer on, in a test build with the tick box in another place. Still open:
+- [ ] The tick box in the settings menu works, both ways.
+- [ ] The same with Glamourer off.
+- [ ] Stays that way after a job change, a zone change, wearing an outfit and logging in again.
 
 ### Smart Priority, outfit apply and undo (these change Penumbra settings)
 - [ ] Turning on a conflicting mod raises its priority to highest + 1 and it shows on the character.

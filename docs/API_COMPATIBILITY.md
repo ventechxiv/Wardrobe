@@ -196,6 +196,10 @@ Screenshot editor (Dalamud.xml, API 15, checked 2026-12-05): `ITextureProvider.G
 
 In-game screenshots (Dalamud.xml / FFXIVClientStructs.xml in the dev hooks folder, checked 2026-12-05): `ITextureProvider.CreateFromImGuiViewportAsync(ImGuiViewportTextureArgs { ViewportId = ImGui.GetMainViewport().ID, TakeBeforeImGuiRender = true })` — the game's rendered frame before Dalamud/plugin ImGui is drawn, at render resolution (no desktop capture, no hooks of our own); saved with `ITextureReadbackProvider.SaveToFileAsync` (PNG); a black frame is refused (`GetRawImageAsync` + `FrameCheck`). HUD: state from `IGameGui.GameUiHidden`; hidden/shown with ClientStructs `UIModule.Instance()->GetRaptureAtkModule()->SetUiVisibility(bool)` (the game's own UI toggle), only on the framework thread and restored only if Wardrobe hid it. Escape: `IKeyState[VirtualKey.ESCAPE]`. Sound: ClientStructs `UIGlobals.PlayChatSoundEffect(6)`. `IUiBuilder.DisableGposeUiHide = true` keeps Wardrobe usable in GPose. Not used: the game's native screenshot task (`FFXIVClientStructs...Photo.ScreenShot`, only internal fields, no supported request API) and the game's screenshot folder. Limits: the game's "screenshot size" setting does not apply (capture is at render resolution); ReShade applies its effects when the frame is presented, after this copy, so they are most likely not in the picture (not tested).
 
+## FFXIVClientStructs: hiding the weapon (installed assembly; confirmed in game by the user, 2026-12-25)
+`Character.DrawData` (`DrawDataContainer`): `HideWeapons(bool)` (by signature; the game's own "hide weapons when sheathed", on the character only) and
+`IsWeaponHidden`. Glamourer hooks `HideWeapons` and can change its answer.
+
 ## Game data (Lumina, bundled with Dalamud) — verified 2026-12-01
 
 Read through `IDataManager.Excel` (`Lumina.Excel.ExcelModule.GetSheet<T>()`), sheet types from `Lumina.Excel.Sheets`.

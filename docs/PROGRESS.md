@@ -1,5 +1,17 @@
 # Progress
 
+## 2026-12-25 — Hide my weapon when it's put away (1.3.1.0)
+
+### Done
+- `HideWeapon` (Core) with a tick box in the settings menu, remembered for all characters. `WeaponGame` (Plugin) uses the game's own "hide weapons
+  when sheathed" on the local player's character. A click counts at once; only saving it happens in the background.
+
+### Confirmed in game by the user (2026-12-25, Glamourer on, test build with the tick box in another place)
+- [x] The weapon hides and comes back the way they want.
+
+### Not verified yet (needs the game)
+- [ ] What is left in STATUS.md under "Hide my weapon when it's put away".
+
 ## 2026-12-24 — Mod details in tabs (1.3.0.0)
 
 ### Done
