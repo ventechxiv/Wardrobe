@@ -147,7 +147,7 @@ public sealed class AutomationTests
     }
 
     /// <summary>Mods TankTop, CasterRobe, CrafterApron, OldShirt (on). Mod-only outfits, so Glamourer is not involved.</summary>
-    private static async Task<Rig> Create()
+    private static async Task<Rig> Create(bool analysed = false)
     {
         var engine = new FakeEngine
         {
@@ -162,6 +162,8 @@ public sealed class AutomationTests
         engine.SetEnabledCalls.Clear();
 
         var store = new RecordingStore();
+        if (analysed)
+            await store.SaveAnalysesAsync([.. engine.InstalledMods.Keys.Select(m => OutfitTests.A(m.Directory, "clothing/tops"))], Ct);
         var lib = new ModLibraryService(engine);
         await lib.RefreshAsync(Ct);
         var sync = new LibrarySyncService(engine, lib, new LibraryIndexer(engine, store));
@@ -314,6 +316,47 @@ public sealed class AutomationTests
     }
 
     [Fact]
+    public async Task A_job_change_while_the_login_outfit_still_waits_counts_as_a_change()
+    {
+        using var rig = await Create();
+        var tank = await rig.Outfit("Tank look", "TankTop");
+        var caster = await rig.Outfit("Caster", "CasterRobe");
+        await rig.Rule(tank, null, jobs: [FakeJobs.War]);
+        await rig.Rule(caster, null, login: false, jobs: [FakeJobs.Blm]);
+
+        rig.Game.Set(GameBlock.Combat); // ready, but the login outfit waits
+        rig.Game.Login(FakeJobs.War);
+        await rig.Settle();
+        rig.Game.SwitchTo(FakeJobs.Blm);
+        rig.Game.Set(GameBlock.None);
+        await rig.Settle();
+
+        Assert.False(rig.On("TankTop"));
+        Assert.True(rig.On("CasterRobe")); // a real change: "not on login" does not apply
+    }
+
+    [Fact]
+    public async Task An_outfit_covered_by_another_mod_is_put_on_again()
+    {
+        using var rig = await Create(analysed: true);
+        var tank = await rig.Outfit("Tank look", "TankTop");
+        await rig.Rule(tank, null, jobs: [FakeJobs.War]);
+        rig.Game.SwitchTo(FakeJobs.War);
+        await rig.Settle();
+        Assert.True(rig.On("TankTop"));
+        rig.Automation.Resume();
+        await rig.Settle();
+        Assert.Contains("already wearing", rig.Automation.Status!.Text);
+
+        await rig.Engine.SetEnabledAsync(rig.Coll, new ModId("CasterRobe"), true, Ct); // on top of it, e.g. by another job's outfit
+        await rig.Library.RefreshAsync(Ct);
+        rig.Automation.Resume();
+        await rig.Settle();
+        Assert.False(rig.On("CasterRobe"));
+        Assert.DoesNotContain("already wearing", rig.Automation.Status!.Text);
+    }
+
+    [Fact]
     public async Task Logging_in_before_the_outfit_list_was_read_still_wears_the_jobs_outfit()
     {
         using var rig = await Create();
@@ -368,6 +411,35 @@ public sealed class AutomationTests
 
         rig.Game.SwitchTo(FakeJobs.Blm);
         Assert.Null(rig.Automation.ManualOutfitId);
+    }
+
+    [Fact]
+    public async Task Wearing_by_hand_drops_an_older_waiting_outfit_but_not_a_newer_job_change()
+    {
+        using var rig = await Create();
+        var tank = await rig.Outfit("Tank look", "TankTop");
+        await rig.Rule(tank, null, jobs: [FakeJobs.War]);
+        rig.Game.Blocks = GameBlock.Combat;
+        rig.Game.SwitchTo(FakeJobs.War);
+        await rig.Settle();
+        Assert.True(rig.Automation.HasPending);
+        rig.Automation.NoteManualWear(99, rig.Automation.Pending!.Since.AddSeconds(-1)); // the job changed after the user pressed Wear This
+        Assert.True(rig.Automation.HasPending);
+        rig.Automation.NoteManualWear(99, rig.Automation.Pending!.Since.AddSeconds(1));
+        Assert.False(rig.Automation.HasPending);
+    }
+
+    [Fact]
+    public async Task Undoing_the_automated_outfit_by_hand_leaves_nothing_to_restore_later()
+    {
+        using var rig = await Create();
+        var tank = await rig.Outfit("Tank look", "TankTop");
+        await rig.Rule(tank, null, jobs: [FakeJobs.War]);
+        rig.Game.SwitchTo(FakeJobs.War);
+        await rig.Settle();
+        Assert.NotNull(rig.Automation.Baseline);
+        await rig.Outfits.UndoAsync(Ct);
+        Assert.Null(rig.Automation.Baseline);
     }
 
     [Fact]

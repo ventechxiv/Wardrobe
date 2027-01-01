@@ -1,6 +1,6 @@
 # Status
 
-Current version: **1.3.1.0** (2026-12-25; `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and `repo.json`).
+Current version: **1.3.2.0** (2027-01-01; `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and `repo.json`).
 1.1.0.0 added startup isolation, backup pruning, split service registrations, doc fixes,
 CI and release workflows (monorepo root `.github/workflows/wardrobe-*.yml`), "Experimental" marks in the UI and a simpler main window
 (four tabs, View/More menus, one menu per card).
@@ -12,17 +12,43 @@ recommended (`COMPANION_RESEARCH.md`).
 
 1.3.1.0 added "Hide my weapon when it's put away" in the settings menu.
 
+1.3.2.0 added "Always wear this item" and the fixes for audit findings 21 to 25 and 34 to 149. It was released before the in-game checks still open below.
+
 This page lists only what is still open. History: `PROGRESS.md` (from 2026-12-05) and `PROGRESS_ARCHIVE.md` (older). Tick an item in
 the PROGRESS entry it came from once it is confirmed in game, then remove it here. Features marked "Experimental" in the UI
 are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there once its checks below pass.
 
 ## Not verified yet in game
 
-### Hide my weapon when it's put away (1.3.1.0)
-Hiding and coming back confirmed by the user 2026-12-25, with Glamourer on, in a test build with the tick box in another place. Still open:
-- [ ] The tick box in the settings menu works, both ways.
+### Hide my weapon when it's put away (rebuilt after 1.3.1.0, audit #22)
+Hiding when put away, showing when drawn and the tick box both ways: confirmed by the user 2027-01-01. Still open:
+- [ ] A crafting or gathering tool shows while working.
+- [ ] Portraits no longer count as out of date because of it.
+- [ ] An outfit saved with it on does not store the weapon as hidden.
+- [ ] Group pose hides it too.
 - [ ] The same with Glamourer off.
 - [ ] Stays that way after a job change, a zone change, wearing an outfit and logging in again.
+
+### Audit fixes of 2026-12-31
+- [ ] Mods refused before as suspicious are ready in Imports after the update.
+- [ ] Undo on the Outfits tab refuses on another character and still works back on the first.
+
+### Repeated audit of 2027-01-01
+Save Current Look with Customize+ and Simple Heels ticked, and Undo after two outfits in a row: confirmed by the user 2027-01-01. Still open:
+- [ ] Automation with "restore the look from before": back to the look and priorities from before, no false warning.
+- [ ] Two item changes on one slot, removed in either order: back to the item worn first.
+- [ ] "Wear for everyone" on a mod whose pieces share textures: the other pieces still look right.
+- [ ] Automatic import: a download of a mod that is installed waits, also after deleting that mod.
+- [ ] Another mod folder in Penumbra, and Penumbra switched off and on: the mod list and pictures follow.
+- [ ] Changing the capture mode, upgrading an old outfit and dragging variants.
+- [ ] Switch Simple Heels or Customize+ off and on after wearing an outfit, then save a look: it saves what shows now.
+- [ ] Import a Glamourer design as an outfit, edit it, capture the current look, save and wear it: the captured look goes on.
+- [ ] Automation: two jobs whose outfits differ only in advanced dyes or glasses; the right one goes on.
+- [ ] Wear an outfit with body scaling from a temporary Customize+ profile, log out and in again: with a login rule it goes on again, without one Customize+ shows your own profile.
+- [ ] "Always wear this item": untick, and after a restart (steps in PROGRESS.md). With an outfit, with automation and undo: checked 2027-01-01.
+- [ ] Change item with a mod that has switchable parts (Imc group), in a permanent copy. The temporary change: checked 2027-01-01.
+- [ ] Changing job right after logging in ends with the new job's outfit on.
+- [ ] Background editor: Undo after Reset; Apply Crop waits for the removal.
 
 ### Smart Priority, outfit apply and undo (these change Penumbra settings)
 - [ ] Turning on a conflicting mod raises its priority to highest + 1 and it shows on the character.
@@ -116,6 +142,8 @@ Hiding and coming back confirmed by the user 2026-12-25, with Glamourer on, in a
 - Smart Priority never treats a tie as winning (Penumbra's tie order isn't part of its API); metadata manipulations are counted by
   type only; essential dependencies are protected only when you mark them (no automatic detection).
 - Smart Priority works on your character's effective collection; character profiles don't change which collection it uses.
+- Wearing an outfit does not take off advanced dyes that the outfit does not have when the same item stays on (Glamourer drops them only
+  when the item changes).
 - Remove all and Undo wear only know what Wardrobe put on since it started; wearing an outfit or switching character clears that. Remove all
   restores items, dyes and advanced dyes, and restored slots stay fixed in Glamourer until you revert them there. A raised priority is
   forgotten the same way; undo it in the Priority tab then.

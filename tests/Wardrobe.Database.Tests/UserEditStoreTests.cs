@@ -453,6 +453,21 @@ public sealed class ProfileStoreTests : IDisposable
         Assert.Equal((outfitId, (long?)null), (kept.Id, kept.ProfileId));
     }
 
+    [Fact]
+    public async Task A_new_profile_never_inherits_a_deleted_ones_automation()
+    {
+        using var db = new WardrobeDatabase(Path.Combine(dir.FullName, "r.db"));
+        db.Initialize();
+        var profiles = new SqliteProfileStore(db);
+        var rules = new SqliteAutomationStore(db);
+        var p = new Wardrobe.Contracts.Profiles.CharacterProfile(0, "A", null, null, null, null, null, null, null, DateTimeOffset.Now, DateTimeOffset.Now);
+        var old = await profiles.SaveAsync(p, Ct);
+        await rules.SaveAsync(new Wardrobe.Contracts.Automation.AutomationRule(0, 7, old, Wardrobe.Contracts.Automation.AutomationTrigger.Job, [25u], true, false, true,
+            false, 0, DateTimeOffset.Now, DateTimeOffset.Now), Ct);
+        await profiles.DeleteAsync(old, Ct);
+        Assert.NotEqual(old, await profiles.SaveAsync(p with { Name = "B" }, Ct));
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();

@@ -74,6 +74,8 @@ public enum ModChangeKind
     MetadataChanged,
     SettingsChanged,
     EngineStateChanged,
+    /// <summary>The engine now uses another folder of mods: everything has to be read again.</summary>
+    LibraryMoved,
 }
 
 public sealed record ModChange(ModChangeKind Kind, ModId? Mod, CollectionId? Collection, string? Detail = null);

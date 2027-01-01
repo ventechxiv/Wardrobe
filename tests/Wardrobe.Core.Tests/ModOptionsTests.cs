@@ -159,6 +159,22 @@ public sealed class ModOptionsServiceTests : IDisposable
         throw new TimeoutException("The options did not load.");
     }
 
+    [Fact]
+    public async Task Options_that_could_not_be_read_are_read_again_when_penumbra_is_back()
+    {
+        engine.FailSettings = true;
+        for (var i = 0; i < 500 && service.ViewProblem is null; i++)
+        {
+            Assert.Null(service.View(C));
+            await Task.Delay(5, Ct);
+        }
+
+        Assert.NotNull(service.ViewProblem);
+        engine.FailSettings = false;
+        engine.RaiseHealth();
+        Assert.Equal(C, (await View()).Mod);
+    }
+
     private OptionGroupView Group(string name)
     {
         var s = engine.SettingsStore.GetValueOrDefault((self, C));

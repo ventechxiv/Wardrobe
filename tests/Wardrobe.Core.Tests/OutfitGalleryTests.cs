@@ -94,6 +94,36 @@ public sealed class OutfitGalleryTests
         => new(on, priority, option is null ? new Dictionary<string, IReadOnlyList<string>>() : new Dictionary<string, IReadOnlyList<string>> { ["Fit"] = [option] }, false, false);
 
     [Fact]
+    public void The_fine_parts_of_a_look_are_compared_before_automation_skips_an_outfit()
+    {
+        const string look = """
+            {"Equipment":{"Hat":{"Show":true,"Apply":true},"VieraEars":{"Show" :true,"Apply":true},"Body":{"ApplyCrest":true},"Head":{"Crest":true,"ApplyCrest":true}},"Bonus":{"Glasses":{"BonusId":2,"Apply":true}},
+             "Parameters":{"SkinDiffuse":{"Red":0.5,"Apply":true},"LipDiffuse":{"Red":1,"Apply":false}},"Materials":{"A1":{"DiffuseR":0.25,"Mode":"Legacy"}}}
+            """;
+        OutfitSnapshot With(LookParts parts) => new(CaptureMode.CompleteOutfit, parts, look, [], "c");
+        var all = With(LookParts.All);
+        Assert.True(OutfitGallery.FinePartsMatch(all, look));
+        Assert.False(OutfitGallery.FinePartsMatch(all, null));
+        Assert.True(OutfitGallery.FinePartsMatch(all, look.Replace("\"Mode\":\"Legacy\"", "\"Mode\":\"Dawntrail\",\"Roughness\":0.5"))); // left over from another look
+        Assert.True(OutfitGallery.FinePartsMatch(all, look.Replace("\"Materials\":{", "\"Materials\":{\"B1\":{\"DiffuseR\":1},")));
+        Assert.True(OutfitGallery.FinePartsMatch(all, look.Replace("\"Red\":1,", "\"Red\":9,").Replace("\"Show\":true,\"Apply\":true", "\"Show\":true,\"Apply\":false")));
+        foreach (var (from, to, part) in new[]
+                 {
+                     ("\"Show\" :true", "\"Show\" :false", LookParts.Equipment), ("\"Crest\":true,", "", LookParts.Equipment),
+                     ("\"Body\":{", "\"Body\":{\"Crest\":true,", LookParts.Equipment),
+                     ("\"Show\":true", "\"Show\":false", LookParts.Equipment), ("\"BonusId\":2", "\"BonusId\":3", LookParts.Equipment),
+                     ("0.5", "0.6", LookParts.Customization), ("0.25", "0.3", LookParts.AdvancedDyes), ("\"A1\"", "\"A2\"", LookParts.AdvancedDyes),
+                     (",\"Materials\":{\"A1\":{\"DiffuseR\":0.25,\"Mode\":\"Legacy\"}}", "", LookParts.AdvancedDyes),
+                 })
+        {
+            var now = look.Replace(from, to);
+            Assert.NotEqual(look, now);
+            Assert.False(OutfitGallery.FinePartsMatch(all, now));
+            Assert.True(OutfitGallery.FinePartsMatch(With(LookParts.Glamourer & ~part), now)); // a part that is not ticked does not count
+        }
+    }
+
+    [Fact]
     public void Applied_only_when_everything_it_restores_is_in_place()
     {
         var mod = new OutfitMod(new ModId("Top"), "Top", new Dictionary<string, IReadOnlyList<string>> { ["Fit"] = ["Loose"] }, 7);

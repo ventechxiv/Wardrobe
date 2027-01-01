@@ -53,6 +53,7 @@ public sealed class StudioWindow : Window
     private bool messageIsError;
     private Task? load;
     private volatile string? pendingSelect;
+    private volatile string? pendingRename;
     private volatile string? pendingImage; // a background image just imported, put into the draft on the next frame
     private readonly HashSet<string> backgroundCandidates = []; // background images that may no longer be used (drawing thread only) // a preset saved, duplicated or renamed in the background: selected on the next frame
 
@@ -136,6 +137,8 @@ public sealed class StudioWindow : Window
             return;
         }
 
+        if (Interlocked.Exchange(ref pendingRename, null) is { } renamed && draft?.Id == renamed && studio.Find(renamed) is { } fresh)
+            draft = draft with { Name = fresh.Name }; // other unsaved changes stay
         if (Interlocked.Exchange(ref pendingSelect, null) is { } next)
             Select(next);
         TakeImportedImage();
@@ -223,8 +226,7 @@ public sealed class StudioWindow : Window
         var w = width - ImGui.GetStyle().WindowPadding.X * 2;
         var selected = studio.Find(selectedId);
         if (ImGui.Button("Duplicate", new Vector2(w, 0)) && selected is not null)
-            Run(studio.DuplicateAsync(dirty && draft is not null ? draft : selected).ContinueWith(t => pendingSelect = t.Result.Id,
-                TaskContinuationOptions.OnlyOnRanToCompletion), "Preset duplicated");
+            Run(SelectAfter(studio.DuplicateAsync(dirty && draft is not null ? draft : selected)), "Preset duplicated");
         var custom = selected is { BuiltIn: false };
         if (!custom)
             ImGui.BeginDisabled();
@@ -235,7 +237,7 @@ public sealed class StudioWindow : Window
             {
                 renaming = false;
                 var id = selectedId;
-                Run(studio.RenameAsync(id, renameText).ContinueWith(_ => pendingSelect = id, TaskContinuationOptions.OnlyOnRanToCompletion), "Preset renamed");
+                Run(Rename(id, renameText), "Preset renamed");
             }
         }
         else if (ImGui.Button("Rename", new Vector2(w, 0)) && selected is not null)
@@ -349,7 +351,8 @@ public sealed class StudioWindow : Window
         if (bg.Kind != StudioBackgroundKind.Transparent)
         {
             bg = Slider("Opacity##bg", bg.Opacity, 0, 1, v => bg with { Opacity = v }, bg);
-            bg = Slider("Brightness", bg.Brightness, 0.2f, 1.8f, v => bg with { Brightness = v }, bg);
+            bg = Slider("Brightness", bg.Brightness, 0.2f, bg.Kind == StudioBackgroundKind.Image ? 1f : 1.8f, // a picture can only be made darker
+                v => bg with { Brightness = v }, bg);
             bg = Slider("Vignette", bg.Vignette, 0, 1, v => bg with { Vignette = v }, bg);
         }
 
@@ -381,30 +384,41 @@ public sealed class StudioWindow : Window
         }
 
         ImGui.Spacing();
-        if (!dirty)
+        var unchanged = !dirty; // read once: Revert changes it
+        if (unchanged)
             ImGui.BeginDisabled();
         if (ImGui.Button(draft.BuiltIn ? "Save as New Preset" : "Save Preset"))
         {
             var toSave = draft;
-            Run(studio.SaveAsync(toSave).ContinueWith(t => pendingSelect = t.Result.Id, TaskContinuationOptions.OnlyOnRanToCompletion),
+            Run(SelectAfter(studio.SaveAsync(toSave)),
                 toSave.BuiltIn ? $"Saved as \"{toSave.Name}\" (a copy; built-in presets stay as they are)" : $"Saved \"{toSave.Name}\"");
         }
 
         ImGui.SameLine();
         if (ImGui.Button("Revert"))
             Select(selectedId);
-        if (!dirty)
+        if (unchanged)
             ImGui.EndDisabled();
         if (dirty)
             ImGui.TextColored(Warn, "Unsaved changes (the preview shows them).");
     }
+
+    private async Task SelectAfter(Task<StudioPreset> change) => pendingSelect = (await change.ConfigureAwait(false)).Id;
+
+    private async Task Rename(string id, string name)
+    {
+        await studio.RenameAsync(id, name).ConfigureAwait(false);
+        pendingRename = id;
+    }
+
+    private async Task ImportBackground(string path) => pendingImage = await images.ImportAsync(path).ConfigureAwait(false);
 
     private void PickBackground()
         => files.OpenFileDialog("Choose a background image", "Pictures{.png,.jpg,.jpeg}", (ok, picked) =>
         {
             if (!ok || picked.Count == 0)
                 return;
-            Run(images.ImportAsync(picked[0]).ContinueWith(t => pendingImage = t.Result, TaskContinuationOptions.OnlyOnRanToCompletion),
+            Run(ImportBackground(picked[0]),
                 "Background image added (Wardrobe keeps its own copy)");
         }, 1, null, false);
 

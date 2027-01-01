@@ -128,6 +128,9 @@ public interface IBodyScaleBridge
     IntegrationInfo Info { get; }
     bool IsAvailable { get; }
 
+    /// <summary>Changes each time Customize+ stops. Temporary profiles are kept in memory only, so one set before is gone then.</summary>
+    int Session { get; }
+
     /// <summary>Customize+ reported a change to the local player's active profile (or it was loaded/unloaded).</summary>
     event Action? Changed;
 
@@ -169,6 +172,9 @@ public interface IHeelsBridge
 {
     IntegrationInfo Info { get; }
     bool IsAvailable { get; }
+
+    /// <summary>Changes each time Simple Heels stops. It keeps assigned data in memory only, so what was assigned before is gone then.</summary>
+    int Session { get; }
 
     /// <summary>Simple Heels reported a change of the local player's data (or it was loaded/unloaded).</summary>
     event Action? Changed;

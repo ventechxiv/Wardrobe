@@ -20,6 +20,7 @@ public sealed class LibrarySyncService : IDisposable
     private readonly CancellationTokenSource lifetime = new();
     private long generation;
     private bool fullScanDone;
+    private bool engineReady;
 
     public LibrarySyncService(IModEngine engine, ModLibraryService library, LibraryIndexer indexer, TimeSpan? debounce = null)
     {
@@ -47,8 +48,9 @@ public sealed class LibrarySyncService : IDisposable
         {
             pending.Clear(); // a full scan supersedes queued changes
             await library.RefreshAsync(linked.Token).ConfigureAwait(false);
-            Complete(await indexer.FullScanAsync(linked.Token).ConfigureAwait(false));
-            fullScanDone = true;
+            var result = await indexer.FullScanAsync(linked.Token).ConfigureAwait(false);
+            Complete(result);
+            fullScanDone |= result.Error is null;
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
         {
@@ -96,7 +98,10 @@ public sealed class LibrarySyncService : IDisposable
 
     private void OnHealthChanged(EngineHealth health)
     {
-        if (!fullScanDone && health.State is EngineHealthState.Ready or EngineHealthState.Degraded)
+        var ready = health.State is EngineHealthState.Ready or EngineHealthState.Degraded;
+        var back = ready && !engineReady; // mods may have changed unseen while it was away
+        engineReady = ready;
+        if (back || (ready && !fullScanDone))
             _ = Task.Run(() => FullSyncAsync());
     }
 
@@ -133,7 +138,9 @@ public sealed class LibrarySyncService : IDisposable
                 return;
 
             await library.RefreshAsync(lifetime.Token).ConfigureAwait(false);
-            if (await indexer.ApplyChangesAsync(changes, lifetime.Token).ConfigureAwait(false) is { } result)
+            if (changes.Any(c => c.Kind == ModChangeKind.LibraryMoved))
+                Complete(await indexer.FullScanAsync(lifetime.Token).ConfigureAwait(false));
+            else if (await indexer.ApplyChangesAsync(changes, lifetime.Token).ConfigureAwait(false) is { } result)
                 Complete(result);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested)

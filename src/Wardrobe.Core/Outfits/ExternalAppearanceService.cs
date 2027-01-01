@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Wardrobe.Contracts.Outfits;
+using Wardrobe.Contracts.Profiles;
 
 namespace Wardrobe.Core.Outfits;
 
@@ -24,7 +25,7 @@ public sealed record ExternalCaptureResult(BodyScaleSnapshot? BodyScale, HeelsSn
 /// Heels configuration is never edited. Applying again replaces Wardrobe's overrides rather than adding to them.
 /// A part an outfit did not capture is left exactly as it is.
 /// </summary>
-public sealed class ExternalAppearanceService(IBodyScaleBridge? body = null, IHeelsBridge? heels = null) : IDisposable
+public sealed class ExternalAppearanceService(IBodyScaleBridge? body = null, IHeelsBridge? heels = null, ICurrentCharacterSource? character = null) : IDisposable
 {
     /// <summary>Customize+ profile JSON with no bone changes: "no body scaling".</summary>
     public const string NoBones = """{"Bones":{}}""";
@@ -38,15 +39,40 @@ public sealed class ExternalAppearanceService(IBodyScaleBridge? body = null, IHe
     public IHeelsBridge? Heels => heels;
 
     /// <summary>The bone JSON Wardrobe has set as the local player's temporary Customize+ profile, or null when none is set.</summary>
-    public string? AppliedBody { get; private set; }
+    public string? AppliedBody => tempBody is { } b && b.Session == body?.Session ? b.Json : null;
 
     /// <summary>The character data Wardrobe has assigned in Simple Heels, or null when none is assigned.</summary>
-    public string? AppliedHeels { get; private set; }
+    public string? AppliedHeels => assigned is { } a && a.Session == heels?.Session ? a.Json : null;
+
+    // Both are gone once the other plugin stopped; the temporary profile also after a login (the bridge removes it then).
+    private (string Json, int Session)? tempBody;
+    private (string Json, int Session)? assigned;
 
     /// <summary>The outfit whose external settings are applied now (for the editor's "current" comparison).</summary>
     public string? AppliedFrom { get; private set; }
 
     public string? LastError { get; private set; }
+
+    // The overrides belong to one character: another one has none until an outfit is worn on it.
+    private readonly Dictionary<ulong, ((string Json, int Session)? Body, (string Json, int Session)? Heels, string? From)> others = [];
+    private ulong? owner;
+
+    /// <summary>Makes the Applied values those of the character who is here now. Call before reading or changing them.</summary>
+    public async Task FollowCharacterAsync(CancellationToken ct = default)
+    {
+        if (character is null || (await character.GetAsync(ct).ConfigureAwait(false))?.ContentId is not { } me)
+            return;
+        lock (gate)
+        {
+            if (owner is { } was && was != me)
+            {
+                others[was] = (tempBody, assigned, AppliedFrom);
+                (tempBody, assigned, AppliedFrom) = others.GetValueOrDefault(me);
+            }
+
+            owner = me;
+        }
+    }
 
     public bool BodyAvailable => body is { IsAvailable: true };
     public bool HeelsAvailable => heels is { IsAvailable: true };
@@ -65,6 +91,7 @@ public sealed class ExternalAppearanceService(IBodyScaleBridge? body = null, IHe
     /// </summary>
     public async Task<ExternalCaptureResult> CaptureAsync(bool captureBody, bool captureHeels, CancellationToken ct = default)
     {
+        await FollowCharacterAsync(ct).ConfigureAwait(false);
         await RefreshAsync(ct).ConfigureAwait(false);
         var gaps = new List<string>();
         BodyScaleSnapshot? bodySnap = null;
@@ -127,6 +154,7 @@ public sealed class ExternalAppearanceService(IBodyScaleBridge? body = null, IHe
     {
         if (outfit.Snapshot is not { } s || (!s.RestoresBodyScale && !s.RestoresHeels))
             return [];
+        await FollowCharacterAsync(ct).ConfigureAwait(false);
         await RefreshAsync(ct).ConfigureAwait(false);
 
         IReadOnlyList<TemplateState> switched = [];
@@ -138,19 +166,43 @@ public sealed class ExternalAppearanceService(IBodyScaleBridge? body = null, IHe
                 switched = done;
             else
             {
-                var json = saved.State == ExternalCapture.Nothing || saved.BonesJson is null ? NoBones : saved.BonesJson;
-                await SetBodyAsync(json, problems, ct).ConfigureAwait(false);
+                await SetBodyAsync(BodyJson(saved), problems, ct).ConfigureAwait(false);
             }
         }
 
         if (s.RestoresHeels)
         {
-            var json = s.Heels!.State == ExternalCapture.Nothing || s.Heels.Json is null ? NoHeels : s.Heels.Json;
-            await SetHeelsAsync(json, problems, ct).ConfigureAwait(false);
+            await SetHeelsAsync(HeelsJson(s.Heels!), problems, ct).ConfigureAwait(false);
         }
 
         AppliedFrom = outfit.Name;
         return switched;
+    }
+
+    private static string BodyJson(BodyScaleSnapshot s) => s.State == ExternalCapture.Nothing || s.BonesJson is null ? NoBones : s.BonesJson;
+
+    private static string HeelsJson(HeelsSnapshot s) => s.State == ExternalCapture.Nothing || s.Json is null ? NoHeels : s.Json;
+
+    /// <summary>
+    /// Whether the outfit's body scaling and heels are what Wardrobe has set now, or cannot be set because the other plugin is not there.
+    /// </summary>
+    public async Task<bool> InPlaceAsync(OutfitSnapshot s, CancellationToken ct = default)
+    {
+        if (!s.RestoresBodyScale && !s.RestoresHeels)
+            return true;
+        await FollowCharacterAsync(ct).ConfigureAwait(false);
+        await RefreshAsync(ct).ConfigureAwait(false);
+        if (s.RestoresHeels && HeelsAvailable && AppliedHeels != HeelsJson(s.Heels!))
+            return false;
+        if (!s.RestoresBodyScale || body is not { IsAvailable: true })
+            return true;
+        var saved = s.BodyScale!;
+        if (AppliedBody is { } mine)
+            return mine == BodyJson(saved);
+        if (saved.State == ExternalCapture.Nothing || saved.ProfileId is not { } profile || saved.Templates.Count == 0)
+            return false;
+        var (r, now) = await body.GetTemplatesAsync(profile, ct).ConfigureAwait(false);
+        return r.Ok && now is not null && saved.Templates.All(t => now.FirstOrDefault(c => c.Id == t.Id) is { } c ? c.Enabled == t.Enabled : !t.Enabled);
     }
 
     /// <summary>
@@ -214,6 +266,7 @@ public sealed class ExternalAppearanceService(IBodyScaleBridge? body = null, IHe
     {
         if (!before.BodyTouched && !before.HeelsTouched)
             return;
+        await FollowCharacterAsync(ct).ConfigureAwait(false);
         await RefreshAsync(ct).ConfigureAwait(false);
         if (before.BodyTouched)
         {
@@ -240,7 +293,7 @@ public sealed class ExternalAppearanceService(IBodyScaleBridge? body = null, IHe
         {
             if (before.Heels is { } h)
                 await SetHeelsAsync(h, problems, ct).ConfigureAwait(false);
-            else
+            else if (AppliedHeels is not null)
                 await ClearHeelsAsync(problems, ct).ConfigureAwait(false);
         }
     }
@@ -265,12 +318,13 @@ public sealed class ExternalAppearanceService(IBodyScaleBridge? body = null, IHe
         // Replace, never stack: Wardrobe's previous temporary profile goes first.
         if (AppliedBody is not null)
             await body.ClearAsync(ct).ConfigureAwait(false);
+        var session = body.Session;
         var r = await body.ApplyAsync(json, ct).ConfigureAwait(false);
         if (r.Ok)
-            AppliedBody = json;
+            tempBody = (json, session);
         else
         {
-            AppliedBody = null;
+            tempBody = null;
             problems.Add(LastError = $"Body scaling not restored: {r.Error}");
         }
     }
@@ -281,7 +335,7 @@ public sealed class ExternalAppearanceService(IBodyScaleBridge? body = null, IHe
             return;
         var r = await body.ClearAsync(ct).ConfigureAwait(false);
         if (r.Ok)
-            AppliedBody = null;
+            tempBody = null;
         else
             problems.Add(LastError = $"Customize+ override not removed: {r.Error}");
     }
@@ -295,9 +349,10 @@ public sealed class ExternalAppearanceService(IBodyScaleBridge? body = null, IHe
         }
 
         // Assigning replaces the previous assignment in Simple Heels, so offsets never add up.
+        var session = heels.Session;
         var r = await heels.ApplyAsync(json, ct).ConfigureAwait(false);
         if (r.Ok)
-            AppliedHeels = json;
+            assigned = (json, session);
         else
             problems.Add(LastError = $"Heels not restored: {r.Error}");
     }
@@ -308,7 +363,7 @@ public sealed class ExternalAppearanceService(IBodyScaleBridge? body = null, IHe
             return;
         var r = await heels.ClearAsync(ct).ConfigureAwait(false);
         if (r.Ok)
-            AppliedHeels = null;
+            assigned = null;
         else
             problems.Add(LastError = $"Simple Heels override not removed: {r.Error}");
     }
@@ -328,7 +383,8 @@ public sealed class ExternalAppearanceService(IBodyScaleBridge? body = null, IHe
             // Unloading: the other plugin may be gone already.
         }
 
-        AppliedBody = AppliedHeels = null;
+        tempBody = null;
+        assigned = null;
     }
 
     // ───────────── snapshots from JSON (shared with the bridges) ─────────────

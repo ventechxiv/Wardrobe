@@ -282,6 +282,10 @@ public sealed class EquipmentTab
         DrawReservations(e);
     }
 
+    private void Watch(Task change)
+        => change.ContinueWith(t => message = $"The reservation could not be saved: {t.Exception?.GetBaseException().Message}",
+            CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+
     private void DrawReservations(EquipmentEntry e)
     {
         var all = service.Reservations.Where(r => e.Models.Contains(r.Model)).ToList();
@@ -292,7 +296,7 @@ public sealed class EquipmentTab
             ImGui.TextColored(Bad, $"{r.Model} for {service.ScopeLabel(r)}{(r.ItemName is { } n ? $" (picked on {n})" : "")}{(r.Note is { Length: > 0 } note ? $": {note}" : "")}");
             ImGui.SameLine();
             if (ImGui.SmallButton("Remove"))
-                _ = service.UnreserveAsync(r.Id);
+                Watch(service.UnreserveAsync(r.Id));
             ImGui.PopID();
         }
 
@@ -315,8 +319,8 @@ public sealed class EquipmentTab
         {
             var (_, scope, scopeRef) = scopes[reserveScope];
             foreach (var model in e.Models)
-                _ = service.ReserveAsync(new EquipmentReservation(0, model, e.ItemId, e.Name, scope, scopeRef,
-                    reserveNote.Trim().Length > 0 ? reserveNote.Trim() : null, DateTimeOffset.Now));
+                Watch(service.ReserveAsync(new EquipmentReservation(0, model, e.ItemId, e.Name, scope, scopeRef,
+                    reserveNote.Trim().Length > 0 ? reserveNote.Trim() : null, DateTimeOffset.Now)));
             reserveNote = string.Empty;
         }
 

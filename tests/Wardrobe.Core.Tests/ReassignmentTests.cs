@@ -152,7 +152,7 @@ public sealed class ReassignmentTests
         Assert.Equal("glow.tex", files["mymod/glow.tex"].From);   // carried at its own path
         Assert.DoesNotContain(plan.Files, f => f.GamePath.EndsWith("top_m.tex", StringComparison.Ordinal)); // the game's texture stays referenced as is
 
-        var meta = plan.Meta.ToDictionary(m => m.Type + (m.Type == "Eqdp" ? m.Summary[..6] : ""));
+        var meta = plan.Meta.Where(m => !m.Unchanged).ToDictionary(m => m.Type + (m.Type == "Eqdp" ? m.Summary[..6] : ""));
         Assert.Contains("\"Race\":\"Midlander\"", meta["EqdpMidlan"].Json);
         Assert.Contains("\"Gender\":\"Female\"", meta["EqdpMidlan"].Json);
         Assert.Contains("\"Entry\":12", meta["EqdpMidlan"].Json);
@@ -171,10 +171,67 @@ public sealed class ReassignmentTests
         var plan = Plan(game, mod, contents);
 
         Assert.Empty(plan.RacesFromGame);
-        Assert.DoesNotContain(plan.Meta, m => m.Type == "Eqdp");
+        // Nothing differs from the game's target, but the values are written all the same, so another mod's values for it stay out.
+        Assert.Equal(2, plan.Meta.Count(m => m is { Type: "Eqdp", Unchanged: true }));
+        Assert.DoesNotContain(plan.Meta, m => m is { Type: "Eqdp", Unchanged: false });
         Assert.Contains("\"MaterialId\":3", plan.Meta.Single(m => m.Type == "Imc").Json);
         // The mod's material is read from the source's folder for material id 3, which the mod does not have: the game is asked instead.
         Assert.Contains(plan.Warnings, w => w.Contains("v0003/mt_c0101e0797_top_a.mtrl", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(0, 0, 0, 0, "a1.tex", 11)] // a tie inside a group: the first option; between groups: the later group
+    [InlineData(0, 2, 0, 0, "a2.tex", 12)] // option priority
+    [InlineData(0, 2, 1, 0, "a2.tex", 12)]
+    [InlineData(0, 0, 0, 1, "b.tex", 13)]  // group B also has the file
+    [InlineData(1, 0, 0, 1, "a1.tex", 11)] // group priority goes first
+    public void Options_win_a_file_as_in_penumbra(int groupA, int secondOption, int groupB, int bHasFile, string expected, int entry)
+    {
+        static string File(string name) => $"\"Files\":{{\"{E797}/texture/v01_c0101e0797_top_n.tex\":\"{name}\"}}";
+        static string Eqp(int id) => "\"Manipulations\":[{\"Type\":\"Eqp\",\"Manipulation\":{\"SetId\":797,\"Slot\":\"Body\",\"Entry\":" + id + "}}]";
+        var json = $$"""
+            {"FileVersion":4,"Groups":[
+              {"Name":"A","Type":"Multi","Priority":{{groupA}},"Options":[
+                {"Name":"1",{{File("a1.tex")}},{{Eqp(11)}}},{"Name":"2","Priority":{{secondOption}},{{File("a2.tex")}},{{Eqp(12)}}}]},
+              {"Name":"B","Type":"Multi","Priority":{{groupB}},"Options":[{"Name":"1"{{(bHasFile == 1 ? "," + File("b.tex") + "," + Eqp(13) : "")}}}]}]}
+            """;
+        var (game, mod, contents) = Setup();
+        foreach (var name in new[] { "a1.tex", "a2.tex", "b.tex" })
+            mod[name] = [9];
+        contents = contents with { Options = [.. contents.Options, .. Wardrobe.Core.Formats.Penumbra.PenumbraContentsReader.Parse(System.Text.Encoding.UTF8.GetBytes(json), contents.Mod).Options] };
+        var plan = ReassignmentPlanner.Plan(new ReassignmentRequest(contents.Mod, Source, Target, ["A/1", "A/2", "B/1"]), contents, new GameTables(game), mod.GetValueOrDefault);
+
+        Assert.True(plan.CanApply, string.Join("; ", plan.Blockers));
+        Assert.Contains(plan.Files, f => f.From == expected);
+        Assert.DoesNotContain(plan.Files, f => f.From != expected && (f.From is "n.tex" or "a1.tex" or "a2.tex" or "b.tex"));
+        Assert.Contains($"\"Entry\":{entry}}}", plan.Meta.Single(m => m.Type == "Eqp").Json);
+    }
+
+    [Theory]
+    [InlineData(1, "false", "false", "", 7, 5)]            // nothing ticked: the group's own entry
+    [InlineData(1, "false", "false", "A", 7, 5 ^ 3)]       // ticked parts are flipped
+    [InlineData(1, "false", "false", "A,B", 7, 5 ^ 3 ^ 12)]
+    [InlineData(1, "false", "true", "B", 1, 5 ^ 12)]       // the material stays the game's
+    [InlineData(9, "true", "false", "B", 7, 5 ^ 12)]       // all variants
+    [InlineData(9, "false", "false", "B", 1, 0x3FF)]       // another variant: not this item
+    [InlineData(1, "false", "false", "B,Off", 1, 0x3FF)]   // switched off
+    public void Imc_groups_decide_the_moved_items_parts(int variant, string all, string onlyParts, string ticked, int material, int mask)
+    {
+        var json = $$"""
+            {"FileVersion":4,"Groups":[{"Name":"Parts","Type":"Imc","AllVariants":{{all}},"OnlyAttributes":{{onlyParts}},
+              "Identifier":{"ObjectType":"Equipment","PrimaryId":797,"Variant":{{variant}},"EquipSlot":"Body"},
+              "DefaultEntry":{"MaterialId":7,"DecalId":0,"VfxId":0,"MaterialAnimationId":0,"AttributeMask":5,"SoundId":0},
+              "Options":[{"Name":"A","AttributeMask":3},{"Name":"B","AttributeMask":12},{"Name":"Off","IsDisableSubMod":true}]}]}
+            """;
+        var read = Wardrobe.Core.Formats.Penumbra.PenumbraContentsReader.Parse(System.Text.Encoding.UTF8.GetBytes(json), new ModId("Shirt"));
+        var (game, mod, contents) = Setup();
+        contents = contents with { Options = [.. contents.Options, .. read.Options], ImcGroups = read.ImcGroups };
+        var keys = ticked.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(o => "Parts/" + o).ToList();
+        var plan = ReassignmentPlanner.Plan(new ReassignmentRequest(contents.Mod, Source, Target, keys), contents, new GameTables(game), mod.GetValueOrDefault);
+
+        var imc = plan.Meta.Single(m => m.Type == "Imc").Json;
+        Assert.Contains($"\"MaterialId\":{material},", imc);
+        Assert.Contains($"\"AttributeMask\":{mask},", imc);
     }
 
     [Fact]

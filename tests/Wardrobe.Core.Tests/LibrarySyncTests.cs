@@ -213,6 +213,12 @@ public class LibrarySyncServiceTests
         e.RaiseHealth(); // later health changes don't rescan the whole library
         await Task.Delay(100, Ct);
         Assert.Single(store.FullScans);
+
+        e.Health = new EngineHealth(EngineHealthState.Unavailable, "away", null);
+        e.RaiseHealth();
+        e.Health = new EngineHealth(EngineHealthState.Ready, "ok", "test");
+        e.RaiseHealth(); // mods may have changed while it was away
+        await WaitUntil(() => store.FullScans.Count == 2);
     }
 
     [Fact]

@@ -117,9 +117,12 @@ internal sealed class FakeEngine : IModEngine, IModCatalog, IModSettingsService,
     public Task<EngineResult<ModSettings?>> GetAsync(CollectionId collection, ModId mod, bool ignoreInheritance = false, CancellationToken ct = default)
         => Task.FromResult(EngineResult<ModSettings?>.Ok(SettingsStore.GetValueOrDefault((collection, mod))));
 
+    public bool FailSettings;
+
     public Task<EngineResult<IReadOnlyDictionary<ModId, ModSettings>>> GetAllAsync(CollectionId collection, bool ignoreInheritance = false, CancellationToken ct = default)
-        => Task.FromResult(EngineResult<IReadOnlyDictionary<ModId, ModSettings>>.Ok(
-            SettingsStore.Where(kv => kv.Key.Item1 == collection).ToDictionary(kv => kv.Key.Item2, kv => kv.Value)));
+        => Task.FromResult(FailSettings ? EngineResult<IReadOnlyDictionary<ModId, ModSettings>>.Fail(EngineStatus.Failed, "unreadable")
+            : EngineResult<IReadOnlyDictionary<ModId, ModSettings>>.Ok(
+            SettingsStore.Where(kv => kv.Key.Item1 == collection && !(HideInherited && ignoreInheritance && kv.Value.Inherited)).ToDictionary(kv => kv.Key.Item2, kv => kv.Value)));
 
     public Task<EngineResult> SetEnabledAsync(CollectionId collection, ModId mod, bool enabled, CancellationToken ct = default)
     {
@@ -135,6 +138,8 @@ internal sealed class FakeEngine : IModEngine, IModCatalog, IModSettingsService,
 
     public readonly List<(ModId Mod, int Priority)> SetPriorityCalls = new();
     public bool FailEnable;
+    /// <summary>Like Penumbra: asking without inheritance leaves inherited settings out.</summary>
+    public bool HideInherited;
     /// <summary>Settings a parent collection provides; SetInherit(true) falls back to these.</summary>
     public readonly Dictionary<ModId, ModSettings> ParentSettings = new();
     /// <summary>Overrides ResolveAsync (default: returns the game path, i.e. not overridden).</summary>

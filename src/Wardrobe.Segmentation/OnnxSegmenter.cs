@@ -25,6 +25,7 @@ public sealed class OnnxSegmenter : ISegmenter, IDisposable
     private readonly Action<string>? log;
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly Timer idle;
+    private readonly CancellationTokenSource stop = new(); // unloading ends a running removal
     private InferenceSession? session;
     private bool disposed;
 
@@ -42,6 +43,8 @@ public sealed class OnnxSegmenter : ISegmenter, IDisposable
 
     public async Task<AlphaMask> SegmentAsync(PixelImage image, CancellationToken ct = default)
     {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, stop.Token);
+        ct = linked.Token;
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -162,7 +165,9 @@ public sealed class OnnxSegmenter : ISegmenter, IDisposable
             return;
         disposed = true;
         idle.Dispose();
-        gate.Wait(TimeSpan.FromSeconds(10));
+        stop.Cancel();
+        if (!gate.Wait(TimeSpan.FromSeconds(10)))
+            return; // still in use: better left to the process than taken away under a running model
         session?.Dispose();
         session = null;
     }

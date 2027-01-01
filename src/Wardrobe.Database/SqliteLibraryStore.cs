@@ -15,6 +15,7 @@ public sealed class SqliteLibraryStore(WardrobeDatabase db) : ILibraryStore
         INSERT INTO mods (mod_dir, engine_guid, name, author, version, website, description, tags_json, first_seen, last_seen, removed_at)
         VALUES ($dir, $guid, $name, $author, $version, $website, $desc, $tags, $now, $now, NULL)
         ON CONFLICT(mod_dir) DO UPDATE SET
+            mod_dir     = excluded.mod_dir, -- the same folder in other capitals: everything else looks it up by this exact name
             engine_guid = excluded.engine_guid,
             name        = excluded.name,
             author      = excluded.author,
@@ -57,8 +58,6 @@ public sealed class SqliteLibraryStore(WardrobeDatabase db) : ILibraryStore
             using var c = db.Open();
             using var tx = c.BeginTransaction();
             var now = Stamp(DateTimeOffset.Now);
-            Upsert(c, tx, upserts, now, ct);
-
             var removed = 0;
             using (var cmd = c.CreateCommand())
             {
@@ -72,6 +71,8 @@ public sealed class SqliteLibraryStore(WardrobeDatabase db) : ILibraryStore
                     removed += cmd.ExecuteNonQuery();
                 }
             }
+
+            Upsert(c, tx, upserts, now, ct); // after the removals: a folder renamed only in capitals is both
 
             var result = new ScanResult(ScanKind.Incremental, startedAt, DateTimeOffset.Now, upserts.Count, upserts.Count - failed, failed, removed, null);
             RecordScan(c, tx, result);

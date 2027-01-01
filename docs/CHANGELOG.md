@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.3.2.0 — 2027-01-01
+- New "Always wear this item" in a mod's Wear tab: the item, for example your wedding ring, goes on with every outfit that puts gear on, also ones you save later. Your saved outfits stay as they are. Stop it there, or under Outfits > More > Always worn.
+- Mods with very plain textures are no longer refused as "suspicious". Files refused before are checked again and wait in Imports for you.
+- "Hide my weapon when it's put away" no longer makes your portraits look out of date, and outfits saved while it is on no longer remember the weapon as hidden. Outfits saved with it on before: save their look once more.
+- "Capture my current look" keeps an outfit's saved look when your current one can't be read.
+- "Capture my current look" on an outfit made from a Glamourer design now really puts that look on when you wear it.
+- "Undo" on the Outfits tab never puts one character's look on another.
+- If a mod's item can't be put on, the priority raised for it goes back by itself.
+- New outfits save your body scaling again when Customize+ started after Wardrobe.
+- A permanent copy from "Change item" keeps the textures and effects that the mod's other pieces share with the item you moved.
+- Removing a changed item puts back only that slot, and never on another character.
+- Undo puts raised priorities back in more cases: with the priority history off, and after several outfits in a row. Priorities and options you changed yourself stay.
+- Job automation also puts an outfit on when only its advanced dyes, glasses, hat, body scaling or heels are missing, or when another mod covers it. Before, it took the outfit for already worn.
+- A temporary Customize+ profile that an outfit put on is removed when you log in again, so it can no longer stay on by mistake. Wear the outfit again to get it back; a job rule with "on login" does that for you.
+- Change item uses the right file when two ticked options of a mod change the same one, and follows options that show or hide parts of an item.
+- Wearing an outfit never turns on a mod that the outfit leaves off, and only one outfit is put on at a time.
+- Automatic import no longer brings in the same mod twice, and no longer brings back a mod you deleted. It carries on when Penumbra was closed for a while.
+- Wardrobe notices when you choose another mod folder in Penumbra.
+- Many small fixes in the save window, pictures, variants, Studio, Imports and "Change item".
+
 ## 1.3.1.0 — 2026-12-25
 - New "Hide my weapon when it's put away" in Wardrobe's settings menu: your weapon or tool shows only while it is drawn, with every job and outfit. Only you see it this way, and the game's own setting stays as it is.
 

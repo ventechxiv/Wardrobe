@@ -58,6 +58,18 @@ public sealed class ModLibraryService : IDisposable
         }
     }
 
+    /// <summary>
+    /// The collection your character uses right now; the library is refreshed first when it still shows another one (just after changing
+    /// character). Ask this before changing anything.
+    /// </summary>
+    public async Task<CollectionInfo?> CurrentCollectionAsync(CancellationToken ct = default)
+    {
+        var live = await engine.Collections.GetLocalPlayerCollectionAsync(ct).ConfigureAwait(false);
+        if (snapshot.Collection is not { } known || (live.Value is { } now && now.Id != known.Id))
+            await RefreshAsync(ct).ConfigureAwait(false);
+        return snapshot.Collection;
+    }
+
     private async Task<LibrarySnapshot> LoadAsync(CancellationToken ct)
     {
         var mods = await engine.Mods.GetModsAsync(ct).ConfigureAwait(false);
@@ -111,6 +123,8 @@ public sealed class ModLibraryService : IDisposable
         var collection = snapshot.Collection;
         if (collection is null)
             return EngineResult.Fail(EngineStatus.InvalidArgument, "No collection selected.");
+        if (await CurrentCollectionAsync(ct).ConfigureAwait(false) is { } live && live.Id != collection.Id)
+            return EngineResult.Fail(EngineStatus.InvalidArgument, $"Your character uses the collection \"{live.Name}\" now, so nothing was changed. Try again.");
 
         var result = await engine.Settings.SetEnabledAsync(collection.Id, mod, enabled, ct).ConfigureAwait(false);
         if (result.IsSuccess)

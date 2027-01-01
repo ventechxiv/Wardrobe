@@ -43,6 +43,7 @@ public sealed class ModOptionsService : IDisposable
         this.library = library;
         this.priority = priority;
         engine.Changed += OnEngineChanged;
+        engine.HealthChanged += OnHealthChanged;
         library.Updated += OnLibraryUpdated;
         priority.Changed += MarkStale; // "Always on" marks
     }
@@ -120,6 +121,15 @@ public sealed class ModOptionsService : IDisposable
             MarkStale();
     }
 
+    /// <summary>Back after being away: what was read (or failed to be read) before no longer counts.</summary>
+    private void OnHealthChanged(EngineHealth health)
+    {
+        if (health.State != EngineHealthState.Ready)
+            return;
+        definitions.Clear();
+        MarkStale();
+    }
+
     private void OnEngineChanged(ModChange change)
     {
         // Setting changes keep the definition, except "Edited", which means the mod itself was edited.
@@ -171,13 +181,7 @@ public sealed class ModOptionsService : IDisposable
     }
 
     /// <summary>The collection your character uses right now; the library is refreshed first when it still shows another one.</summary>
-    private async Task<CollectionInfo?> CollectionAsync(CancellationToken ct)
-    {
-        var live = await engine.Collections.GetLocalPlayerCollectionAsync(ct).ConfigureAwait(false);
-        if (library.Snapshot.Collection is not { } known || (live.Value is { } now && now.Id != known.Id))
-            await library.RefreshAsync(ct).ConfigureAwait(false);
-        return library.Snapshot.Collection;
-    }
+    private Task<CollectionInfo?> CollectionAsync(CancellationToken ct) => library.CurrentCollectionAsync(ct);
 
     // ───────────── changing ─────────────
 
@@ -424,6 +428,7 @@ public sealed class ModOptionsService : IDisposable
     public void Dispose()
     {
         engine.Changed -= OnEngineChanged;
+        engine.HealthChanged -= OnHealthChanged;
         library.Updated -= OnLibraryUpdated;
         priority.Changed -= MarkStale;
     }

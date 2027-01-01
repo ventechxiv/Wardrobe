@@ -21,7 +21,8 @@ public static class PackageInspector
     public static readonly IReadOnlySet<string> PartialExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         { ".crdownload", ".part", ".partial", ".tmp", ".download", ".opdownload", ".!ut", ".aria2" };
 
-    public sealed record Limits(int MaxEntries = 20_000, long MaxTotalUncompressed = 8L << 30, double MaxRatio = 200, long RatioCheckMinSize = 1 << 20, int MaxMetadataBytes = 4 << 20);
+    /// <summary>No limit on how well one file compresses: plain mask and normal textures of real mods reach 1000:1. The total size is what counts.</summary>
+    public sealed record Limits(int MaxEntries = 20_000, long MaxTotalUncompressed = 8L << 30, int MaxMetadataBytes = 4 << 20);
 
     public static readonly Limits Default = new();
 
@@ -138,8 +139,6 @@ public static class PackageInspector
             total += e.Length;
             if (total > limits.MaxTotalUncompressed)
                 return Rejected($"Archive would unpack to more than {limits.MaxTotalUncompressed >> 30} GB.");
-            if (e.Length >= limits.RatioCheckMinSize && e.CompressedLength > 0 && (double)e.Length / e.CompressedLength > limits.MaxRatio)
-                return Rejected($"Suspicious compression ratio for \"{e.FullName}\" ({e.Length / e.CompressedLength}:1).");
         }
 
         ZipArchiveEntry? Root(string name)

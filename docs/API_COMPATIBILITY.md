@@ -144,11 +144,20 @@ Job automation (2026-12-05):
 - `StateFinalized` (label `Glamourer.StateFinalized`, `StateFinalized.Subscriber(pi, Action<nint, StateFinalizationType>)`, 2.8.2 package): Wardrobe only listens for `ReapplyAutomation` / `RevertAutomation` on the local player's address (`IObjectTable.LocalPlayer.Address`) to say that Glamourer's automation changed the look after Wardrobe's. It never reacts by re-applying.
 - Glamourer's automation sets are **not** available over IPC. Wardrobe reads `pluginConfigs/Glamourer/automation.json` read-only (shared read, cached by write time) to warn about overlapping job sets; it never writes or changes Glamourer's automation. Shape checked on the user's file: `{Version, Data:[{Name, Enabled, Priority, Identifier{Type, PlayerName, HomeWorld}, Designs[{Design, Type, Conditions{JobGroup}}]}]}`; `JobGroup` is a ClassJobCategory row (a design without it counts as row 1, all classes). Rows are mapped to jobs through `ClassJobCategory`'s per-job bool columns (named after the job abbreviations in Lumina).
 
+"Always wear this item" (2027-01-01), read in Glamourer 1.7.1.3 (`StateEditor.ApplyDesign`, behaviour only): a `Materials` row with `Enabled` and `Revert` true
+takes the row that is there off, and does nothing where there is none. Rows a design brings are kept for whatever the slot loads next.
+
 "Wear all" / "Remove all" (2026-12-23) use the same calls. Read in Glamourer's `ItemsApi` / `ItemManager` (upstream main, behaviour only):
 `SetItem` always sets the dyes to the given list (missing ones become 0), so Wardrobe reads the look first and passes both dyes; the
 item ids `GetState` reports for an empty slot ("Nothing", Smallclothes) and for model-only items are accepted back; both ring slots take ring items; it returns
 Success without checking that the change went through, so Wardrobe reads the look again. A restored slot is a manual Glamourer change, like
 every `SetItem`: it no longer follows the gear you really wear until Glamourer reverts it.
+
+Which option wins a file inside one Penumbra mod (2027-01-01, read in Penumbra's `Mod.GetData` / `MultiModGroup.AddData`, branch testing, behaviour only):
+the group with the higher `Priority`, on a tie the later group; inside a Multi group the option with the higher `Priority`, on a tie the earlier
+option; `DefaultData` last. Metadata goes the same way. Missing `Priority` in `meta.json` = 0.
+Imc groups (`ImcModGroup.AddData`): `DefaultEntry` with its `AttributeMask` XORed with that of every ticked option; `OnlyAttributes` takes the rest
+from the game's entry; `AllVariants` sets every variant; a ticked disable option switches the group off. `DefaultSettings` is a bit mask.
 
 No preview-without-changing-live-state API exists. "Preview" in Wardrobe therefore means
 apply-then-revert, and the UI must say so.
@@ -170,17 +179,24 @@ the installed DLL's strings (2026-12-05). Wardrobe requires breaking version 6.
 | `CustomizePlus.Profile.DisableTemplateByUniqueId` | `(Guid profile, Guid template) → int ec` | restore (untick), undo |
 | `CustomizePlus.Profile.SetTemporaryProfileOnCharacter` | `(ushort, string json) → (int ec, Guid?)` | fallback restore (profile or ticked template deleted) |
 | `CustomizePlus.Profile.DeleteTemporaryProfileOnCharacter` | `(ushort) → int ec` | undo, unload |
+| `CustomizePlus.Profile.DeleteTemporaryProfileByUniqueId` | `(Guid) → int ec` (2.2.1.3, checked 2027-01-01) | undo, unload, login: the profile Wardrobe set |
 | `CustomizePlus.Profile.OnUpdate` | event `(ushort, Guid)` | change notice |
 
 Error codes used: 0 Success, 3 ProfileNotFound, 4 InvalidArgument (template not in that profile) (a temporary profile set by another plugin also reads as not found by id). Profiles and
 templates are never created or deleted, and template contents are never edited; only the saved templates are ticked or unticked (Customize+ saves that itself); Customize+'s files are never read or written. `/customize` opens its window.
+
+`GetActiveProfileIdOnCharacter` and `GetByUniqueId` leave temporary profiles out (upstream source, 2027-01-01), so neither tells whether Wardrobe's is still set.
+
+## Another plugin stopping (Dalamud 15, installed assembly and upstream source, 2027-01-01)
+`IDalamudPluginInterface.ActivePluginsChanged` with `Kind == PluginListInvalidationKind.Unloaded` and `AffectedInternalNames`: sent for each plugin that stops,
+also during an update or reload, before it runs again. Used for `CustomizePlus` and `SimpleHeels`, which keep what Wardrobe sets in memory only.
 
 ## Simple Heels (installed 0.11.1.14, API 2.5) — optional
 
 Raw call gates, labels from Simple Heels' `ApiProvider.cs`, checked against the installed DLL (2026-12-05). Wardrobe requires major 2.
 `SimpleHeels.ApiVersion` → `(int, int)`; `SimpleHeels.GetLocalPlayer` → `string` (JSON character data: `DefaultOffset` omitted when 0,
 `TempOffset`, `EmoteConfigs`); `SimpleHeels.RegisterPlayer(int objectIndex, string json)` (action; assigned data replaces the previous
-assignment); `SimpleHeels.UnregisterPlayer(int)`; events `SimpleHeels.LocalChanged(string)` and `SimpleHeels.Ready()`. The user's
+assignment); `SimpleHeels.UnregisterPlayer(int)`; events `SimpleHeels.LocalChanged(string)` and `SimpleHeels.Ready()` (sent once per start; assigned data is kept in memory only, upstream source 2027-01-01). The user's
 configuration is never edited. Not reported: whether the character config is disabled, model-embedded offsets, sitting/sleeping
 offsets. `/heels` opens its window.
 
@@ -196,9 +212,12 @@ Screenshot editor (Dalamud.xml, API 15, checked 2026-12-05): `ITextureProvider.G
 
 In-game screenshots (Dalamud.xml / FFXIVClientStructs.xml in the dev hooks folder, checked 2026-12-05): `ITextureProvider.CreateFromImGuiViewportAsync(ImGuiViewportTextureArgs { ViewportId = ImGui.GetMainViewport().ID, TakeBeforeImGuiRender = true })` — the game's rendered frame before Dalamud/plugin ImGui is drawn, at render resolution (no desktop capture, no hooks of our own); saved with `ITextureReadbackProvider.SaveToFileAsync` (PNG); a black frame is refused (`GetRawImageAsync` + `FrameCheck`). HUD: state from `IGameGui.GameUiHidden`; hidden/shown with ClientStructs `UIModule.Instance()->GetRaptureAtkModule()->SetUiVisibility(bool)` (the game's own UI toggle), only on the framework thread and restored only if Wardrobe hid it. Escape: `IKeyState[VirtualKey.ESCAPE]`. Sound: ClientStructs `UIGlobals.PlayChatSoundEffect(6)`. `IUiBuilder.DisableGposeUiHide = true` keeps Wardrobe usable in GPose. Not used: the game's native screenshot task (`FFXIVClientStructs...Photo.ScreenShot`, only internal fields, no supported request API) and the game's screenshot folder. Limits: the game's "screenshot size" setting does not apply (capture is at render resolution); ReShade applies its effects when the frame is presented, after this copy, so they are most likely not in the picture (not tested).
 
-## FFXIVClientStructs: hiding the weapon (installed assembly; confirmed in game by the user, 2026-12-25)
-`Character.DrawData` (`DrawDataContainer`): `HideWeapons(bool)` (by signature; the game's own "hide weapons when sheathed", on the character only) and
-`IsWeaponHidden`. Glamourer hooks `HideWeapons` and can change its answer.
+## FFXIVClientStructs: hiding the weapon (installed assembly and the game's code, 2026-12-31; not seen in game yet)
+`Character.DrawData` (`DrawDataContainer`): `WeaponData` (3) and `UnkWeaponData` (1) of `DrawObjectData`, each with `IsHidden` (bit 1 of `State`, 0x60) and
+`Weapon` (`DrawObject.IsVisible`). `Character.IsWeaponDrawn`, `Mode` (`CharacterModes`), `TransformationId`; `IClientState.IsGPosing`, object 201 = the copy in group pose.
+Read in the game's code: `HideWeapons(bool)` writes `IsWeaponHidden` and `IsHidden` on every weapon, then asks one function whether each weapon shows.
+That function reads `State`, not `IsWeaponHidden`, and ignores `IsHidden` for a weapon in hand and for tools at work. Wardrobe sets `IsHidden` only.
+Not used any more (1.3.1.0 did): `HideWeapons`, because portraits and Glamourer read `IsWeaponHidden` and Glamourer hooks the call.
 
 ## Game data (Lumina, bundled with Dalamud) — verified 2026-12-01
 

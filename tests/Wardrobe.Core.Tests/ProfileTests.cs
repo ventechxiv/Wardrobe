@@ -227,12 +227,169 @@ public sealed class OutfitSmartPriorityTests
         Assert.Equal(3, engine.SettingsStore[(coll, new ModId("Boots"))].Priority);  // only shares with Skirt: untouched
         Assert.Equal(10, engine.SettingsStore[(coll, new ModId("Rival"))].Priority);
         Assert.True(engine.SettingsStore[(coll, new ModId("Rival"))].Enabled);
-        Assert.Single(outfits.LastApply!.PriorityTransactions!);
+        Assert.Single(outfits.LastApply!.Raises!);
 
         var undone = await outfits.UndoAsync(Ct);
         Assert.Empty(undone.Problems);
         Assert.Equal((false, 0), (engine.SettingsStore[(coll, new ModId("Skirt"))].Enabled, engine.SettingsStore[(coll, new ModId("Skirt"))].Priority));
         Assert.False(engine.SettingsStore[(coll, new ModId("Boots"))].Enabled);
+    }
+
+    /// <summary>Skirt (off) and Cover (on, same file) in a collection, with Smart Priority and without history.</summary>
+    private static async Task<(FakeEngine Engine, OutfitService Outfits, ModLibraryService Lib, LibrarySyncService Sync, CategoryIndex Index, CollectionId Coll)> Ranked()
+    {
+        var engine = new FakeEngine
+        {
+            Caps = new EngineCapabilitySetBuilder()
+                .Supported(EngineCapability.EnumerateMods).Supported(EngineCapability.ReadModSettings).Supported(EngineCapability.SetModEnabled)
+                .Supported(EngineCapability.SetModPriority).Supported(EngineCapability.SetModOptions).Supported(EngineCapability.ReadCollectionAssignments).Build(),
+        };
+        var coll = engine.LocalCollection!.Id;
+        var priorityStore = new MemoryPriorityStore();
+        foreach (var id in new[] { "Skirt", "Cover" })
+        {
+            engine.InstalledMods[new ModId(id)] = id;
+            engine.Contents[new ModId(id)] = priorityStore.Stored[new ModId(id)] = Fixtures.Contents(id, [Fixtures.Dwn]);
+        }
+
+        engine.SettingsStore[(coll, new ModId("Cover"))] = Fixtures.On(4);
+        var store = new RecordingStore();
+        var lib = new ModLibraryService(engine);
+        await lib.RefreshAsync(Ct);
+        var sync = new LibrarySyncService(engine, lib, new LibraryIndexer(engine, store));
+        var index = new CategoryIndex(store, sync);
+        var priority = new SmartPriorityService(engine, lib, priorityStore, priorityStore, TimeSpan.Zero);
+        await priority.SaveSettingsAsync(priority.Settings with { RecordHistory = false }, Ct);
+        return (engine, new OutfitService(engine, lib, index, new MemoryOutfitStore(), null, priority), lib, sync, index, coll);
+    }
+
+    private static Outfit Look(string mod, LookParts? parts = null) => new(0, mod, [new OutfitMod(new ModId(mod), mod, Fixtures.NoOptions)],
+        OutfitPlanner.DefaultScope, null, null, null, DateTimeOffset.Now, DateTimeOffset.Now,
+        Snapshot: parts is { } p ? new OutfitSnapshot(CaptureMode.CompleteOutfit, p, null, [], null) : null);
+
+    [Fact]
+    public async Task An_outfit_that_leaves_mods_off_never_turns_one_on_while_ranking()
+    {
+        var (engine, outfits, lib, sync, index, coll) = await Ranked();
+        using var _ = lib;
+        using var __ = sync;
+        using var ___ = index;
+        await outfits.ApplyAsync(await outfits.PlanAsync(Look("Skirt", LookParts.ModOptions), Ct), new HashSet<ModId>(), Ct);
+        Assert.False(engine.SettingsStore.TryGetValue((coll, new ModId("Skirt")), out var s) && s.Enabled);
+    }
+
+    [Fact]
+    public async Task An_outfit_covered_by_a_mod_it_does_not_switch_off_still_needs_wearing()
+    {
+        var (engine, outfits, lib, sync, index, coll) = await Ranked();
+        using var _ = lib;
+        using var __ = sync;
+        using var ___ = index;
+        async Task<bool> Worn() => await outfits.FullyAppliedAsync(await outfits.PlanAsync(Look("Skirt"), Ct), Ct);
+        Assert.False(await Worn());
+        await outfits.ApplyAsync(await outfits.PlanAsync(Look("Skirt"), Ct), new HashSet<ModId>(), Ct);
+        Assert.True(await Worn());
+
+        await engine.SetPriorityAsync(coll, new ModId("Cover"), 9, Ct);
+        await lib.RefreshAsync(Ct);
+        var plan = await outfits.PlanAsync(Look("Skirt"), Ct);
+        Assert.Empty(plan.Changes);
+        Assert.False(await Worn());
+        Assert.Equal(5, engine.SettingsStore[(coll, new ModId("Skirt"))].Priority); // only looked
+        await outfits.ApplyAsync(plan, new HashSet<ModId>(), Ct);
+        Assert.True(await Worn());
+    }
+
+    [Fact]
+    public async Task Undoing_outfits_puts_raised_priorities_back_without_history_and_after_a_later_outfit()
+    {
+        var (engine, outfits, lib, sync, index, coll) = await Ranked();
+        using var _ = lib;
+        using var __ = sync;
+        using var ___ = index;
+        var skirt = (coll, new ModId("Skirt"));
+        await outfits.ApplyAsync(await outfits.PlanAsync(Look("Skirt"), Ct), new HashSet<ModId>(), Ct);
+        Assert.Equal(5, engine.SettingsStore[skirt].Priority);
+        var first = outfits.LastApply!;
+        await engine.SetEnabledAsync(coll, new ModId("Skirt"), false, Ct); // a later outfit switched it off
+        var second = first with { Before = [(new ModId("Skirt"), true, Fixtures.NoOptions)], Raises = null };
+
+        var back = await outfits.RestoreAsync(UndoRecords.Merge(first, second), Ct);
+        Assert.Empty(back.Problems);
+        Assert.Equal((false, 0), (engine.SettingsStore[skirt].Enabled, engine.SettingsStore[skirt].Priority));
+        Assert.Null(outfits.LastApply); // nothing of the last outfit is left to undo
+    }
+
+    [Fact]
+    public void Merged_records_know_one_way_back_per_priority()
+    {
+        var c = new CollectionInfo(new CollectionId(Guid.NewGuid()), "c");
+        ModId a = new("A"), b = new("B");
+        PriorityRaise Raise(ModId m, int from, int to) => new(m, m.Directory, c, from, to, true, false, []);
+        var first = new UndoRecord("1", c, [], null, DateTimeOffset.Now, Raises: [Raise(a, 0, 5)], PrioritiesBefore: [(b, 1)]);
+        var second = new UndoRecord("2", c, [], null, DateTimeOffset.Now, Raises: [Raise(b, 9, 12)], PrioritiesBefore: [(a, 5)]);
+        var merged = UndoRecords.Merge(first, second);
+        Assert.Equal(a, Assert.Single(merged.Raises!).Mod); // back to 5, then lowered to 0
+        Assert.Equal([(b, 1), (a, 5)], merged.PrioritiesBefore!);
+    }
+
+    [Theory]
+    [InlineData(5, 0)] // still Wardrobe's raise: back to before it
+    [InlineData(7, 7)] // the user chose 7 in between: kept
+    public async Task Restoring_past_a_raise_and_a_set_priority_keeps_what_the_user_chose(int between, int expected)
+    {
+        var (engine, outfits, lib, sync, index, coll) = await Ranked();
+        using var _1 = lib;
+        using var _2 = sync;
+        using var _3 = index;
+        ModId skirt = new("Skirt");
+        await outfits.ApplyAsync(await outfits.PlanAsync(Look("Skirt"), Ct), new HashSet<ModId>(), Ct);
+        var first = outfits.LastApply!;
+        var second = first with { Before = [(skirt, true, Fixtures.NoOptions)], Raises = null, PrioritiesBefore = [(skirt, between)] };
+        await engine.SetPriorityAsync(coll, skirt, 20, Ct); // the second outfit's own priority
+        await outfits.RestoreAsync(UndoRecords.Merge(first, second), Ct);
+        Assert.Equal(expected, engine.SettingsStore[(coll, skirt)].Priority);
+    }
+
+    [Fact]
+    public async Task An_outfit_refused_because_settings_cannot_be_read_is_not_worn()
+    {
+        var (engine, outfits, lib, sync, index, _) = await Ranked();
+        using var _1 = lib;
+        using var _2 = sync;
+        using var _3 = index;
+        var plan = await outfits.PlanAsync(Look("Skirt"), Ct);
+        engine.FailSettings = true;
+        Assert.False((await outfits.ApplyAsync(plan, new HashSet<ModId>(), Ct)).Worn);
+        Assert.Null(outfits.LastApply);
+    }
+
+    [Fact]
+    public void Merged_records_keep_following_a_parent_and_never_mix_collections()
+    {
+        var c = new CollectionInfo(new CollectionId(Guid.NewGuid()), "c");
+        ModId a = new("A");
+        var raised = new UndoRecord("1", c, [], "first", DateTimeOffset.Now, Raises: [new PriorityRaise(a, "A", c, 0, 5, true, true, [])]);
+        var set = new UndoRecord("2", c, [(a, true, Fixtures.NoOptions)], "second", DateTimeOffset.Now, PrioritiesBefore: [(a, 5)]);
+        Assert.True(Assert.Single(UndoRecords.Merge(raised, set).Raises!).WasInherited);
+
+        var other = set with { Collection = new CollectionInfo(new CollectionId(Guid.NewGuid()), "other") };
+        var merged = UndoRecords.Merge(raised, other);
+        Assert.Equal((other.Collection, "first"), (merged.Collection, merged.GlamourerState));
+        Assert.Null(merged.Raises);
+    }
+
+    [Fact]
+    public async Task Switching_a_mod_is_refused_when_the_character_changed_collection_meanwhile()
+    {
+        var (engine, _, lib, sync, index, coll) = await Ranked();
+        using var _1 = lib;
+        using var _2 = sync;
+        using var _3 = index;
+        engine.LocalCollection = new CollectionInfo(new CollectionId(Guid.NewGuid()), "Alt");
+        Assert.False((await lib.SetEnabledAsync(new ModId("Cover"), false, Ct)).IsSuccess);
+        Assert.True(engine.SettingsStore[(coll, new ModId("Cover"))].Enabled);
+        Assert.Equal("Alt", lib.Snapshot.Collection!.Name); // the next try acts on what is shown
     }
 
     [Fact]

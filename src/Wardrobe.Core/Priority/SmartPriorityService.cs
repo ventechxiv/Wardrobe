@@ -98,13 +98,7 @@ public sealed class SmartPriorityService
     public async Task<(PlanRequest? Request, string? Error)> PrepareAsync(ModId mod, bool allowProtectedOverride = false, CancellationToken ct = default,
         IReadOnlySet<ModId>? ignore = null)
     {
-        var collection = library.Snapshot.Collection;
-        if (collection is null)
-        {
-            await library.RefreshAsync(ct).ConfigureAwait(false);
-            collection = library.Snapshot.Collection;
-        }
-
+        var collection = await library.CurrentCollectionAsync(ct).ConfigureAwait(false);
         if (collection is null)
             return (null, "No collection is active for your character (are you logged in?).");
 
@@ -154,13 +148,7 @@ public sealed class SmartPriorityService
 
     public async Task<(ConflictReport? Report, string? Error)> AnalyzeCollectionAsync(CancellationToken ct = default)
     {
-        var collection = library.Snapshot.Collection;
-        if (collection is null)
-        {
-            await library.RefreshAsync(ct).ConfigureAwait(false);
-            collection = library.Snapshot.Collection;
-        }
-
+        var collection = await library.CurrentCollectionAsync(ct).ConfigureAwait(false);
         if (collection is null)
             return (null, "No collection is active for your character (are you logged in?).");
 
@@ -343,6 +331,8 @@ public sealed class SmartPriorityService
 
     public Task<IReadOnlyList<ModTransaction>> GetHistoryAsync(int limit = 200, CancellationToken ct = default) => store.GetTransactionsAsync(limit, ct);
 
+    public const string AlreadyUndone = "Already undone.";
+
     /// <summary>Puts every change of a transaction back. Settings changed since are skipped unless <paramref name="force"/>.</summary>
     public async Task<UndoResult> UndoAsync(long transactionId, bool force = false, CancellationToken ct = default)
     {
@@ -353,7 +343,7 @@ public sealed class SmartPriorityService
             if (tx is null)
                 return new(0, [], ["That history entry no longer exists."]);
             if (tx.UndoneAt is not null)
-                return new(0, [], ["Already undone."]);
+                return new(0, [], [AlreadyUndone]);
             return await UndoOneAsync(tx, force, ct).ConfigureAwait(false);
         }
         finally
@@ -436,7 +426,7 @@ public sealed class SmartPriorityService
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var collection = library.Snapshot.Collection;
+            var collection = await library.CurrentCollectionAsync(ct).ConfigureAwait(false);
             if (collection is null)
                 return new(0, [], ["No collection is active."]);
             var changes = (await store.GetTransactionsAsync(int.MaxValue, ct).ConfigureAwait(false))
@@ -515,7 +505,7 @@ public sealed class SmartPriorityService
     private async Task<EngineResult> RestoreAsync(CollectionId collection, PriorityChange c, CancellationToken ct)
     {
         if (c.PreviousInherited && engine.Capabilities.Supports(EngineCapability.SetModInheritance))
-            return await engine.Settings.SetInheritAsync(collection, c.Mod, true, ct).ConfigureAwait(false);
+            return await InheritAgainAsync(collection, c, ct).ConfigureAwait(false);
 
         var p = await engine.Settings.SetPriorityAsync(collection, c.Mod, c.PreviousPriority, ct).ConfigureAwait(false);
         if (!p.IsSuccess)
@@ -523,11 +513,42 @@ public sealed class SmartPriorityService
         return c.PreviousEnabled == c.NewEnabled ? p : await engine.Settings.SetEnabledAsync(collection, c.Mod, c.PreviousEnabled, ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Back to inheriting drops the mod's own settings, so options you chose since are compared with the inherited ones and kept: then the mod
+    /// keeps settings of its own, with the earlier priority and state.
+    /// </summary>
+    private async Task<EngineResult> InheritAgainAsync(CollectionId collection, PriorityChange c, CancellationToken ct)
+    {
+        var mine = await engine.Settings.GetAsync(collection, c.Mod, false, ct).ConfigureAwait(false);
+        var r = await engine.Settings.SetInheritAsync(collection, c.Mod, true, ct).ConfigureAwait(false);
+        if (!r.IsSuccess || mine.Value is not { Inherited: false } own)
+            return r;
+        var parent = await engine.Settings.GetAsync(collection, c.Mod, false, ct).ConfigureAwait(false);
+        if (!parent.IsSuccess)
+            return r;
+        var chosen = own.SelectedOptions.Where(kv => parent.Value?.SelectedOptions.TryGetValue(kv.Key, out var o) != true
+                                                     || !o!.ToHashSet(StringComparer.Ordinal).SetEquals(kv.Value)).ToList();
+        if (chosen.Count == 0)
+            return r;
+        foreach (var (group, options) in chosen)
+        {
+            var set = await engine.Settings.SetOptionsAsync(collection, c.Mod, group, options, ct).ConfigureAwait(false);
+            if (!set.IsSuccess && set.Status != EngineStatus.NothingChanged)
+                return set;
+        }
+
+        var p = await engine.Settings.SetPriorityAsync(collection, c.Mod, c.PreviousPriority, ct).ConfigureAwait(false);
+        if (!p.IsSuccess && p.Status != EngineStatus.NothingChanged)
+            return p;
+        var e = await engine.Settings.SetEnabledAsync(collection, c.Mod, c.PreviousEnabled, ct).ConfigureAwait(false);
+        return e.IsSuccess || e.Status != EngineStatus.NothingChanged ? e : r;
+    }
+
     // ───────────── normalisation ─────────────
 
     public async Task<(IReadOnlyList<NormalizationStep> Steps, string? Problem)> PlanNormalizationAsync(CancellationToken ct = default)
     {
-        var collection = library.Snapshot.Collection;
+        var collection = await library.CurrentCollectionAsync(ct).ConfigureAwait(false);
         if (collection is null)
             return ([], "No collection is active.");
         var own = await engine.Settings.GetAllAsync(collection.Id, ignoreInheritance: true, ct).ConfigureAwait(false);
@@ -536,7 +557,16 @@ public sealed class SmartPriorityService
         var names = library.Snapshot.Mods.ToDictionary(m => m.Id, m => m.Name);
         var protections = (await store.GetProtectionsAsync(ct).ConfigureAwait(false))
             .GroupBy(p => p.Mod).ToDictionary(g => g.Key, g => (IReadOnlyList<ProtectionKind>)g.Select(p => p.Kind).ToList());
-        return PriorityNormalizer.Plan(own.Value.Select(kv => (kv.Key, names.GetValueOrDefault(kv.Key, kv.Key.Directory), kv.Value)).ToList(), protections);
+        var (steps, problem) = PriorityNormalizer.Plan(own.Value.Select(kv => (kv.Key, names.GetValueOrDefault(kv.Key, kv.Key.Directory), kv.Value)).ToList(), protections);
+        if (problem is not null || steps.Count == 0)
+            return (steps, problem);
+        var all = await engine.Settings.GetAllAsync(collection.Id, ignoreInheritance: false, ct).ConfigureAwait(false);
+        if (!all.IsSuccess || all.Value is null)
+            return ([], all.Message ?? all.Status.ToString());
+        var inherited = all.Value.Where(kv => kv.Value is { Inherited: true, Enabled: true }).Select(kv => kv.Value.Priority).Distinct().ToList();
+        return steps.Any(s => inherited.Any(p => s.From.CompareTo(p) != s.To.CompareTo(p)))
+            ? (steps, "This collection also uses mods from another collection it inherits from. Renumbering would change which of them wins, so nothing can be renumbered here.")
+            : (steps, null);
     }
 
     /// <summary>Applies a normalisation the user confirmed; recorded as one transaction so it can be undone.</summary>
@@ -545,7 +575,7 @@ public sealed class SmartPriorityService
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var collection = library.Snapshot.Collection;
+            var collection = await library.CurrentCollectionAsync(ct).ConfigureAwait(false);
             if (collection is null)
                 return new(0, [], ["No collection is active."]);
             var own = await engine.Settings.GetAllAsync(collection.Id, ignoreInheritance: true, ct).ConfigureAwait(false);

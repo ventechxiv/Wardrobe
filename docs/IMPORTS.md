@@ -27,8 +27,8 @@ Verified facts this design relies on (2026-12-01):
    - **Containers are imported whole** (user's choice, 2026-12-01): state Ready, "Import all (N)" imports every package inside
      one after another (each copied out to Wardrobe's staging folder, checked again, then handed to Penumbra; nothing is
      extracted into Downloads); "Only this" still imports a single package. Auto-import treats containers like packages.
-   - Limits on every zip: max 20,000 entries, max 8 GB declared uncompressed, max compression ratio 200:1 for entries over
-     1 MB, entry names with `..`, a root, or a drive are rejected (zip-slip).
+   - Limits on every zip: max 20,000 entries, max 8 GB declared uncompressed (no ratio limit: plain textures of real mods reach
+     1000:1), entry names with `..`, a root, or a drive are rejected (zip-slip).
 4. **Hash** (SHA-256, streamed) to recognise a file already seen or imported.
 5. **Decide** (step 2): auto-import a valid package or archive of packages that is not known by hash and whose name does not
    match an installed mod; everything else waits for the user.

@@ -3,9 +3,11 @@ using Wardrobe.Contracts.Equipment;
 using Wardrobe.Contracts.GameData;
 using Wardrobe.Contracts.Library;
 using Wardrobe.Contracts.Outfits;
+using Wardrobe.Contracts.Profiles;
 using Wardrobe.Contracts.Reassignment;
 using Wardrobe.Core.GameData;
 using Wardrobe.Core.Library;
+using Wardrobe.Core.Outfits;
 
 namespace Wardrobe.Core.Reassignment;
 
@@ -49,11 +51,12 @@ public sealed class ReassignmentService : IDisposable
     private readonly string workFolder;
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly Dictionary<long, ReassignmentStatus> statuses = new();
-    private readonly Dictionary<long, string> wearUndo = new();
+    private readonly Dictionary<long, WornBefore> wearUndo = new();
+    private readonly ICurrentCharacterSource? character;
     private EngineHealthState lastHealth = EngineHealthState.NotInitialized;
 
     public ReassignmentService(IModEngine engine, GameTables tables, GameDataHolder gameData, CategoryIndex categories,
-        IReassignmentStore? store = null, IGlamourerBridge? glamourer = null, string? workFolder = null)
+        IReassignmentStore? store = null, IGlamourerBridge? glamourer = null, string? workFolder = null, ICurrentCharacterSource? character = null)
     {
         this.engine = engine;
         this.tables = tables;
@@ -61,11 +64,15 @@ public sealed class ReassignmentService : IDisposable
         this.categories = categories;
         this.store = store;
         this.glamourer = glamourer;
+        this.character = character;
         this.workFolder = workFolder ?? Path.Combine(Path.GetTempPath(), "Wardrobe", "reassignments");
         engine.HealthChanged += OnHealthChanged;
     }
 
     public event Action? Changed;
+
+    /// <summary>What one slot of one character showed before an item change was put on.</summary>
+    private sealed record WornBefore(ulong? Who, SlotLook Look);
 
     public IReadOnlyList<ReassignmentStatus> Statuses
     {
@@ -326,7 +333,7 @@ public sealed class ReassignmentService : IDisposable
         }
     }
 
-    /// <summary>Removes the temporary mod and its files, forgets it, and restores the previous Glamourer look when it was worn.</summary>
+    /// <summary>Removes the temporary mod and its files, forgets it, and puts the slot back as it was when the item is still worn on the same character.</summary>
     public async Task<string?> RemoveAsync(long id, CancellationToken ct = default)
     {
         await gate.WaitAsync(ct).ConfigureAwait(false);
@@ -354,16 +361,25 @@ public sealed class ReassignmentService : IDisposable
             lock (statuses)
                 statuses.Remove(id);
 
-            string? undoWear;
+            WornBefore? undoWear;
             lock (wearUndo)
+            {
                 wearUndo.Remove(id, out undoWear);
+                if (undoWear is { } before && WornWithSameTarget(status) is { } other)
+                {
+                    // Another change shows the same item, which stays on: that one now remembers what was worn before.
+                    HandOver(before, status.Saved.Target.ItemId);
+                    wearUndo.TryAdd(other, before);
+                    undoWear = null;
+                }
+            }
+
             if (undoWear is not null && glamourer is { } g)
             {
                 if (!g.IsAvailable)
                     await g.RefreshAsync(ct).ConfigureAwait(false);
-                var r = await g.ApplyPlayerStateAsync(undoWear, ct).ConfigureAwait(false);
-                if (!r.Ok)
-                    error = $"Removed, but your previous Glamourer look could not be restored: {r.Error}";
+                if (await TakeOffAsync(g, undoWear, status.Saved.Target.ItemId, ct).ConfigureAwait(false) is { } why)
+                    error = $"Removed, but the item you wore before could not be put back: {why}";
             }
 
             await engine.Redraw.RedrawAsync(RedrawScope.LocalPlayer, null, ct).ConfigureAwait(false);
@@ -416,7 +432,11 @@ public sealed class ReassignmentService : IDisposable
                     continue;
                 }
 
-                Set(await RegisterAsync(s, plan, prepared.Folder!, ct).ConfigureAwait(false));
+                bool worn;
+                lock (statuses)
+                    worn = statuses.TryGetValue(s.Id, out var was) && was.Worn; // Penumbra coming back does not take the item off
+                var next = await RegisterAsync(s, plan, prepared.Folder!, ct).ConfigureAwait(false);
+                Set(next with { Worn = worn && next.State == ReassignmentState.Applied });
             }
         }
         finally
@@ -505,14 +525,74 @@ public sealed class ReassignmentService : IDisposable
         if (!glamourer.IsAvailable || GearSlots.FromCode(status.Saved.Target.SlotCode) is not { } slot)
             return status with { Message = status.Message + $" The item was not put on: {glamourer.Status}" };
         var g = glamourer;
-        var (saveResult, state) = await g.GetPlayerStateAsync(ct).ConfigureAwait(false);
+        var (saveResult, state) = await g.GetPlayerStateJsonAsync(ct).ConfigureAwait(false);
         var set = await g.SetItemAsync(slot, status.Saved.Target.ItemId, ct).ConfigureAwait(false);
         if (!set.Ok)
             return status with { Message = status.Message + $" Glamourer could not put {status.Saved.Target.Name} on: {set.Error}" };
-        if (saveResult.Ok && state is not null)
+        if (saveResult.Ok && state is not null && Look(state) is { } look && look.Gear.TryGetValue(slot, out var had) && had.ItemId != status.Saved.Target.ItemId)
+        {
+            var who = await WhoAsync(ct).ConfigureAwait(false);
             lock (wearUndo)
-                wearUndo.TryAdd(status.Saved.Id, state); // keep the look from before the first wear
+            {
+                if (wearUndo.TryGetValue(status.Saved.Id, out var first))
+                    HandOver(first, status.Saved.Target.ItemId); // worn again over another change
+                wearUndo[status.Saved.Id] = new WornBefore(who, look.At(slot));
+            }
+        }
+
         return status with { Worn = true, Message = status.Message + $" Wearing {status.Saved.Target.Name}." };
+    }
+
+    private async Task<ulong?> WhoAsync(CancellationToken ct)
+        => character is null ? null : (await character.GetAsync(ct).ConfigureAwait(false))?.ContentId;
+
+    /// <summary>Puts the slot back, unless another character is here or the slot shows something else by now. Null when nothing went wrong.</summary>
+    private async Task<string?> TakeOffAsync(IGlamourerBridge g, WornBefore before, ulong target, CancellationToken ct)
+    {
+        if (before.Who != await WhoAsync(ct).ConfigureAwait(false))
+            return null;
+        var (read, json) = await g.GetPlayerStateJsonAsync(ct).ConfigureAwait(false);
+        if (!read.Ok || json is null)
+            return read.Error ?? "Glamourer could not read your look.";
+        var old = before.Look.Item;
+        if (Look(json) is not { } now || !now.Gear.TryGetValue(old.Slot, out var shown) || shown.ItemId != target)
+        {
+            lock (wearUndo)
+                HandOver(before, target);
+            return null;
+        }
+
+        var r = await g.SetItemAsync(old.Slot, old.ItemId, old.Stains, ct).ConfigureAwait(false);
+        if (r.Ok && before.Look.AdvancedDyes.Count > 0)
+            r = await g.ApplyPlayerStateJsonAsync(LookFilter.AdvancedDyesOnly(json, before.Look.AdvancedDyes), ct).ConfigureAwait(false);
+        return r.Ok ? null : r.Error ?? "Glamourer refused it.";
+    }
+
+    private long? WornWithSameTarget(ReassignmentStatus removed)
+    {
+        lock (statuses)
+            return statuses.Values.FirstOrDefault(s => s.Saved.Id != removed.Saved.Id && s is { State: ReassignmentState.Applied, Worn: true }
+                                                       && s.Saved.Target.ItemId == removed.Saved.Target.ItemId)?.Saved.Id;
+    }
+
+    /// <summary>Another change worn over this one then goes back to what was there before both. Call with <see cref="wearUndo"/> locked.</summary>
+    private void HandOver(WornBefore before, ulong target)
+    {
+        foreach (var (id, over) in wearUndo.Where(kv => kv.Value.Who == before.Who && kv.Value.Look.Item.Slot == before.Look.Item.Slot
+                                                        && kv.Value.Look.Item.ItemId == target).ToList())
+            wearUndo[id] = over with { Look = before.Look };
+    }
+
+    private static WornLook? Look(string json)
+    {
+        try
+        {
+            return WornLook.Parse(json);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     private void Set(ReassignmentStatus status)

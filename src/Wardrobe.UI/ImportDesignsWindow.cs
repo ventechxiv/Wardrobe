@@ -30,6 +30,7 @@ public sealed class ImportDesignsWindow : Window
     private string filter = string.Empty;
     private string? message;
     private bool messageIsError;
+    private volatile bool saving;
 
     /// <summary>The gallery shows the changes and wears the design (set by the Outfits tab).</summary>
     public Action<Outfit>? Wear { get; set; }
@@ -61,6 +62,8 @@ public sealed class ImportDesignsWindow : Window
     {
         await glamourer.RefreshAsync().ConfigureAwait(false);
         designs = await glamourer.GetDesignsAsync().ConfigureAwait(false);
+        if (selected is { } id)
+            designMods = glamourer.GetDesignModsAsync(id); // it may have been edited in Glamourer since
     }
 
     public override void Draw()
@@ -143,9 +146,15 @@ public sealed class ImportDesignsWindow : Window
         if (!canWear)
             ImGui.EndDisabled();
         ImGui.SameLine();
+        var importing = saving; // read once: the click changes it
+        if (importing)
+            ImGui.BeginDisabled();
         if (ImGui.Button("Import as outfit"))
+        {
+            saving = true;
             outfits.SaveOutfitAsync(outfit).ContinueWith(t =>
             {
+                saving = false;
                 if (t.IsCompletedSuccessfully)
                 {
                     message = $"Imported \"{d.Name}\". It is in the gallery now; add a screenshot from its card.";
@@ -158,6 +167,10 @@ public sealed class ImportDesignsWindow : Window
                     messageIsError = true;
                 }
             }, TaskScheduler.Default);
+        }
+
+        if (importing)
+            ImGui.EndDisabled();
 
         ImGui.Separator();
         var rows = library.Snapshot.Mods.ToDictionary(r => r.Id);

@@ -50,11 +50,22 @@ public sealed class WearService
     /// <param name="raise">The priority change that was made for this wear, if any.</param>
     public Task<WearReport> WearAsync(ModId mod, IReadOnlyList<WearItem> items, CancellationToken ct = default, PriorityRaise? raise = null) => Locked(async () =>
     {
-        var what = items.Count == 1 ? items[0].Name : $"{items.Count} items";
-        if (await ReadyAsync(ct).ConfigureAwait(false) is { } problem)
-            return new WearReport(false, "Glamourer not available", $"Could not put on {what}: {problem}");
+        var problem = await ReadyAsync(ct).ConfigureAwait(false);
         if (raise is not null)
             raises = raises.SetItem(mod, raises.TryGetValue(mod, out var earlier) ? earlier.Then(raise) : raise);
+        var report = await PutOnAsync(mod, items, problem, ct).ConfigureAwait(false);
+        if (raise is null || ledger.ItemsOf(mod).Count > 0)
+            return report;
+        // Nothing of the mod is worn, so nothing would ever take the raised priority back.
+        var (_, note) = await LowerAsync(mod, ct).ConfigureAwait(false);
+        return note is null ? report : report with { Text = $"{report.Text} {note}" };
+    });
+
+    private async Task<WearReport> PutOnAsync(ModId mod, IReadOnlyList<WearItem> items, string? problem, CancellationToken ct)
+    {
+        var what = items.Count == 1 ? items[0].Name : $"{items.Count} items";
+        if (problem is not null)
+            return new WearReport(false, "Glamourer not available", $"Could not put on {what}: {problem}");
         var (before, readError) = await ReadAsync(ct).ConfigureAwait(false);
         if (before is null)
             return NotSaved(what, readError);
@@ -101,7 +112,7 @@ public sealed class WearService
 
         ledger = ledger.Wear(mod, on.Count == 1 ? on[0].Name : $"{on.Count} items", state, before, after ?? expected, on);
         return WearMessage(on, failed);
-    });
+    }
 
     /// <summary>Takes this mod's items off again, each slot back to the item, dyes and advanced dyes from before. Slots changed since are left alone.</summary>
     public Task<WearReport> RemoveAsync(ModId mod, CancellationToken ct = default) => Locked(async () =>

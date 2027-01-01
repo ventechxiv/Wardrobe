@@ -63,6 +63,7 @@ public sealed class ConflictsTab
             building = null;
             (report, error) = b.IsFaulted ? (null, b.Exception?.GetBaseException().Message) : b.Result;
             lastBuild = DateTimeOffset.Now;
+            actual = null; // it was about the earlier settings
             if (selected is { } s && report is not null)
                 selected = report.Pairs.FirstOrDefault(p => p.A == s.A && p.B == s.B);
         }
@@ -200,20 +201,20 @@ public sealed class ConflictsTab
         var busy = priority.IsBusy; // read once per frame
         if (busy)
             ImGui.BeginDisabled();
-        if (ImGui.Button($"Make \"{Short(p.NameA)}\" win"))
+        if (ImGui.Button($"Make \"{Short(p.NameA)}\" win##winA"))
             priority.MakeWin(p.A);
         ImGui.SameLine();
-        if (ImGui.Button($"Make \"{Short(p.NameB)}\" win"))
+        if (ImGui.Button($"Make \"{Short(p.NameB)}\" win##winB"))
             priority.MakeWin(p.B);
         if (busy)
             ImGui.EndDisabled();
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             ImGui.SetTooltip("Smart Priority: the smallest priority that beats every enabled mod it conflicts with. You see the change first if it has side effects; it can be undone in the Priority tab.");
 
-        if (ImGui.Button($"Disable \"{Short(p.NameA)}\"…"))
+        if (ImGui.Button($"Disable \"{Short(p.NameA)}\"…##offA"))
             pendingDisable = (p.A, p.NameA);
         ImGui.SameLine();
-        if (ImGui.Button($"Disable \"{Short(p.NameB)}\"…"))
+        if (ImGui.Button($"Disable \"{Short(p.NameB)}\"…##offB"))
             pendingDisable = (p.B, p.NameB);
         ImGui.SameLine();
         if (ImGui.Button("Ask Penumbra who shows"))
@@ -269,7 +270,8 @@ public sealed class ConflictsTab
             var mod = d.Mod;
             _ = library.SetEnabledAsync(mod, false).ContinueWith(t =>
             {
-                message = t.IsCompletedSuccessfully && t.Result.IsSuccess ? $"Turned off {d.Name}." : $"Could not turn off {d.Name}.";
+                message = t.IsCompletedSuccessfully && t.Result.IsSuccess ? $"Turned off {d.Name}."
+                    : $"Could not turn off {d.Name}: {(t.IsCompletedSuccessfully ? t.Result.Message ?? t.Result.Status.ToString() : t.Exception?.GetBaseException().Message)}";
                 stale = true;
             }, TaskScheduler.Default);
             pendingDisable = null;

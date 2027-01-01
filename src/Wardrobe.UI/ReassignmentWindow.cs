@@ -52,10 +52,15 @@ public sealed class ReassignmentWindow : Window
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(520, 420), MaximumSize = new Vector2(3000, 3000) };
     }
 
+    private bool leftEveryone; // closed while "Wear for everyone" was still installing: nothing is put on behind your back
+
+    public override void OnClose() => leftEveryone |= everyone is not null;
+
     public void Open(ModId id, string name)
     {
         mod = id;
         modName = name;
+        result = null;
         sources = service.SourceItems(id);
         SelectSource(sources.Count > 0 ? sources[0] : null);
         WindowName = $"Change item: {name}###WardrobeReassign";
@@ -66,6 +71,7 @@ public sealed class ReassignmentWindow : Window
     private void SelectSource(EquipmentModel? s)
     {
         source = s;
+        result = null;
         target = null;
         preview = null;
         targets = s is null ? [] : service.TargetsFor(s).OrderBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
@@ -76,6 +82,13 @@ public sealed class ReassignmentWindow : Window
         priority.DrawPopups(); // Smart Priority's confirmation, also when the main window is closed
         DrawEveryoneResult();
         DrawActive();
+        if (result is not null)
+        {
+            ImGui.PushTextWrapPos(0);
+            ImGui.TextColored(resultIsError ? Warn : Good, result);
+            ImGui.PopTextWrapPos();
+        }
+
         if (mod is not { } id)
         {
             ImGui.TextColored(Dim, "Open a gear mod in the Mods tab and choose \"Change item...\" to show it on another item.");
@@ -160,7 +173,7 @@ public sealed class ReassignmentWindow : Window
         ImGui.Separator();
         ImGui.TextUnformatted($"{plan.Request.SourceItem.Name} ({plan.Source})  →  {plan.Request.TargetItem.Name} ({plan.Target})");
         if (plan.CanApply)
-            ImGui.TextColored(Good, $"Possible: {plan.Files.Count} files, {plan.Meta.Count} metadata changes.");
+            ImGui.TextColored(Good, $"Possible: {plan.Files.Count} files, {plan.Meta.Count(m => !m.Unchanged)} metadata changes.");
         foreach (var b in plan.Blockers)
             ImGui.TextColored(Bad, "Blocked: " + b);
         foreach (var w in plan.Warnings)
@@ -221,9 +234,10 @@ public sealed class ReassignmentWindow : Window
 
         DrawApply(plan);
 
-        if (plan.Meta.Count > 0 && ImGui.CollapsingHeader($"Metadata ({plan.Meta.Count})###meta"))
+        var changed = plan.Meta.Where(m => !m.Unchanged).ToList();
+        if (changed.Count > 0 && ImGui.CollapsingHeader($"Metadata ({changed.Count})###meta"))
         {
-            foreach (var m in plan.Meta)
+            foreach (var m in changed)
             {
                 ImGui.TextUnformatted($"{m.Type}: {m.Summary}");
                 if (ImGui.IsItemHovered())
@@ -293,13 +307,6 @@ public sealed class ReassignmentWindow : Window
         }
 
         DrawSaveCopy(plan, disabledForCopy: busy || !plan.CanApply);
-
-        if (result is not null)
-        {
-            ImGui.PushTextWrapPos(0);
-            ImGui.TextColored(resultIsError ? Warn : Good, result);
-            ImGui.PopTextWrapPos();
-        }
     }
 
     /// <summary>Step 4: the same change as a new mod package (.pmp), optionally imported into Penumbra (arrives disabled).</summary>
@@ -351,6 +358,8 @@ public sealed class ReassignmentWindow : Window
         if (everyone is not { IsCompleted: true } done)
             return;
         everyone = null;
+        var left = leftEveryone;
+        leftEveryone = false;
         if (done.IsFaulted)
         {
             (result, resultIsError) = ($"Failed: {done.Exception?.GetBaseException().Message}", true);
@@ -364,7 +373,14 @@ public sealed class ReassignmentWindow : Window
             return;
         }
 
-        priority.Wear(id, new Contracts.Outfits.WearItem(slot, target.ItemId, target.Name));
+        if (left || !priority.Wear(id, new Contracts.Outfits.WearItem(slot, target.ItemId, target.Name)))
+        {
+            (result, resultIsError) = ($"{message} It is installed but still off, because "
+                                       + (left ? "this window was closed meanwhile." : "Wardrobe was busy with another change.")
+                                       + " Turn it on in the Mods tab when you want it.", true);
+            return;
+        }
+
         (result, resultIsError) = ($"{message} Turning it on with Smart Priority and putting {target.Name} on; confirm if Wardrobe asks. "
                                    + "Others see it once your sync plugin uploads the new files.", false);
     }

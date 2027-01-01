@@ -95,6 +95,43 @@ public sealed class AlwaysOnTests
     }
 
     [Theory]
+    [InlineData("Plain", "Face")] // it covers the outfit's mod only with the option it has now
+    [InlineData("Face", "Plain")]
+    public async Task Its_own_options_decide_what_counts_as_worn(string savedOption, string currentOption)
+    {
+        var engine = new FakeEngine
+        {
+            Caps = new EngineCapabilitySetBuilder()
+                .Supported(EngineCapability.EnumerateMods).Supported(EngineCapability.ReadModSettings)
+                .Supported(EngineCapability.SetModEnabled).Supported(EngineCapability.SetModOptions)
+                .Supported(EngineCapability.SetModPriority).Supported(EngineCapability.ReadCollectionAssignments).Build(),
+        };
+        static Dictionary<string, IReadOnlyList<string>> Style(string option) => new() { ["Style"] = [option] };
+        var coll = engine.LocalCollection!.Id;
+        var store = new MemoryPriorityStore();
+        engine.InstalledMods[Fang] = "Fang";
+        engine.InstalledMods[Flaps] = "Flaps";
+        engine.Contents[Fang] = store.Stored[Fang] = Fixtures.Contents("Fang", [OtherFace], ("Style", "Plain", []), ("Style", "Face", [Face]));
+        engine.Contents[Flaps] = store.Stored[Flaps] = Fixtures.Contents("Flaps", [Face]);
+        engine.SettingsStore[(coll, Fang)] = Fixtures.On(6, Style(currentOption));
+        engine.SettingsStore[(coll, Flaps)] = Fixtures.Off(0);
+        await store.SetProtectionAsync(Fang, ProtectionKind.AlwaysOn, true, Ct);
+        using var lib = new ModLibraryService(engine);
+        await lib.RefreshAsync(Ct);
+        var records = new RecordingStore();
+        using var sync = new LibrarySyncService(engine, lib, new LibraryIndexer(engine, records));
+        using var index = new CategoryIndex(records, sync);
+        var outfits = new OutfitService(engine, lib, index, new MemoryOutfitStore(), null, new SmartPriorityService(engine, lib, store, store, TimeSpan.Zero));
+        var outfit = Look(CaptureMode.CompleteOutfit, LookParts.EnabledMods | LookParts.ModPriorities | LookParts.ModOptions,
+            Mod(Fang, 6, Style(savedOption)), Mod(Flaps, 10));
+
+        Assert.False(await outfits.FullyAppliedAsync(await outfits.PlanAsync(outfit, Ct), Ct));
+        await outfits.ApplyAsync(await outfits.PlanAsync(outfit, Ct), new HashSet<ModId>(), Ct);
+        Assert.Equal(currentOption == "Face" ? 5 : 10, engine.SettingsStore[(coll, Flaps)].Priority);
+        Assert.True(await outfits.FullyAppliedAsync(await outfits.PlanAsync(outfit, Ct), Ct));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Wearing_keeps_it_on_top_counts_as_worn_and_undo_leaves_it_alone(bool restoresPriorities)

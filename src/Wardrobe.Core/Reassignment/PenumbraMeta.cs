@@ -67,10 +67,10 @@ public static class PenumbraMeta
 
         public int Count(string type) => items.Count(i => i.Type == type);
 
-        /// <summary>The last matching manipulation's Manipulation object (later options win, like later entries in Penumbra).</summary>
+        /// <summary>The first matching manipulation's Manipulation object (the caller gives the winning option's first).</summary>
         public JsonElement? Find(string type, Func<JsonElement, bool> match)
         {
-            for (var i = items.Count - 1; i >= 0; i--)
+            for (var i = 0; i < items.Count; i++)
                 if (items[i].Type == type && match(items[i].M))
                     return items[i].M;
             return null;
@@ -101,9 +101,13 @@ public static class PenumbraMeta
             if (Find("Imc", m => Str(m, "ObjectType") == type && Int(m, "PrimaryId") == set && Int(m, "Variant") == variant && Str(m, "EquipSlot") == slotName) is not { } m
                 || !m.TryGetProperty("Entry", out var e) || e.ValueKind != JsonValueKind.Object)
                 return null;
-            return new Wardrobe.Core.GameFiles.ImcEntry((byte)Int(e, "MaterialId"), (byte)Int(e, "DecalId"), (ushort)Int(e, "AttributeMask"),
-                (byte)Int(e, "SoundId"), (byte)Int(e, "VfxId"), (byte)Int(e, "MaterialAnimationId"));
+            return ImcEntry(e);
         }
+
+        /// <summary>An Imc "Entry" object.</summary>
+        public static Wardrobe.Core.GameFiles.ImcEntry ImcEntry(JsonElement e)
+            => new((byte)Int(e, "MaterialId"), (byte)Int(e, "DecalId"), (ushort)Int(e, "AttributeMask"),
+                (byte)Int(e, "SoundId"), (byte)Int(e, "VfxId"), (byte)Int(e, "MaterialAnimationId"));
 
         private static int Int(JsonElement e, string name) => e.TryGetProperty(name, out var p) && p.TryGetInt32(out var v) ? v : -1;
         private static string? Str(JsonElement e, string name) => e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;

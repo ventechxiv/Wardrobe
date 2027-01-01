@@ -52,6 +52,7 @@ public sealed class AutomationService : IDisposable
 
     private volatile IReadOnlyList<AutomationRule> rules = [];
     private AutomationRequest? pending;
+    private uint loginJob; // the job the login request is for, once the character is ready
     private long seq;
     private bool running;
     private uint lastJobSeen;
@@ -84,7 +85,8 @@ public sealed class AutomationService : IDisposable
         game.JobChanged += OnJobChanged;
         game.LoggedIn += OnLoggedIn;
         game.TerritoryChanged += OnTerritoryChanged;
-        game.BlocksChanged += Poll;
+        game.BlocksChanged += OnBlocksChanged;
+        outfits.Undone += OnUndone;
         if (glamourer is not null)
             glamourer.AutomationReapplied += OnGlamourerAutomation;
     }
@@ -284,10 +286,47 @@ public sealed class AutomationService : IDisposable
 
     // ───────────── Triggers ─────────────
 
-    /// <summary>The user wore an outfit by hand: automation leaves it alone until the next job change.</summary>
-    public void NoteManualWear(long outfitId)
+    private volatile bool profileDue;
+    private UndoRecord? noted; // the last record that went into the baseline
+
+    private void OnBlocksChanged()
+    {
+        FollowCharacter();
+        Poll();
+    }
+
+    /// <summary>After logging in: picks the character's own profile as soon as the game knows the character, also with automation off.</summary>
+    private void FollowCharacter()
+    {
+        if (!profileDue || (game.Blocks & GameBlock.NotLoggedIn) != 0)
+            return;
+        profileDue = false;
+        _ = Task.Run(() => profiles.ReloadAsync());
+    }
+
+    /// <summary>The only thing automation changed was undone by hand: there is nothing left to put back later.</summary>
+    private void OnUndone(UndoRecord undone)
+    {
+        if (Baseline?.Id == undone.Id)
+            Baseline = null;
+    }
+
+    /// <summary>
+    /// The user wore an outfit by hand: automation leaves it alone until the next job change. A request that was already waiting when they
+    /// started (<paramref name="since"/>) is dropped; a job change after that still counts.
+    /// </summary>
+    public void NoteManualWear(long outfitId, DateTimeOffset? since = null)
     {
         ManualOutfitId = outfitId;
+        lock (gate)
+            if (pending is { } p && (since is null || p.Since <= since))
+                pending = null;
+        if (Baseline is { } b && outfits.LastApply is { } record && record.Id != noted?.Id)
+        {
+            Baseline = UndoRecords.Merge(b, record);
+            noted = record;
+        }
+
         Changed?.Invoke();
     }
 
@@ -305,7 +344,7 @@ public sealed class AutomationService : IDisposable
         lastJobSeen = job;
         ManualOutfitId = null; // a manual outfit lasts until the next job change
         lock (gate)
-            if (pending is { Reason: AutomationReason.Login, Job: 0 })
+            if (pending is { Reason: AutomationReason.Login, Job: 0 } && (loginJob == 0 || loginJob == job))
                 return; // the game reports the job while logging in: that is the login, handled by the login request
         Request(job, AutomationReason.JobChange);
     }
@@ -317,6 +356,8 @@ public sealed class AutomationService : IDisposable
         LastAutomatedOutfitId = null;
         GlamourerOverrode = false;
         Baseline = null;
+        profileDue = true;
+        FollowCharacter();
         Request(0, AutomationReason.Login); // the job is read once the character is ready
     }
 
@@ -338,7 +379,11 @@ public sealed class AutomationService : IDisposable
         }
 
         lock (gate)
+        {
+            loginJob = 0;
             pending = new AutomationRequest(job, reason, ++seq, time.GetUtcNow());
+        }
+
         Poll();
     }
 
@@ -418,6 +463,10 @@ public sealed class AutomationService : IDisposable
         var job = p.Job == 0 ? game.CurrentJob : p.Job;
         if (job == 0)
             return Wait(p, "Waiting until your character is ready.");
+        if (p.Job == 0)
+            lock (gate)
+                if (loginJob == 0 && ReferenceEquals(pending, p))
+                    loginJob = job; // another job from now on is a change, not the login
         if (p.Job != 0 && p.Job != game.CurrentJob)
             return Step.Done; // the job changed again; that change has its own request
         if (!outfits.CanApply)
@@ -474,7 +523,7 @@ public sealed class AutomationService : IDisposable
                 if ((game.Blocks & GameBlock.Combat) != 0)
                     return Wait(p, $"{JobName(job)}: waiting for combat to end to restore your earlier look.");
                 var r = await outfits.RestoreAsync(baseline).ConfigureAwait(false);
-                Baseline = null;
+                Baseline = r.LookFailed ? baseline.LookOnly() : null; // the look can still come back at the next job without an outfit
                 LastAutomatedOutfitId = null;
                 Say(r.Problems.Count == 0
                     ? $"{JobName(job)} has no outfit: restored the look from before automation."
@@ -488,14 +537,14 @@ public sealed class AutomationService : IDisposable
 
     private async Task<Step> WearAsync(AutomationRequest p, Outfit outfit, string what)
     {
-        if ((await outfits.AppliedAsync([outfit]).ConfigureAwait(false)).Contains(outfit.Id))
+        var plan = await outfits.PlanAsync(outfit).ConfigureAwait(false);
+        if (await outfits.FullyAppliedAsync(plan).ConfigureAwait(false))
         {
             LastAutomatedOutfitId = outfit.Id;
             Say($"{what}: already wearing \"{outfit.Name}\".", false);
             return Step.Done;
         }
 
-        var plan = await outfits.PlanAsync(outfit).ConfigureAwait(false);
         if ((plan.AppliesLook || plan.AppliesDesign) && glamourer is not { IsAvailable: true })
         {
             if (glamourer is not null)
@@ -516,8 +565,20 @@ public sealed class AutomationService : IDisposable
             return Step.Done;
 
         var outcome = await outfits.ApplyAsync(plan, new HashSet<ModId>()).ConfigureAwait(false);
+        if (outcome.Busy)
+            return Wait(p, $"{what}: nothing could be changed just now; trying again in a moment.");
+        if (outcome.RolledBack)
+        {
+            Say($"{what}: \"{outfit.Name}\" could not be worn: {string.Join("; ", outcome.Problems)}", true);
+            return Step.Done;
+        }
+
         if (outfits.LastApply is { } record)
+        {
             Baseline = Baseline is null ? record : UndoRecords.Merge(Baseline, record);
+            noted = record;
+        }
+
         LastAutomatedOutfitId = outfit.Id;
         ManualOutfitId = null;
         GlamourerOverrode = false;
@@ -550,7 +611,8 @@ public sealed class AutomationService : IDisposable
         game.JobChanged -= OnJobChanged;
         game.LoggedIn -= OnLoggedIn;
         game.TerritoryChanged -= OnTerritoryChanged;
-        game.BlocksChanged -= Poll;
+        game.BlocksChanged -= OnBlocksChanged;
+        outfits.Undone -= OnUndone;
         if (glamourer is not null)
             glamourer.AutomationReapplied -= OnGlamourerAutomation;
     }

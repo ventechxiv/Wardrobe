@@ -59,7 +59,7 @@ public sealed class Plugin : IDalamudPlugin
             .AddWardrobePriority()
             .AddWardrobeEquipment()
             .AddWardrobeReassignment(pi, dataManager)
-            .AddWardrobeOutfits(pi, playerState, objectTable)
+            .AddWardrobeOutfits(pi, playerState, objectTable, clientState)
             .AddWardrobeAutomation(pi, framework, dataManager, clientState, condition, playerState, objectTable)
             .AddWardrobeImaging(pi, log, textures, textureReadback, gameGui, keyState, objectTable)
             .AddWardrobeUi(textures, commands)
@@ -133,6 +133,7 @@ public sealed class Plugin : IDalamudPlugin
                     new("Could not load Smart Priority settings.", () => services.GetRequiredService<SmartPriorityService>().LoadSettingsAsync()),
                     new("Could not load character profiles.", () => services.GetRequiredService<ProfileService>().ReloadAsync()),
                     new("Could not load the weapon setting.", () => services.GetRequiredService<HideWeapon>().LoadAsync()),
+                    new("Could not load the items you always wear.", () => services.GetRequiredService<AlwaysWorn>().LoadAsync()),
                     // Automation needs the outfits before the Outfits tab is ever opened (logging in wears the job's outfit).
                     new("Could not load outfits.", () => services.GetRequiredService<OutfitService>().ReloadAsync()),
                     new("Could not load outfit automation.", () => services.GetRequiredService<AutomationService>().LoadAsync()),
@@ -184,6 +185,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         DalamudCaptureHost.MainViewportId = Dalamud.Bindings.ImGui.ImGui.GetMainViewport().ID;
         DalamudCaptureHost.MainViewportSize = Dalamud.Bindings.ImGui.ImGui.GetMainViewport().Size;
+        DalamudCaptureHost.MainViewportPos = Dalamud.Bindings.ImGui.ImGui.GetMainViewport().Pos;
         if (!capture.HidesWardrobe)
             windows.Draw();
         screenshots.DrawOverlay();

@@ -115,6 +115,16 @@ public sealed class DatabaseTests : IDisposable
     }
 
     [Fact]
+    public async Task A_folder_renamed_only_in_case_keeps_its_row_under_the_new_name()
+    {
+        var (db, store) = Create();
+        using var _ = db;
+        await store.ApplyFullScanAsync([Mod("Some Mod", "x")], 0, DateTimeOffset.Now, Ct);
+        await store.ApplyIncrementalAsync([Mod("some mod", "x")], [new ModId("Some Mod")], 0, DateTimeOffset.Now, Ct);
+        Assert.Equal("some mod", Assert.Single(await store.GetModsAsync(ct: Ct)).Mod.Id.Directory);
+    }
+
+    [Fact]
     public async Task User_overrides_survive_rescans_and_removal()
     {
         var (db, store) = Create();

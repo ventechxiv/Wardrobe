@@ -29,6 +29,7 @@ public sealed class ManageVariantsWindow : Window
     private readonly OutfitService outfits;
     private readonly AutomationService automation;
     private readonly OutfitPictures pictures;
+    private float rowHeight; // of the variant rows, as last drawn
     private readonly SaveOutfitWindow saveWindow;
     private readonly OutfitDeleter deleter;
     private readonly ProfileService profiles;
@@ -159,9 +160,9 @@ public sealed class ManageVariantsWindow : Window
             ImGui.InvisibleButton("##drag", thumb);
             if (ImGui.IsItemActive() && !ImGui.IsItemHovered())
             {
-                var dy = ImGui.GetMouseDragDelta(ImGuiMouseButton.Left).Y;
-                var to = i + (dy < 0 ? -1 : 1);
-                if (to >= 0 && to < variants.Count)
+                var y = ImGui.GetMousePos().Y; // only a pointer above or below the row moves it, not one beside it
+                var to = y < start.Y - ImGui.GetStyle().ItemSpacing.Y ? i - 1 : y > start.Y + Math.Max(rowHeight, thumb.Y) ? i + 1 : i;
+                if (to != i && to >= 0 && to < variants.Count)
                 {
                     Run(families.ReorderAsync(f.Id, i, to), null);
                     ImGui.ResetMouseDragDelta();
@@ -237,6 +238,7 @@ public sealed class ManageVariantsWindow : Window
                 pendingDelete = ([o.Id], $"the variant \"{o.Name}\"");
             ImGui.EndGroup();
             ImGui.Separator();
+            rowHeight = ImGui.GetCursorScreenPos().Y - start.Y;
             ImGui.PopID();
         }
 
@@ -328,7 +330,7 @@ public sealed class ManageVariantsWindow : Window
             ImGui.TextColored(Dim, "No suggestions.");
         foreach (var (name, list) in suggestions)
         {
-            ImGui.PushID($"suggest{name}");
+            ImGui.PushID($"suggest{list[0].Id}"); // two suggestions can have the same name
             if (ImGui.Button("Make Family"))
                 Run(families.CreateAsync(name, list.Select(o => o.Id).ToList(), list[0].Category, list.Any(o => o.Favourite)), $"Made the family \"{name}\"");
             ImGui.SameLine();

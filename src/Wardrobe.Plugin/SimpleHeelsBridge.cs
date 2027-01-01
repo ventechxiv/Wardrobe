@@ -32,6 +32,7 @@ public sealed class SimpleHeelsBridge : IHeelsBridge, IDisposable
     private string status = "Not checked yet.";
     private string? version;
     private string? lastError;
+    private readonly PluginStops stops;
 
     public SimpleHeelsBridge(IDalamudPluginInterface pi, IGameThreadDispatcher game, IPluginLog log, ICommandManager commands)
     {
@@ -44,12 +45,15 @@ public sealed class SimpleHeelsBridge : IHeelsBridge, IDisposable
         unregisterPlayer = pi.GetIpcSubscriber<int, object>("SimpleHeels.UnregisterPlayer");
         localChanged = pi.GetIpcSubscriber<string, object>("SimpleHeels.LocalChanged");
         ready = pi.GetIpcSubscriber<object>("SimpleHeels.Ready");
+        stops = new PluginStops(pi, "SimpleHeels");
         localChanged.Subscribe(OnLocalChanged);
         ready.Subscribe(OnReady);
         _ = RefreshAsync();
     }
 
     public bool IsAvailable { get; private set; }
+
+    public int Session => stops.Count;
 
     public event Action? Changed;
 
@@ -178,6 +182,7 @@ public sealed class SimpleHeelsBridge : IHeelsBridge, IDisposable
 
     public void Dispose()
     {
+        stops.Dispose();
         localChanged.Unsubscribe(OnLocalChanged);
         ready.Unsubscribe(OnReady);
     }

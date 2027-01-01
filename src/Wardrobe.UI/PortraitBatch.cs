@@ -123,13 +123,25 @@ public sealed class PortraitBatch(OutfitService outfits, BackgroundRemover remov
             ? existing with { Enabled = true }
             : await remover.CreateMaskAsync(source, BackgroundRemover.HintFor(old), progress: null, ct: ct).ConfigureAwait(false);
         var edit = baseEdit with { Mask = mask, Revision = baseEdit.Revision + 1 };
-        var rendered = await renderer.RenderAsync(edit, ct).ConfigureAwait(false);
-        edit = edit with { Character = rendered.Character };
-        if (outfits.Outfits.FirstOrDefault(x => x.Id == o.Id) is null)
+        var made = mask.MaskFile != baseEdit.Mask?.MaskFile;
+        RenderedPicture rendered;
+        try
         {
-            // Deleted meanwhile.
+            rendered = await renderer.RenderAsync(edit, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            if (made)
+                TryDelete(mask.MaskFile);
+            throw;
+        }
+
+        edit = edit with { Character = rendered.Character };
+        if (outfits.Outfits.FirstOrDefault(x => x.Id == o.Id) is not { } now || now.ImageFile != o.ImageFile || now.PictureEdit != old)
+        {
+            // Deleted, or given another picture, meanwhile: that one stays.
             TryDelete(rendered.File);
-            if (mask.MaskFile != baseEdit.Mask?.MaskFile)
+            if (made)
                 TryDelete(mask.MaskFile);
             return;
         }

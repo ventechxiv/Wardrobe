@@ -98,14 +98,7 @@ public sealed class PanelLayout(ISettingsStore settings)
         if (!loaded)
             return; // stored widths still loading; saving now would overwrite them
         var text = JsonSerializer.Serialize(states);
-        _ = Task.Run(async () =>
-        {
-            try { await settings.SetAsync(SettingsKey, text).ConfigureAwait(false); }
-            catch (Exception)
-            {
-                // A failed save only means the width is not remembered.
-            }
-        });
+        _ = settings.SetAsync(SettingsKey, text); // in order; saves in the background. A failed save only means the width is not remembered.
     }
 
     private async Task LoadAsync()

@@ -51,7 +51,7 @@ public sealed record WornLook(ImmutableDictionary<GearSlot, WornItem> Gear, Immu
     /// <summary>What a slot shows now, with its advanced dyes.</summary>
     public SlotLook At(GearSlot slot) => new(Gear[slot], AdvancedDyes.Where(d => DyeSlot(d.Key) == slot).ToImmutableDictionary());
 
-    private static GearSlot? DyeSlot(string key)
+    internal static GearSlot? DyeSlot(string key)
         => uint.TryParse(key, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var k) && k >> 24 == 1 && ((k >> 16) & 0xFF) < DyeSlots.Length
             ? DyeSlots[(k >> 16) & 0xFF] : null;
 

@@ -40,7 +40,7 @@ public sealed partial class OutfitsTab
             if (automation.RulesFor(v.Id).Any(r => r.Enabled))
                 notes.Add("automated");
             if (ImGui.Selectable($"{label}{(notes.Count > 0 ? $"  ({string.Join(", ", notes)})" : "")}##v{v.Id}", v.Id == entry.Shown.Id))
-                Run(families.SelectAsync(f.Id, v.Id), null);
+                Run(() => families.SelectAsync(f.Id, v.Id));
         }
 
         ImGui.Separator();
@@ -75,18 +75,24 @@ public sealed partial class OutfitsTab
         var family = entry.Family ?? families.FamilyOf(o.Id);
         if (ImGui.MenuItem("Add Variant from Current Look…"))
         {
-            variantAnchor = o;
-            saveWindow.Open(null);
+            saveWindow.Open(null, id => Run(families.AddAsync(o, [id]), $"Saved as a variant of \"{families.FamilyOf(o.Id)?.Name ?? o.Name}\""));
         }
 
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip($"Saves what you are wearing now as a new variant of \"{family?.Name ?? o.Name}\".");
         if (ImGui.MenuItem("Duplicate as Variant"))
-            Run(variantsWindow.DuplicateAsVariantAsync(o).ContinueWith(t => openEditor = () =>
+            Run(Duplicate(), "Duplicated as a new variant");
+
+        async Task Duplicate()
+        {
+            var made = await variantsWindow.DuplicateAsVariantAsync(o).ConfigureAwait(false);
+            openEditor = () =>
             {
-                if (outfits.Outfits.FirstOrDefault(x => x.Id == t.Result) is { } copy)
+                if (outfits.Outfits.FirstOrDefault(x => x.Id == made) is { } copy)
                     saveWindow.Open(copy);
-            }, TaskContinuationOptions.OnlyOnRanToCompletion), "Duplicated as a new variant");
+            };
+        }
+
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Copies this outfit (mods, look and picture, not its automation) as a new variant and opens it for editing.");
         if (ImGui.MenuItem("Add Existing Outfit as Variant…"))

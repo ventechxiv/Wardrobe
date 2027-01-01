@@ -86,7 +86,7 @@ public sealed partial class PenumbraEngine
         addTemporaryMod = new AddTemporaryMod(pi);
         removeTemporaryMod = new RemoveTemporaryMod(pi);
 
-        events = new PenumbraEvents(pi, log, change => Changed?.Invoke(change), OnPenumbraLifecycle);
+        events = new PenumbraEvents(pi, log, change => Changed?.Invoke(change), OnPenumbraLifecycle, OnModDirectoryChanged);
     }
 
     public string Id => "penumbra";
@@ -278,6 +278,16 @@ public sealed partial class PenumbraEngine
                 log.Error(t.Exception, "Re-initialising Penumbra engine failed.");
         }, TaskScheduler.Default);
     }
+
+    /// <summary>Another Root Directory was chosen in Penumbra: use it, then have every mod read again.</summary>
+    private void OnModDirectoryChanged()
+        => _ = InitializeAsync().ContinueWith(t =>
+        {
+            if (t.Exception is not null)
+                log.Error(t.Exception, "Following Penumbra's new mod folder failed.");
+            else
+                Changed?.Invoke(new ModChange(ModChangeKind.LibraryMoved, null, null));
+        }, TaskScheduler.Default);
 
     private void SetHealth(EngineHealth newHealth)
     {

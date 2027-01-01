@@ -106,14 +106,23 @@ public sealed class PackageInspectorTests
     }
 
     [Fact]
-    public void Compression_bombs_and_entry_floods_are_rejected()
+    public void Archives_that_unpack_too_large_and_entry_floods_are_rejected()
     {
-        var bomb = Inspect(Zips.Make(("big.pmp", new byte[4 << 20])));
+        var big = Zips.Make(("big.pmp", new byte[4 << 20]));
+        var bomb = PackageInspector.Inspect(new MemoryStream(big), new PackageInspector.Limits(MaxTotalUncompressed: 3 << 20));
         Assert.Equal(PackageKind.Rejected, bomb.Kind);
-        Assert.Contains("compression ratio", bomb.Problem);
+        Assert.Contains("would unpack to more", bomb.Problem);
 
         var flood = PackageInspector.Inspect(new MemoryStream(Zips.Make(("a", [1]), ("b", [2]), ("c", [3]))), new PackageInspector.Limits(MaxEntries: 2));
         Assert.Contains("Too many files", flood.Problem);
+    }
+
+    [Fact]
+    public void Plain_textures_that_compress_very_well_are_fine()
+    {
+        var mod = Zips.Make(("meta.json", Zips.Text("""{ "FileVersion": 4, "Name": "Plain", "Groups": [] }""")), ("tex/plain_mask.tex", new byte[4 << 20]));
+        Assert.True(mod.Length < (4 << 20) / 500);
+        Assert.Equal(PackageKind.PenumbraPackage, Inspect(mod).Kind);
     }
 
     [Fact]
@@ -277,6 +286,32 @@ public sealed class DownloadWatcherTests : IDisposable
         Assert.Equal("[MA]Cowkini", records["new.ttmp2"].Info!.Name);
         Assert.Equal(64, records["new.ttmp2"].Sha256!.Length);
         Assert.Equal(3, Directory.GetFiles(dir.FullName).Length); // nothing moved or deleted
+    }
+
+    [Fact]
+    public async Task Files_refused_for_compressing_well_are_checked_again_and_wait_for_the_user()
+    {
+        var (first, history) = Create();
+        using (first)
+        {
+            await first.StartAsync(Ct);
+            await FileClock.WaitUntilPastAsync(first.Folders[0].AddedAt, Ct);
+            foreach (var name in new[] { "Fine", "Other", "Gone" })
+                await File.WriteAllBytesAsync(Path.Combine(dir.FullName, name + ".pmp"), Zips.PenumbraV4(name), Ct);
+            await Settle(first);
+            foreach (var r in first.Records)
+                await history.SaveInspectionAsync(r.Id, r.Sha256, new InspectionResult(PackageKind.Rejected, null, [], null), ImportState.NotImportable,
+                    r.FileName == "Other.pmp" ? "Damaged or incomplete archive: x" : "Suspicious compression ratio for \"a.tex\" (900:1).", Ct);
+        }
+
+        File.Delete(Path.Combine(dir.FullName, "Gone.pmp"));
+        using var again = new DownloadWatcher(history, history, new NoExternal(), () => dir.FullName, settle: TimeSpan.Zero, reconcileEvery: TimeSpan.FromHours(1));
+        await again.StartAsync(Ct);
+        await Settle(again);
+        var records = again.Records.ToDictionary(r => r.FileName);
+        Assert.Equal((ImportState.Ready, DownloadWatcher.RecheckedNote), (records["Fine.pmp"].State, records["Fine.pmp"].Message));
+        Assert.Equal(ImportState.NotImportable, records["Other.pmp"].State);
+        Assert.Equal(ImportState.NotImportable, records["Gone.pmp"].State);
     }
 
     [Fact]

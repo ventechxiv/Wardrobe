@@ -1,5 +1,6 @@
 using Wardrobe.Contracts.Engine;
 using Wardrobe.Contracts.Outfits;
+using Wardrobe.Contracts.Profiles;
 using Wardrobe.Core.Classification;
 using Wardrobe.Core.Library;
 using Wardrobe.Contracts.Priority;
@@ -29,7 +30,7 @@ public sealed record OutfitPlan(Outfit Outfit, CollectionInfo Collection, IReadO
     public bool AppliesDesign => !AppliesLook && Outfit.DesignId is not null;
 
     /// <summary>The snapshot restores the saved priorities itself, so Smart Priority does not re-rank the outfit's mods afterwards.</summary>
-    public bool RestoresPriorities => Outfit.Snapshot is { } s && (s.Parts & LookParts.ModPriorities) != 0;
+    public bool RestoresPriorities => Outfit.Snapshot is { } s && (s.Parts & LookParts.ModPriorities) != 0 && Outfit.Mods.Any(m => m.Priority is not null);
 
     /// <summary>Highest priority each outfit mod may get without covering an always-on mod (<see cref="OutfitPlanner.Ceilings"/>).</summary>
     public IReadOnlyDictionary<ModId, int>? Ceilings { get; init; }
@@ -37,9 +38,20 @@ public sealed record OutfitPlan(Outfit Outfit, CollectionInfo Collection, IReadO
 
 /// <summary>What one apply changed, so it can be undone.</summary>
 public sealed record UndoRecord(string OutfitName, CollectionInfo Collection, IReadOnlyList<(ModId Mod, bool WasEnabled, IReadOnlyDictionary<string, IReadOnlyList<string>> Options)> Before, string? GlamourerState, DateTimeOffset AppliedAt,
-    IReadOnlyList<long>? PriorityTransactions = null, IReadOnlyList<(ModId Mod, int Priority)>? PrioritiesBefore = null,
+    IReadOnlyList<PriorityRaise>? Raises = null, IReadOnlyList<(ModId Mod, int Priority)>? PrioritiesBefore = null,
     // Customize+ and Simple Heels overrides from before (null when the apply did not touch them).
-    ExternalBefore? External = null);
+    ExternalBefore? External = null,
+    // Whose look this is (null: not known, e.g. nobody was logged in).
+    ulong? ContentId = null,
+    // Mods from Before that had no settings of their own (they followed a parent collection).
+    IReadOnlyList<ModId>? Inherited = null)
+{
+    /// <summary>Stays the same when part of the record is taken out after a first try.</summary>
+    public Guid Id { get; init; } = Guid.NewGuid();
+
+    /// <summary>What is left when everything but the Glamourer look was put back.</summary>
+    public UndoRecord LookOnly() => this with { Before = [], Raises = null, PrioritiesBefore = null, External = null, Inherited = null };
+}
 
 /// <summary>What "Save outfit" in the save dialog sends. <see cref="Mods"/> are the mods ticked for the look (empty for Appearance only).</summary>
 public sealed record SaveLookRequest(
@@ -70,9 +82,28 @@ public sealed record SaveLookRequest(
 
 /// <summary>The look as it is now, read when the save dialog opens or the capture mode changes.</summary>
 public sealed record LookCapture(CaptureMode Mode, string? GlamourerState, string? GlamourerProblem, IReadOnlyList<ModRow> Mods, bool FromWornItems,
-    AppearanceDetection? Detection = null, ExternalCaptureResult? External = null);
+    AppearanceDetection? Detection = null, ExternalCaptureResult? External = null)
+{
+    /// <summary>False when the look could not be read although the outfit has one: then the outfit keeps everything it holds.</summary>
+    public bool CanReplace(string? savedLook) => GlamourerState is not null || savedLook is null;
 
-public sealed record ApplyOutcome(int Applied, IReadOnlyList<string> Problems);
+    /// <summary>Why there are no mods, when they could not be read (not: there are none). Then saved mods must be kept.</summary>
+    public string? ModsProblem { get; init; }
+}
+
+public sealed record ApplyOutcome(int Applied, IReadOnlyList<string> Problems)
+{
+    /// <summary>Nothing was done because another outfit was being put on.</summary>
+    public bool Busy { get; init; }
+
+    /// <summary>A step failed and the previous look was put back, so the outfit is not on.</summary>
+    public bool RolledBack { get; init; }
+
+    public bool Worn => !Busy && !RolledBack;
+
+    /// <summary>The Glamourer look could not be put back; the rest was.</summary>
+    public bool LookFailed { get; init; }
+}
 
 public static class OutfitPlanner
 {
@@ -306,15 +337,25 @@ public static class OutfitPlanner
 /// confirmed the plan; the previous mod states and the full previous Glamourer look are kept for one undo.
 /// </summary>
 public sealed class OutfitService(IModEngine engine, ModLibraryService library, CategoryIndex categories, IOutfitStore store, IGlamourerBridge? glamourer,
-    SmartPriorityService? priority = null, ProfileService? profiles = null, AppearanceDetector? detector = null, ExternalAppearanceService? external = null)
+    SmartPriorityService? priority = null, ProfileService? profiles = null, AppearanceDetector? detector = null, ExternalAppearanceService? external = null,
+    ICurrentCharacterSource? character = null, AlwaysWorn? alwaysWorn = null)
 {
     private volatile IReadOnlyList<Outfit> outfits = [];
 
     public IReadOnlyList<Outfit> Outfits => outfits;
+
+    /// <summary>Items that go on with every outfit.</summary>
+    public AlwaysWorn? AlwaysWorn => alwaysWorn;
+
     public UndoRecord? LastApply { get; private set; }
 
     /// <summary>A saved look, a design or the look from before an outfit was put on the character: looks remembered elsewhere are outdated.</summary>
     public event Action? LookReplaced;
+
+    /// <summary>The last apply was undone completely.</summary>
+    public event Action<UndoRecord>? Undone;
+
+    private readonly SemaphoreSlim applying = new(1, 1); // one outfit at a time, or their mods would mix
     public bool IsBusy { get; private set; }
     public string? LastError { get; private set; }
 
@@ -363,10 +404,12 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
     /// <summary>Saves the given mods with their current options (and an optional Glamourer design) as an outfit.</summary>
     public async Task<long> SaveAsync(long id, string name, IReadOnlyList<ModId> mods, GlamourerDesign? design, string? note, CancellationToken ct = default, long? profileId = null)
     {
-        var snap = library.Snapshot;
-        if (snap.Collection is not { } collection)
+        if (await library.CurrentCollectionAsync(ct).ConfigureAwait(false) is not { } collection)
             throw new InvalidOperationException("No collection is active for your character.");
+        var snap = library.Snapshot;
         var all = await engine.Settings.GetAllAsync(collection.Id, ct: ct).ConfigureAwait(false);
+        if (!all.IsSuccess && mods.Count > 0)
+            throw new InvalidOperationException($"The mods' options could not be read, so nothing was saved: {all.Message ?? all.Status.ToString()}");
         var settings = all.IsSuccess ? all.Value! : new Dictionary<ModId, ModSettings>();
         var names = snap.Mods.ToDictionary(r => r.Id, r => r.Name);
         var outfitMods = mods.Distinct().Select(m => new OutfitMod(m, names.GetValueOrDefault(m, m.Directory),
@@ -388,6 +431,7 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
     /// </summary>
     public async Task<LookCapture> CaptureAsync(CaptureMode mode, CancellationToken ct = default)
     {
+        await library.CurrentCollectionAsync(ct).ConfigureAwait(false); // never the mods of the character before
         string? state = null;
         string? problem = null;
         if (glamourer is null)
@@ -406,11 +450,14 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
             case CaptureMode.AppearanceOnly:
                 return new LookCapture(mode, state, problem, [], false);
             case CaptureMode.FullCollection:
-                return new LookCapture(mode, state, problem, library.Snapshot.Mods.Where(r => r.Enabled).ToList(), false);
+                return new LookCapture(mode, state, problem, library.Snapshot.Mods.Where(r => r.Enabled).ToList(), false) { ModsProblem = Unread() };
             default:
                 var (mods, fromWorn) = await CurrentLookAsync(ct).ConfigureAwait(false);
-                return new LookCapture(mode, state, problem, mods, fromWorn);
+                return new LookCapture(mode, state, problem, mods, fromWorn) { ModsProblem = Unread() };
         }
+
+        string? Unread() => library.Snapshot is { Error: null, Collection: not null } ? null
+            : library.Snapshot.Error ?? "No collection is active for your character.";
     }
 
     public ExternalAppearanceService? External => external;
@@ -431,10 +478,12 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
         if (mode != CaptureMode.CompleteOutfit || detector is null)
             return basic with { Mode = mode, External = ext };
 
+        await library.CurrentCollectionAsync(ct).ConfigureAwait(false);
         var detection = await detector.DetectAsync(WornClothingAsync, ct).ConfigureAwait(false);
         var rows = library.Snapshot.Mods.ToDictionary(r => r.Id);
         var mods = detection.For(parts).Select(d => rows.GetValueOrDefault(d.Mod)).OfType<ModRow>().ToList();
-        return basic with { Mode = mode, Mods = mods, FromWornItems = detection.FromCharacter, Detection = detection, External = ext };
+        return basic with { Mode = mode, Mods = mods, FromWornItems = detection.FromCharacter, Detection = detection, External = ext,
+            ModsProblem = detection.Mods.Count == 0 ? detection.Problem : null };
     }
 
     /// <summary>Clothing mods that change what is worn now (Glamourer), or null when that cannot be told.</summary>
@@ -455,20 +504,22 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
     /// </summary>
     public async Task<long> SaveLookAsync(SaveLookRequest request, CancellationToken ct = default)
     {
-        var snap = library.Snapshot;
+        var existing = outfits.FirstOrDefault(o => o.Id == request.Id);
+        var kept = request.RefreshModSettings ? new Dictionary<ModId, OutfitMod>() : (existing?.Mods ?? []).ToDictionary(m => m.Mod);
         var settings = new Dictionary<ModId, ModSettings>();
         if (request.Mods.Count > 0)
         {
-            if (snap.Collection is not { } collection)
+            if (await library.CurrentCollectionAsync(ct).ConfigureAwait(false) is not { } collection)
                 throw new InvalidOperationException("No collection is active for your character.");
             var all = await engine.Settings.GetAllAsync(collection.Id, ct: ct).ConfigureAwait(false);
             if (all.IsSuccess)
                 settings = all.Value!.ToDictionary();
+            else if (request.Mods.Any(m => !kept.ContainsKey(m) || request.Refresh?.Contains(m) == true))
+                throw new InvalidOperationException($"The mods' options could not be read, so nothing was saved: {all.Message ?? all.Status.ToString()}");
         }
 
+        var snap = library.Snapshot;
         var names = snap.Mods.ToDictionary(r => r.Id, r => r.Name);
-        var existing = outfits.FirstOrDefault(o => o.Id == request.Id);
-        var kept = request.RefreshModSettings ? new Dictionary<ModId, OutfitMod>() : (existing?.Mods ?? []).ToDictionary(m => m.Mod);
         var appearance = request.Appearance ?? new Dictionary<ModId, ModAppearance>();
         var versions = await VersionsAsync(request.Mods.Where(m => appearance.ContainsKey(m)), ct).ConfigureAwait(false);
         var mods = request.Mods.Distinct().Select(m =>
@@ -548,7 +599,8 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
     /// </summary>
     public async Task<IReadOnlySet<long>> AppliedAsync(IReadOnlyList<Outfit> candidates, CancellationToken ct = default)
     {
-        if (candidates.Count == 0 || library.Snapshot.Collection is not { } collection || !engine.Capabilities.Supports(EngineCapability.ReadModSettings))
+        if (candidates.Count == 0 || !engine.Capabilities.Supports(EngineCapability.ReadModSettings)
+            || await library.CurrentCollectionAsync(ct).ConfigureAwait(false) is not { } collection)
             return new HashSet<long>();
         var all = await engine.Settings.GetAllAsync(collection.Id, ct: ct).ConfigureAwait(false);
         if (!all.IsSuccess)
@@ -566,13 +618,40 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
             IReadOnlyDictionary<ModId, int>? ceilings = null;
             if (on.Count > 0 && priority is not null && o.Snapshot is { } snap && (snap.Parts & LookParts.ModPriorities) != 0
                 && o.Mods.Any(m => m.Priority is { } p && settings.TryGetValue(m.Mod, out var s) && s.Priority < p))
+            {
+                var overrides = OptionOverrides(o, settings);
+                foreach (var id in on.Keys)
+                    overrides.Remove(id); // it keeps its own options, as in PlanAsync
                 ceilings = OutfitPlanner.Ceilings(o, on, await priority.ActivePathsAsync(on.Keys.Concat(o.Mods.Select(m => m.Mod)).ToHashSet(), settings,
-                    OptionOverrides(o, settings), ct).ConfigureAwait(false));
-            if (OutfitGallery.IsApplied(o, settings, state, alwaysOn, ceilings))
+                    overrides, ct).ConfigureAwait(false));
+            }
+            if (OutfitGallery.IsApplied(alwaysWorn?.Into(o) ?? o, settings, state, alwaysOn, ceilings))
                 applied.Add(o.Id);
         }
 
         return applied;
+    }
+
+    /// <summary>
+    /// Stricter than <see cref="AppliedAsync"/>, for deciding that an outfit needs no wearing at all: also advanced dyes, glasses, hat and
+    /// visor, advanced customization, body scaling and heels are in place, and no other mod covers it (another job's outfit may have
+    /// switched one on): the plan changes nothing and Smart Priority would raise nothing.
+    /// </summary>
+    public async Task<bool> FullyAppliedAsync(OutfitPlan plan, CancellationToken ct = default)
+    {
+        var outfit = alwaysWorn?.Into(plan.Outfit) ?? plan.Outfit;
+        if (plan.Changes.Count > 0 || plan.Missing.Count > 0)
+            return false;
+        await foreach (var _ in RaisesAsync(plan, [], ct).ConfigureAwait(false))
+            return false;
+        if (!(await AppliedAsync([plan.Outfit], ct).ConfigureAwait(false)).Contains(outfit.Id))
+            return false;
+        if (outfit.Snapshot is not { } snapshot)
+            return true;
+        if (snapshot.HasGlamourer && glamourer is not null
+            && !OutfitGallery.FinePartsMatch(snapshot, (await glamourer.GetPlayerStateJsonAsync(ct).ConfigureAwait(false)).Json))
+            return false;
+        return external is null || await external.InPlaceAsync(snapshot, ct).ConfigureAwait(false);
     }
 
     /// <summary>Mods the user marked "Always on".</summary>
@@ -625,9 +704,11 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
 
     public async Task<OutfitPlan> PlanAsync(Outfit outfit, CancellationToken ct = default)
     {
-        var snap = library.Snapshot;
-        if (snap.Collection is not { } collection)
+        if (library.IsStale)
+            await library.RefreshAsync(ct).ConfigureAwait(false); // a mod switched on or off a moment ago counts as it is now
+        if (await library.CurrentCollectionAsync(ct).ConfigureAwait(false) is not { } collection)
             throw new InvalidOperationException("No collection is active for your character.");
+        var snap = library.Snapshot;
         var all = await engine.Settings.GetAllAsync(collection.Id, ct: ct).ConfigureAwait(false);
         var settings = all.IsSuccess ? all.Value! : new Dictionary<ModId, ModSettings>();
 
@@ -643,6 +724,11 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
                 overrides.Remove(id);
             active = await priority.ActivePathsAsync(mods, settings, overrides, ct).ConfigureAwait(false);
         }
+
+        // Customize+ or Simple Heels may have started since they were last looked for.
+        if (external is not null && outfit.Snapshot is { } s0
+            && ((s0.RestoresBodyScale && !external.BodyAvailable) || (s0.RestoresHeels && !external.HeelsAvailable)))
+            await external.RefreshAsync(ct).ConfigureAwait(false);
 
         var plan = OutfitPlanner.Plan(outfit, collection, snap.Mods, settings, Primary, active, alwaysOn);
         return plan with { Warnings = [.. Warnings(outfit), .. plan.Warnings ?? []] };
@@ -676,6 +762,8 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
     /// <summary>Applies a confirmed plan, skipping the optional changes the user unticked.</summary>
     public async Task<ApplyOutcome> ApplyAsync(OutfitPlan plan, IReadOnlySet<ModId> keepEnabled, CancellationToken ct = default)
     {
+        if (!await applying.WaitAsync(0, ct).ConfigureAwait(false))
+            return new ApplyOutcome(0, ["Another outfit is being put on. Try again in a moment."]) { Busy = true };
         IsBusy = true;
         LastError = null;
         var recorded = false;
@@ -684,14 +772,20 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
         {
             var changes = plan.Changes.Where(c => !(c.Optional && keepEnabled.Contains(c.Mod))).ToList();
             var collection = plan.Collection;
+            if (await library.CurrentCollectionAsync(ct).ConfigureAwait(false) is { } live && live.Id != collection.Id)
+                return new ApplyOutcome(0, ["Your character uses another Penumbra collection than when this was prepared, so nothing was changed. Press Wear This again."]) { Busy = true };
 
             // Remember everything first, so undo is possible even if a step fails half way.
             var all = await engine.Settings.GetAllAsync(collection.Id, ct: ct).ConfigureAwait(false);
+            if (!all.IsSuccess && changes.Count > 0)
+                return new ApplyOutcome(0, [$"Your mods' settings could not be read, so nothing was changed: {all.Message ?? all.Status.ToString()}"]) { Busy = true };
             var before = changes.Select(c => c.Mod).Distinct().Select(m =>
             {
                 var s = all.IsSuccess && all.Value!.TryGetValue(m, out var v) ? v : null;
                 return (m, s?.Enabled ?? false, s?.SelectedOptions ?? (IReadOnlyDictionary<string, IReadOnlyList<string>>)new Dictionary<string, IReadOnlyList<string>>());
             }).ToList();
+
+            var inherited = all.IsSuccess ? before.Select(b => b.m).Where(m => all.Value!.TryGetValue(m, out var v) && v.Inherited).ToList() : [];
 
             string? glamourerState = null;
             if ((plan.AppliesDesign || plan.AppliesLook) && glamourer is { IsAvailable: true })
@@ -705,8 +799,11 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
 
             var prioritiesBefore = changes.Where(c => c.Kind == ChangeKind.SetPriority).Select(c => c.Mod).Distinct()
                 .Select(m => (m, all.IsSuccess && all.Value!.TryGetValue(m, out var v) ? v.Priority : 0)).ToList();
+            if (external is not null)
+                await external.FollowCharacterAsync(ct).ConfigureAwait(false);
             LastApply = new UndoRecord(plan.Outfit.Name, collection, before, glamourerState, DateTimeOffset.Now, PrioritiesBefore: prioritiesBefore,
-                External: external?.Remember(plan.Outfit.Snapshot));
+                External: external?.Remember(plan.Outfit.Snapshot), ContentId: await CharacterAsync(ct).ConfigureAwait(false),
+                Inherited: inherited);
             recorded = true;
 
             var applied = 0;
@@ -726,9 +823,9 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
                     problems.Add($"{c.Name}: {r.Message ?? r.Status.ToString()}");
             }
 
-            var priorityTx = plan.RestoresPriorities ? new List<long>() : await WinConflictsAsync(plan, problems, ct).ConfigureAwait(false);
-            if (priorityTx.Count > 0)
-                LastApply = LastApply with { PriorityTransactions = priorityTx };
+            var raises = new List<PriorityRaise>();
+            LastApply = LastApply with { Raises = raises }; // filled as it goes, so a failure half way can be put back
+            await WinConflictsAsync(plan, raises, problems, ct).ConfigureAwait(false);
 
             if (glamourerState is not null && plan.AppliesLook && plan.Outfit.Snapshot is { GlamourerState: { } look } snapshot)
             {
@@ -736,6 +833,8 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
                 try
                 {
                     filtered = LookFilter.Filter(look, snapshot.Parts);
+                    if (filtered is not null && alwaysWorn is not null)
+                        filtered = alwaysWorn.Into(filtered, snapshot.Parts);
                 }
                 catch (Exception e)
                 {
@@ -752,10 +851,25 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
             }
             else if (glamourerState is not null && plan.Outfit.DesignId is { } design)
             {
+                var always = alwaysWorn?.Items ?? [];
+                var earlier = always.Count > 0 ? (await glamourer!.GetPlayerStateJsonAsync(ct).ConfigureAwait(false)).Json : null;
                 var r = await glamourer!.ApplyDesignToPlayerAsync(design, ct).ConfigureAwait(false);
                 LookReplaced?.Invoke();
                 if (!r.Ok)
                     problems.Add(r.Error ?? "Glamourer design failed.");
+                else if (always.Count > 0)
+                {
+                    // A slot the design gave the item already keeps the design's dyes.
+                    var (_, worn) = await glamourer.GetWornAsync(ct).ConfigureAwait(false);
+                    var put = always.Where(i => !worn.Any(w => w.Slot == i.Slot && w.ItemId == i.ItemId)).ToList();
+                    foreach (var item in put)
+                        if (await glamourer.SetItemAsync(item.Slot, item.ItemId, [item.Stain, item.Stain2], ct).ConfigureAwait(false) is { Ok: false } no)
+                            problems.Add($"{item.Name}: {no.Error ?? "Glamourer refused the item"}");
+                    if (put.Count > 0 && (await glamourer.GetPlayerStateJsonAsync(ct).ConfigureAwait(false)).Json is { } shown
+                        && AlwaysWorn.OwnDyes(earlier, shown, put) is { } own
+                        && await glamourer.ApplyPlayerStateJsonAsync(own, ct).ConfigureAwait(false) is { Ok: false } kept)
+                        problems.Add($"The advanced dyes of the items you always wear could not be put right after the design: {kept.Error ?? "Glamourer refused it"}");
+                }
             }
 
             await RedrawAsync(problems, ct).ConfigureAwait(false);
@@ -793,10 +907,11 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
                 }
             }
 
-            return new ApplyOutcome(0, problems);
+            return new ApplyOutcome(0, problems) { RolledBack = !recorded || LastApply is null };
         }
         finally
         {
+            applying.Release();
             IsBusy = false;
         }
     }
@@ -834,21 +949,35 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
     /// <summary>
     /// Smart Priority for the outfit: each outfit mod is made to win the files it shares with enabled mods outside the outfit,
     /// where that is straightforward (no protections, no body/skin or cross-slot side effects). Conflicts between the outfit's
-    /// own mods are left as they are. Anything that would need a decision is reported, not changed.
+    /// own mods are left as they are; mods whose saved priority was put back are not ranked again. Anything that would need a decision is reported, not changed.
     /// </summary>
-    private async Task<List<long>> WinConflictsAsync(OutfitPlan plan, List<string> problems, CancellationToken ct)
+    private async Task WinConflictsAsync(OutfitPlan plan, List<PriorityRaise> raises, List<string> problems, CancellationToken ct)
     {
-        var ids = new List<long>();
+        await foreach (var (p, ignore) in RaisesAsync(plan, problems, ct).ConfigureAwait(false))
+        {
+            var r = await priority!.ActivateAsync(p, ct, ignore).ConfigureAwait(false);
+            if (r.Raise is { } raise)
+                raises.Add(raise);
+            if (!r.Applied)
+                problems.Add($"{p.ModName}: {r.Summary}");
+        }
+    }
+
+    /// <summary>The raises Smart Priority would make for the outfit, each planned when it is asked for (so after the one before was made).</summary>
+    private async IAsyncEnumerable<(PriorityPlan Plan, IReadOnlySet<ModId> Ignore)> RaisesAsync(OutfitPlan plan, List<string> problems,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
         if (priority is null || !priority.Settings.Enabled || !priority.Settings.LastSelectedWins
             || !engine.Capabilities.Supports(EngineCapability.SetModPriority))
-            return ids;
+            yield break;
 
         var installed = library.Snapshot.Mods.Select(r => r.Id).ToHashSet();
         var outfitMods = plan.Outfit.Mods.Select(m => m.Mod).Where(installed.Contains).ToHashSet();
+        var ranked = plan.RestoresPriorities ? plan.Outfit.Mods.Where(m => m.Priority is not null).Select(m => m.Mod).ToHashSet() : [];
         // Always-on mods are never raised here, and the outfit's mods may only rise as far as stays below them.
         var alwaysOn = await AlwaysOnAsync(ct).ConfigureAwait(false);
         var ignore = outfitMods.Union(alwaysOn).ToHashSet();
-        foreach (var mod in outfitMods.Where(m => !alwaysOn.Contains(m)))
+        foreach (var mod in outfitMods.Where(m => !alwaysOn.Contains(m) && !ranked.Contains(m)))
         {
             var (p, error) = await priority.PlanAsync(mod, false, ct, ignore).ConfigureAwait(false);
             if (p is null)
@@ -857,6 +986,8 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
                 continue;
             }
 
+            if (!p.CurrentlyEnabled)
+                continue; // the outfit leaves it off, or it could not be switched on: ranking must not turn it on
             if (p.Outcome is PlanOutcome.Blocked or PlanOutcome.CannotWin)
                 problems.Add($"{p.ModName} was not raised: {p.BlockReason}");
             else if (p.ChangesPriority && p.RequiresConfirmation)
@@ -864,16 +995,8 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
             else if (p.ChangesPriority && plan.Ceilings?.TryGetValue(mod, out var ceiling) == true && p.NewPriority > ceiling)
                 problems.Add($"{p.ModName} was not raised to {p.NewPriority} because it would cover an always-on mod.");
             else if (p.ChangesPriority)
-            {
-                var r = await priority.ActivateAsync(p, ct, ignore).ConfigureAwait(false);
-                if (r.TransactionId is { } id)
-                    ids.Add(id);
-                if (!r.Applied)
-                    problems.Add($"{p.ModName}: {r.Summary}");
-            }
+                yield return (p, ignore);
         }
-
-        return ids;
     }
 
     /// <summary>Restores the mod states and Glamourer look from before the last apply.</summary>
@@ -881,43 +1004,63 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
     {
         if (LastApply is not { } undo)
             return new ApplyOutcome(0, ["Nothing to undo."]);
-        var outcome = await RestoreAsync(undo, ct).ConfigureAwait(false);
-        if (ReferenceEquals(LastApply, undo))
+        if (await IsForeignAsync(undo, ct).ConfigureAwait(false))
+            return new ApplyOutcome(0, [ForeignLook]); // kept: it still works once that character is back
+        var (_, outcome) = await RestoreLockedAsync(undo, ct).ConfigureAwait(false);
+        if (ReferenceEquals(LastApply, undo) && outcome.LookFailed)
+            LastApply = undo.LookOnly(); // only the look is left to put back
+        else if (ReferenceEquals(LastApply, undo))
+        {
             LastApply = null;
+            Undone?.Invoke(undo);
+        }
+
         return outcome;
     }
 
     /// <summary>
     /// Puts back what a record says was there before (mods, options, priorities, Smart Priority changes, Glamourer look). Used by Undo
-    /// and by automation's "restore the look from before automation" fallback.
+    /// and by automation's "restore the look from before automation" fallback; afterwards the last outfit has nothing of its own left to undo.
     /// </summary>
     public async Task<ApplyOutcome> RestoreAsync(UndoRecord undo, CancellationToken ct = default)
     {
+        var (done, outcome) = await RestoreLockedAsync(undo, ct).ConfigureAwait(false);
+        if (done)
+            LastApply = outcome.LookFailed ? undo.LookOnly() : null;
+        return outcome;
+    }
+
+    private async Task<(bool Done, ApplyOutcome Outcome)> RestoreLockedAsync(UndoRecord undo, CancellationToken ct)
+    {
+        await applying.WaitAsync(ct).ConfigureAwait(false);
         IsBusy = true;
         try
         {
-            return await RestoreCoreAsync(undo, ct).ConfigureAwait(false);
+            if (await IsForeignAsync(undo, ct).ConfigureAwait(false))
+                return (false, new ApplyOutcome(0, [ForeignLook]));
+            return (true, await RestoreCoreAsync(undo, ct).ConfigureAwait(false));
         }
         finally
         {
+            applying.Release();
             IsBusy = false;
         }
     }
+
+    private const string ForeignLook = "That look belongs to another character, so nothing was changed.";
+
+    private async Task<ulong?> CharacterAsync(CancellationToken ct)
+        => character is null ? null : (await character.GetAsync(ct).ConfigureAwait(false))?.ContentId;
+
+    private async Task<bool> IsForeignAsync(UndoRecord undo, CancellationToken ct)
+        => undo.ContentId is { } whose && await CharacterAsync(ct).ConfigureAwait(false) != whose;
 
     private async Task<ApplyOutcome> RestoreCoreAsync(UndoRecord undo, CancellationToken ct)
     {
         var problems = new List<string>();
         var restored = 0;
+        var lookFailed = false;
         {
-            // Priorities first: their undo checks that the settings are still what Wardrobe set.
-            if (priority is not null)
-                foreach (var id in (undo.PriorityTransactions ?? []).Reverse())
-                {
-                    var u = await priority.UndoAsync(id, ct: ct).ConfigureAwait(false);
-                    problems.AddRange(u.Skipped.Select(s => $"Priority left alone: {s}"));
-                    problems.AddRange(u.Errors);
-                }
-
             // Always-on mods that are on stay as they are, also when the record is older than the mark.
             var marked = await AlwaysOnAsync(ct).ConfigureAwait(false);
             var stay = new HashSet<ModId>();
@@ -927,6 +1070,20 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
                 if (now.IsSuccess)
                     stay = marked.Where(m => now.Value!.TryGetValue(m, out var s) && s.Enabled).ToHashSet();
             }
+
+            // Mods that followed a parent collection go back to following it, which brings all of their settings back at once.
+            var follow = engine.Capabilities.Supports(EngineCapability.SetModInheritance)
+                ? (undo.Inherited ?? []).Where(m => !stay.Contains(m)).ToHashSet() : [];
+            foreach (var mod in follow)
+            {
+                var r = await engine.Settings.SetInheritAsync(undo.Collection.Id, mod, true, ct).ConfigureAwait(false);
+                if (r.IsSuccess || r.Status == EngineStatus.NothingChanged)
+                    restored++;
+                else
+                    problems.Add($"{mod.Directory}: {r.Message ?? r.Status.ToString()}");
+            }
+
+            stay.UnionWith(follow);
 
             foreach (var (mod, wasPriority) in (undo.PrioritiesBefore ?? []).Where(p => !stay.Contains(p.Mod)))
             {
@@ -951,10 +1108,21 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
                     problems.Add($"{mod.Directory}: {e.Message ?? e.Status.ToString()}");
             }
 
+            // Raised priorities last, newest first: a mod that is on again can then go back to following its parent collection. Only a
+            // priority that is still the one Wardrobe set is put back.
+            if (priority is not null)
+                foreach (var raise in (undo.Raises ?? []).Where(r => !stay.Contains(r.Mod)).Reverse().ToList())
+                {
+                    var u = await priority.LowerAsync(raise, ct, finish: false).ConfigureAwait(false);
+                    problems.AddRange(u.Skipped.Select(s => $"Priority left alone: {s}"));
+                    problems.AddRange(u.Errors);
+                }
+
             if (undo.GlamourerState is { } state && glamourer is not null)
             {
                 var r = await glamourer.ApplyPlayerStateAsync(state, ct).ConfigureAwait(false);
                 LookReplaced?.Invoke();
+                lookFailed = !r.Ok;
                 if (!r.Ok)
                     problems.Add(r.Error ?? "Could not restore the Glamourer look.");
             }
@@ -963,7 +1131,7 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
             if (undo.External is { } ext && external is not null)
                 await external.RestoreAsync(ext, problems, ct).ConfigureAwait(false);
             _ = library.RefreshAsync(ct);
-            return new ApplyOutcome(restored, problems);
+            return new ApplyOutcome(restored, problems) { LookFailed = lookFailed };
         }
     }
 
@@ -987,18 +1155,32 @@ public static class UndoRecords
     /// </summary>
     public static UndoRecord Merge(UndoRecord earlier, UndoRecord later)
     {
+        // The character uses another collection by now: its mods go back to how that one was. The look itself still goes back to the earliest.
+        if (earlier.Collection.Id != later.Collection.Id)
+            return later with
+            {
+                OutfitName = "the look from before automation",
+                Id = Guid.NewGuid(),
+                GlamourerState = earlier.GlamourerState ?? later.GlamourerState,
+                External = MergeExternal(earlier.External, later.External),
+            };
         var before = earlier.Before.ToList();
         before.AddRange(later.Before.Where(b => before.All(e => e.Mod != b.Mod)));
+        // Priorities an outfit set go back first, then raises from before that are lowered from there, as long as nobody changed them in
+        // between. A raise after a priority that is already put back to an earlier value has nothing left to do.
         var priorities = (earlier.PrioritiesBefore ?? []).ToList();
-        priorities.AddRange((later.PrioritiesBefore ?? []).Where(p => priorities.All(e => e.Mod != p.Mod)));
+        var raises = (earlier.Raises ?? []).Concat((later.Raises ?? []).Where(r => priorities.All(p => p.Mod != r.Mod))).ToList();
+        priorities.AddRange((later.PrioritiesBefore ?? []).Where(p => priorities.All(e => e.Mod != p.Mod)).ToList());
         return earlier with
         {
             OutfitName = "the look from before automation",
             Before = before,
             GlamourerState = earlier.GlamourerState ?? later.GlamourerState,
-            PriorityTransactions = [.. earlier.PriorityTransactions ?? [], .. later.PriorityTransactions ?? []],
+            Id = Guid.NewGuid(),
+            Raises = raises,
             PrioritiesBefore = priorities,
             External = MergeExternal(earlier.External, later.External),
+            Inherited = [.. earlier.Inherited ?? [], .. (later.Inherited ?? []).Where(m => earlier.Before.All(e => e.Mod != m))],
         };
     }
 

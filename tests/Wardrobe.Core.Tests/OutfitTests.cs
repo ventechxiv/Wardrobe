@@ -35,6 +35,7 @@ public sealed class OutfitTests
     internal sealed class FakeGlamourer : IGlamourerBridge
     {
         public string State = "LOOK-BEFORE";
+        public bool FailState;
         public readonly List<string> Calls = [];
         /// <summary>Like the real bridge: false until the first refresh when <see cref="NeedsRefresh"/> is set.</summary>
         public bool NeedsRefresh;
@@ -60,6 +61,8 @@ public sealed class OutfitTests
 
         public Task<BridgeResult> ApplyPlayerStateAsync(string state, CancellationToken ct = default)
         {
+            if (FailState)
+                return Task.FromResult(BridgeResult.Fail("refused"));
             Calls.Add($"state {state}");
             State = state;
             return Task.FromResult(BridgeResult.Success);
@@ -100,7 +103,7 @@ public sealed class OutfitTests
             => SetItemAsync(slot, itemId, ct);
     }
 
-    private static ModAnalysis A(string mod, string category)
+    internal static ModAnalysis A(string mod, string category)
         => new(new ModId(mod), "fp", new ModContents(new ModId(mod), "x", 4, []), new Dictionary<string, GameResource>(),
             [new CategoryClaim(category, 0.95, true, 1, "A:resources", ["e"])], [], []);
 
@@ -227,6 +230,108 @@ public sealed class OutfitTests
         Assert.Equal("LOOK-BEFORE", rig.Glamourer.State);
         Assert.Null(rig.Service.LastApply);
     }
+
+    [Fact]
+    public async Task Undo_never_puts_one_characters_look_on_another()
+    {
+        using var rig = await Create();
+        var who = new FixedCharacter(new Wardrobe.Contracts.Profiles.CurrentCharacter(1, "a", null));
+        var service = new OutfitService(rig.Engine, rig.Library, rig.Index, new MemoryOutfits(), rig.Glamourer, character: who);
+        await service.ApplyAsync(await service.PlanAsync(Outfit(Guid.NewGuid()), Ct), new HashSet<ModId>(), Ct);
+        var record = service.LastApply!;
+
+        foreach (var other in new[] { new Wardrobe.Contracts.Profiles.CurrentCharacter(2, "b", null), null })
+        {
+            who.Who = other;
+            foreach (var r in new[] { await service.UndoAsync(Ct), await service.RestoreAsync(record, Ct) })
+                Assert.Contains("another character", Assert.Single(r.Problems));
+            Assert.Equal("LOOK-DESIGN", rig.Glamourer.State);
+            Assert.True(rig.On("Skirt"));
+        }
+
+        who.Who = new(1, "a", null);
+        Assert.Empty((await service.UndoAsync(Ct)).Problems);
+        Assert.Equal("LOOK-BEFORE", rig.Glamourer.State);
+        Assert.Null(service.LastApply);
+    }
+
+    [Fact]
+    public async Task Planning_follows_the_collection_the_character_uses_now()
+    {
+        using var rig = await Create();
+        var other = new CollectionInfo(new CollectionId(Guid.NewGuid()), "Alt");
+        rig.Engine.LocalCollection = other; // changed character; the library was not refreshed yet
+        var plan = await rig.Service.PlanAsync(Outfit(), Ct);
+        Assert.Equal(other.Id, plan.Collection.Id);
+
+        rig.Engine.LocalCollection = new CollectionInfo(new CollectionId(Guid.NewGuid()), "Third");
+        rig.Engine.SetEnabledCalls.Clear();
+        Assert.Contains("another Penumbra collection", Assert.Single((await rig.Service.ApplyAsync(plan, new HashSet<ModId>(), Ct)).Problems));
+        Assert.Empty(rig.Engine.SetEnabledCalls);
+        Assert.Null(rig.Service.LastApply);
+    }
+
+    [Fact]
+    public async Task Only_one_outfit_is_put_on_at_a_time()
+    {
+        using var rig = await Create();
+        var plan = await rig.Service.PlanAsync(Outfit(), Ct);
+        ApplyOutcome? second = null;
+        rig.Engine.OnSetOptions = () =>
+        {
+            rig.Engine.OnSetOptions = null;
+            second = rig.Service.ApplyAsync(plan, new HashSet<ModId>(), Ct).GetAwaiter().GetResult();
+            return EngineResult.Ok();
+        };
+        Assert.False((await rig.Service.ApplyAsync(plan, new HashSet<ModId>(), Ct)).Busy);
+        Assert.True(second!.Busy);
+        Assert.False((await rig.Service.ApplyAsync(plan, new HashSet<ModId>(), Ct)).Busy); // free again
+    }
+
+    [Fact]
+    public async Task Undo_makes_a_mod_follow_its_parent_collection_again()
+    {
+        using var rig = await Create();
+        rig.Engine.Caps = new EngineCapabilitySetBuilder()
+            .Supported(EngineCapability.EnumerateMods).Supported(EngineCapability.ReadModSettings)
+            .Supported(EngineCapability.SetModEnabled).Supported(EngineCapability.SetModOptions).Supported(EngineCapability.SetModInheritance)
+            .Supported(EngineCapability.ReadCollectionAssignments).Build();
+        var skirt = new ModId("Skirt");
+        rig.Engine.ParentSettings[skirt] = new ModSettings(false, 3, new Dictionary<string, IReadOnlyList<string>> { ["Length"] = ["Short"] }, true, false);
+        rig.Engine.SettingsStore[(rig.Coll, skirt)] = rig.Engine.ParentSettings[skirt];
+        await rig.Service.ApplyAsync(await rig.Service.PlanAsync(Outfit(), Ct), new HashSet<ModId>(), Ct);
+        Assert.False(rig.Engine.SettingsStore[(rig.Coll, skirt)].Inherited);
+
+        Assert.Empty((await rig.Service.UndoAsync(Ct)).Problems);
+        var back = rig.Engine.SettingsStore[(rig.Coll, skirt)];
+        Assert.Equal((true, false, 3, "Short"), (back.Inherited, back.Enabled, back.Priority, back.SelectedOptions["Length"].Single()));
+        Assert.False(rig.On("Boots"));
+    }
+
+    [Fact]
+    public async Task A_look_that_could_not_be_put_back_can_be_undone_again()
+    {
+        using var rig = await Create();
+        await rig.Service.ApplyAsync(await rig.Service.PlanAsync(Outfit(Guid.NewGuid()), Ct), new HashSet<ModId>(), Ct);
+        rig.Glamourer.FailState = true;
+        Assert.True((await rig.Service.UndoAsync(Ct)).LookFailed);
+        Assert.False(rig.On("Skirt"));
+        Assert.NotNull(rig.Service.LastApply);
+
+        await rig.Engine.SetEnabledAsync(rig.Coll, new ModId("Skirt"), true, Ct); // the user's own later choice
+        rig.Glamourer.FailState = false;
+        Assert.Empty((await rig.Service.UndoAsync(Ct)).Problems);
+        Assert.Equal("LOOK-BEFORE", rig.Glamourer.State);
+        Assert.True(rig.On("Skirt"));
+        Assert.Null(rig.Service.LastApply);
+    }
+
+    [Theory]
+    [InlineData(null, null, true)] // a new outfit, or one that never had a look
+    [InlineData(null, "old", false)]
+    [InlineData("new", "old", true)]
+    public void A_look_that_could_not_be_read_never_replaces_a_saved_one(string? read, string? saved, bool replaces)
+        => Assert.Equal(replaces, new LookCapture(CaptureMode.CompleteOutfit, read, null, [], false).CanReplace(saved));
 
     [Fact]
     public async Task Wearing_or_undoing_an_outfit_forgets_items_worn_from_a_mod()

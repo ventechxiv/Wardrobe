@@ -242,7 +242,7 @@ public sealed class LibraryNavigator
 
         var clicked = ImGui.Selectable($"##nav_{(pinnedRow ? "pin_" : "")}{node.Id}", selected, ImGuiSelectableFlags.None, new Vector2(width, 0));
         var onChevron = expanded is not null && ImGui.GetMousePos().X - ImGui.GetItemRectMin().X < indent + chevron;
-        DrawRowMenu(node);
+        DrawRowMenu(node, pinnedRow);
         if (ImGui.IsItemHovered() && node.Path.Count > 1)
             ImGui.SetTooltip(string.Join(" > ", node.Path.Select(p => p.Name)));
 
@@ -281,9 +281,9 @@ public sealed class LibraryNavigator
         return false;
     }
 
-    private void DrawRowMenu(NavNode node)
+    private void DrawRowMenu(NavNode node, bool pinnedRow)
     {
-        if (!ImGui.BeginPopupContextItem($"##navctx_{node.Id}"))
+        if (!ImGui.BeginPopupContextItem($"##navctx_{(pinnedRow ? "pin_" : "")}{node.Id}"))
             return;
         var pinned = prefs.Pinned.Contains(node.Id);
         if (ImGui.MenuItem(pinned ? "Unpin" : "Pin to the top"))
@@ -612,13 +612,6 @@ public sealed class LibraryNavigator
         if (!prefsLoaded)
             return; // stored preferences are still loading; saving now would overwrite them
         var text = next.Serialize();
-        _ = Task.Run(async () =>
-        {
-            try { await settings.SetAsync(NavigationPreferences.SettingsKey, text).ConfigureAwait(false); }
-            catch (Exception)
-            {
-                // Preferences are a convenience; a failed save only means they are not remembered.
-            }
-        });
+        _ = settings.SetAsync(NavigationPreferences.SettingsKey, text); // in order; saves in the background. A failed save only means they are not remembered.
     }
 }

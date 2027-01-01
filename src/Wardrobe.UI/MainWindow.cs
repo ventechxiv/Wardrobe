@@ -20,6 +20,10 @@ namespace Wardrobe.UI;
 /// </summary>
 public sealed class MainWindow : Window
 {
+    private IReadOnlyList<KeyValuePair<string, string>>? storageRows;
+    private string? storageProblem;
+    private DateTime nextStorage;
+
     private static readonly Vector4 Good = new(0.45f, 0.85f, 0.45f, 1f);
     private static readonly Vector4 Warn = new(1f, 0.75f, 0.3f, 1f);
     private static readonly Vector4 Bad = new(1f, 0.45f, 0.4f, 1f);
@@ -89,6 +93,7 @@ public sealed class MainWindow : Window
         this.items = items;
         this.priority = priority;
         this.outfits = outfits;
+        outfits.ShowRequested = ShowOutfits;
         this.conflicts = conflicts;
         this.navigator = navigator;
         this.penumbra = penumbra;
@@ -193,7 +198,7 @@ public sealed class MainWindow : Window
         {
             advancedChosen = true;
             showAdvanced = on;
-            _ = Task.Run(() => settings.SetAsync(AdvancedTabsKey, on ? "true" : "false"));
+            _ = settings.SetAsync(AdvancedTabsKey, on ? "true" : "false"); // in order; saves in the background
         }
 
         if (ImGui.IsItemHovered())
@@ -678,7 +683,14 @@ public sealed class MainWindow : Window
         ImGui.Spacing();
         ImGui.TextUnformatted("Storage");
         ImGui.Separator();
-        var rows = storage.GetDiagnostics(out var storageError);
+        // Looks at the disk for the latest backup, so not every frame.
+        if (storageRows is null || DateTime.UtcNow > nextStorage)
+        {
+            storageRows = storage.GetDiagnostics(out storageProblem);
+            nextStorage = DateTime.UtcNow.AddSeconds(5);
+        }
+
+        var (rows, storageError) = (storageRows, storageProblem);
         if (storageError is not null)
             ImGui.TextColored(Bad, $"Database unavailable: {storageError}");
         if (rows is null)

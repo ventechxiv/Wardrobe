@@ -9,7 +9,8 @@ namespace Wardrobe.Database;
 /// <summary>Import history and settings (schema v7).</summary>
 public sealed class SqliteImportStore(WardrobeDatabase db) : IImportHistoryStore, ISettingsStore
 {
-    private readonly Lock settingsGate = new();
+    private readonly Lock settingsGate = new(); // held for a moment only: callers may be drawing
+    private readonly Lock settingsWrite = new();
     private readonly Dictionary<string, long> latestSetting = [];
     private long settingsSequence;
 
@@ -135,10 +136,11 @@ public sealed class SqliteImportStore(WardrobeDatabase db) : IImportHistoryStore
 
         return Task.Run(() =>
         {
-            lock (settingsGate)
+            lock (settingsWrite)
             {
-                if (latestSetting.GetValueOrDefault(key) != ticket)
-                    return; // a newer value for this key is stored by its own write
+                lock (settingsGate)
+                    if (latestSetting.GetValueOrDefault(key) != ticket)
+                        return; // a newer value for this key is stored by its own write
                 using var c = db.Open();
                 using var cmd = c.CreateCommand();
                 cmd.CommandText = "INSERT INTO settings (key, value) VALUES ($k, $v) ON CONFLICT(key) DO UPDATE SET value = excluded.value;";

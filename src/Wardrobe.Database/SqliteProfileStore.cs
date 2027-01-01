@@ -35,8 +35,11 @@ public sealed class SqliteProfileStore(WardrobeDatabase db) : IProfileStore
             using var cmd = c.CreateCommand();
             cmd.CommandText = p.Id == 0
                 ? """
-                  INSERT INTO character_profiles (name, content_id, character_name, world, collection_id, collection_name, body_framework, note, created_at, updated_at)
-                  VALUES ($name, $cid, $cname, $world, $coll, $collname, $body, $note, $now, $now) RETURNING id;
+                  -- Never the number of a deleted profile that automation rules or reservations still name: they would start to count for the new one.
+                  INSERT INTO character_profiles (id, name, content_id, character_name, world, collection_id, collection_name, body_framework, note, created_at, updated_at)
+                  VALUES (1 + max((SELECT ifnull(max(id), 0) FROM character_profiles), (SELECT ifnull(max(profile_id), 0) FROM outfit_automation),
+                                  (SELECT ifnull(max(CAST(scope_ref AS INTEGER)), 0) FROM equipment_reservations WHERE scope = 'Profile')),
+                          $name, $cid, $cname, $world, $coll, $collname, $body, $note, $now, $now) RETURNING id;
                   """
                 : """
                   UPDATE character_profiles SET name = $name, content_id = $cid, character_name = $cname, world = $world, collection_id = $coll,

@@ -1,5 +1,55 @@
 # Progress
 
+## 2027-01-01 — "Always wear this item" (1.3.2.0)
+
+### Done
+- Asked for by the user for a ring mod. `AlwaysWorn` (Core) keeps one item per slot in the settings (`outfits.alwaysWorn`) and puts them into a copy of the
+  look when an outfit is worn and when it is compared ("Applied", automation's "already worn", "your look changed"). Saved outfits are not changed.
+- Outfits that put no gear on (mods only, or Equipment not ticked) leave the slot alone. Every Glamourer design
+  gets the item right after the design (also one without gear), unless it has the item already.
+- Ticking also marks the mod "Always on". Undo puts the whole look from before back, the item's slot included.
+
+### Verified in game, 2027-01-01 (run by Claude; ring slot read in Glamourer)
+- [x] Ticked for a ring, two outfits saved without that ring worn: the ring is on, and the card says Applied
+  (seen on the outfit whose mods are all installed; the other one misses two mods, so it can't say it).
+- [x] Two jobs with automation: each job's outfit went on by itself, the ring stayed.
+- [x] Undo after an outfit: the look from before is back, the ring included.
+- [x] Change item with a mod that has switchable parts (Imc group): all parts ticked shows them, none ticked leaves them off;
+  Remove puts the item from before back. Not tried: a permanent copy.
+
+### Not verified yet (needs the game)
+- [ ] The job's outfit is put on only once per job change (nothing odd seen, but nothing records it either).
+- [ ] Untick it (also under Outfits > More > Always worn), wear the outfit again: the outfit's own ring or none.
+- [ ] After restarting the game the tick is still there.
+
+- Release build 0 warnings; tests 682 → 686: 681 passed, 5 skipped, 0 failed. Reviewed: findings 143 to 149 in AUDIT.md.
+
+## 2027-01-01 — Repeated audit until clean (1.3.2.0)
+
+### Done
+- Audited the release candidate again and again with fresh reviewers, fixing after each pass: findings 34 to 142 in AUDIT.md.
+- New behaviour worth knowing: undo records carry the raised priorities themselves (works without history); the library is read in
+  full each time Penumbra comes back or uses another mod folder; a download held back for its name stays held back.
+- Release build 0 warnings; tests 626 → 682: 677 passed, 5 skipped, 0 failed.
+
+### Verified in game by the user, 2027-01-01
+- [x] "Hide my weapon when it's put away": hides, comes back when drawn, and unticking shows it at once.
+- [x] Save Current Look finds and ticks Customize+ and Simple Heels.
+- [x] Two outfits in a row, then Undo: back in the first one.
+
+### Not verified yet (needs the game)
+- [ ] What STATUS.md still lists under "Repeated audit of 2027-01-01".
+
+## 2026-12-31 — Fixes for audit findings 21 to 25 (1.3.2.0)
+
+### Done
+- All five, see AUDIT.md. Release build 0 warnings; tests 618 → 626: 621 passed, 5 skipped, 0 failed.
+- The new import check was run on the files the user's Wardrobe had refused (read only): of the 14
+  still there, 13 are accepted and one is a zip without a mod package in it.
+
+### Not verified yet (needs the game)
+- [ ] What STATUS.md lists under "Hide my weapon when it's put away" and "Audit fixes of 2026-12-31".
+
 ## 2026-12-25 — Hide my weapon when it's put away (1.3.1.0)
 
 ### Done

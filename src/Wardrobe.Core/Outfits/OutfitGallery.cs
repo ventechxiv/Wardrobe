@@ -94,6 +94,69 @@ public static class OutfitGallery
     /// </summary>
     public static bool SameLook(string saved, string current, LookParts parts) => LookMatches(saved, current, parts);
 
+    /// <summary>
+    /// The rest of a saved look, which <see cref="IsApplied"/> leaves out: advanced dyes, glasses, hat, visor, Viera ears and crests, advanced customization.
+    /// True when what the outfit would apply of it is in place now.
+    /// </summary>
+    public static bool FinePartsMatch(OutfitSnapshot snapshot, string? currentState)
+    {
+        if (snapshot is not { HasGlamourer: true, GlamourerState: { } saved })
+            return true;
+        if (currentState is null)
+            return false;
+        try
+        {
+            using var s = JsonDocument.Parse(saved);
+            using var c = JsonDocument.Parse(currentState);
+            var parts = snapshot.Parts;
+            if ((parts & LookParts.Equipment) != 0
+                && !(SectionMatches(s.RootElement, c.RootElement, "Bonus", ["BonusId"]) && Same("Equipment", "Hat") && Same("Equipment", "Visor")
+                     && Same("Equipment", "VieraEars") && CrestsMatch()))
+                return false;
+            if ((parts & LookParts.Customization) != 0 && Section(s.RootElement, "Parameters") is { } wanted
+                && !wanted.EnumerateObject().All(p => Same("Parameters", p.Name)))
+                return false;
+            if ((parts & LookParts.AdvancedDyes) == 0)
+                return true;
+            var (want, have) = (Rows(s.RootElement), Rows(c.RootElement));
+            // Rows the outfit does not have do not count: wearing it would not take them off (Glamourer drops them when the item changes).
+            // Glamourer puts a row's values over those of the row that is there, so values of another look can stay in it; its "Mode" follows them.
+            return want.All(r => have.TryGetValue(r.Key, out var now) && SameFields(r.Value, now, "Mode"));
+
+            // "Weapon" (shown or hidden) is left out: Wardrobe's own "Hide my weapon" and the game switch it all the time.
+            // Glamourer writes "Crest" and the apply marks only when they are true.
+            bool CrestsMatch() => Section(s.RootElement, "Equipment") is not { } gear || gear.EnumerateObject().All(slot =>
+                !True(slot.Value, "ApplyCrest")
+                || (Section(c.RootElement, "Equipment") is { } now && now.TryGetProperty(slot.Name, out var there)
+                    && True(slot.Value, "Crest") == True(there, "Crest")));
+
+            static bool SameFields(JsonElement from, JsonElement to, string except)
+                => from.ValueKind == JsonValueKind.Object && to.ValueKind == JsonValueKind.Object && from.EnumerateObject().Where(f => f.Name != except)
+                    .All(f => to.TryGetProperty(f.Name, out var value) && JsonElement.DeepEquals(f.Value, value));
+
+            // One entry is as saved, apart from its "Apply" mark; an entry the look does not apply always counts as the same.
+            bool Same(string section, string name)
+            {
+                if (Section(s.RootElement, section) is not { } from || !from.TryGetProperty(name, out var entry) || !True(entry, "Apply"))
+                    return true;
+                return Section(c.RootElement, section) is { } to && to.TryGetProperty(name, out var now) && SameFields(entry, now, "Apply");
+            }
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        static bool True(JsonElement e, string name)
+            => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.True;
+
+        static JsonElement? Section(JsonElement root, string name)
+            => root.TryGetProperty(name, out var e) && e.ValueKind == JsonValueKind.Object ? e : null;
+
+        static Dictionary<string, JsonElement> Rows(JsonElement root)
+            => Section(root, "Materials")?.EnumerateObject().ToDictionary(p => p.Name, p => p.Value) ?? [];
+    }
+
     private static bool LookMatches(string saved, string current, LookParts parts)
     {
         try

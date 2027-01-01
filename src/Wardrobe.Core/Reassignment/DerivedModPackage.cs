@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Wardrobe.Core.GameFiles;
 
 namespace Wardrobe.Core.Reassignment;
 
@@ -77,7 +78,7 @@ public static class DerivedModPackage
 
         // A move, not a duplicate: the copy no longer changes the source item (its model, materials, textures and metadata for that
         // set and slot), so it does not compete with another mod on that item. The mod's other items are untouched.
-        var removed = RemoveSourceItem(meta, plan);
+        var removed = RemoveSourceItem(meta, plan, root);
 
         var groupName = $"Wardrobe: {plan.Request.TargetItem.Name}";
         var optionName = $"Show on {plan.Request.TargetItem.Name}";
@@ -87,6 +88,8 @@ public static class DerivedModPackage
         var manipulations = new JsonArray();
         foreach (var m in plan.Meta)
             manipulations.Add(JsonNode.Parse(m.Json));
+        // Last, and at least as high as the others: the moved item wins every file it brings (Penumbra lets the later group win a tie).
+        var groupPriority = groups.Select(g => g?["Priority"] is JsonValue v && v.TryGetValue<int>(out var p) ? p : 0).Append(0).Max();
         groups.Add(new JsonObject
         {
             ["Type"] = "Multi",
@@ -95,7 +98,7 @@ public static class DerivedModPackage
             ["Description"] = $"Added by Wardrobe: shows this mod's {plan.Request.SourceItem.Name} on {plan.Request.TargetItem.Name} "
                               + $"({plan.Source} → {plan.Target}). This copy no longer changes {plan.Request.SourceItem.Name}; "
                               + "turning this option off shows the item on neither.",
-            ["Priority"] = 0,
+            ["Priority"] = groupPriority,
             ["DefaultSettings"] = 1,
             ["Options"] = new JsonArray
             {
@@ -127,6 +130,7 @@ public static class DerivedModPackage
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
         var temp = outputPath + ".partial";
         long bytes = 0;
+        File.Delete(temp); // left by a save that was cut short; a zip is never written over an existing file
         using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
         {
             using (var s = zip.CreateEntry("meta.json", CompressionLevel.Optimal).Open())
@@ -157,9 +161,9 @@ public static class DerivedModPackage
     /// Removes the source item from every part of the mod (default data, every option of Single/Multi groups, every container
     /// of Combining groups): file redirects and swaps of its model, materials and textures (by the game's naming,
     /// <c>…_{slot}.mdl</c>, <c>mt_c####{e|a}{set}_{slot}_*.mtrl</c>, textures named <c>…{e|a}{set}_{slot}_…</c>, plus every file in that folder the plan
-    /// used; paths outside the item's folder are kept), and its metadata (Eqp/Eqdp/Imc for that set and slot, Est for head/body, Gmp for head). Returns how many entries went.
+    /// used; paths outside the item's folder, effects, and materials and textures the mod's other pieces use, are kept), and its metadata (Eqp/Eqdp/Imc for that set and slot, Est for head/body, Gmp for head). Returns how many entries went.
     /// </summary>
-    private static int RemoveSourceItem(JsonObject meta, ReassignmentPlan plan)
+    private static int RemoveSourceItem(JsonObject meta, ReassignmentPlan plan, string root)
     {
         var src = plan.Source;
         var folder = GearPaths.Folder(src.Kind, src.Set) + "/";
@@ -175,6 +179,8 @@ public static class DerivedModPackage
             var p = Wardrobe.Contracts.Library.GamePaths.Normalize(gamePath);
             if (!p.StartsWith(folder, StringComparison.Ordinal))
                 return false;
+            if (p.StartsWith(folder + "vfx/", StringComparison.Ordinal))
+                return false; // effects belong to the whole set: the item's own variant entry, which picks one, is removed
             if (used.Contains(p))
                 return true;
             var name = p[(p.LastIndexOf('/') + 1)..];
@@ -199,6 +205,7 @@ public static class DerivedModPackage
             };
         }
 
+        var shared = SharedWithOtherPieces(Containers(meta), IsSourcePath, root);
         var removed = 0;
         void Clean(JsonNode? container)
         {
@@ -206,7 +213,7 @@ public static class DerivedModPackage
                 return;
             foreach (var map in new[] { "Files", "FileSwaps" })
                 if (c[map] is JsonObject o)
-                    foreach (var key in o.Select(kv => kv.Key).Where(IsSourcePath).ToList())
+                    foreach (var key in o.Select(kv => kv.Key).Where(k => IsSourcePath(k) && !shared.Contains(Wardrobe.Contracts.Library.GamePaths.Normalize(k))).ToList())
                     {
                         o.Remove(key);
                         removed++;
@@ -221,19 +228,64 @@ public static class DerivedModPackage
                     }
         }
 
-        Clean(meta["DefaultData"]);
-        if (meta["Groups"] is JsonArray groups)
-            foreach (var g in groups)
+        foreach (var c in Containers(meta))
+            Clean(c);
+        return removed;
+    }
+
+    /// <summary>Everything in the mod that holds redirects: default data, every option and every container of Combining groups.</summary>
+    private static IEnumerable<JsonNode?> Containers(JsonObject meta)
+    {
+        yield return meta["DefaultData"];
+        foreach (var g in meta["Groups"] as JsonArray ?? [])
+            foreach (var list in new[] { "Options", "Containers" })
+                foreach (var o in g?[list] as JsonArray ?? [])
+                    yield return o;
+    }
+
+    /// <summary>
+    /// Materials and textures of the source item that the mod's remaining models and materials also use (a top and legs sharing a texture):
+    /// without them those pieces would lose it. Files that cannot be read count as using nothing.
+    /// </summary>
+    private static HashSet<string> SharedWithOtherPieces(IEnumerable<JsonNode?> containers, Func<string, bool> isSource, string root)
+    {
+        var files = containers.Select(c => c?["Files"]).OfType<JsonObject>()
+            .SelectMany(o => o.Select(kv => (Path: Wardrobe.Contracts.Library.GamePaths.Normalize(kv.Key), File: kv.Value is JsonValue v && v.TryGetValue<string>(out var f) ? f : null)))
+            .Where(x => x.File is not null).Distinct().ToList();
+        var shared = new HashSet<string>(StringComparer.Ordinal);
+
+        var materials = files.Where(x => x.Path.EndsWith(".mdl", StringComparison.Ordinal) && !isSource(x.Path))
+            .SelectMany(x => Strings(x.File!, MdlStrings.Materials)).Select(m => m[(m.LastIndexOf('/') + 1)..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var x in files.Where(x => x.Path.EndsWith(".mtrl", StringComparison.Ordinal)))
+        {
+            if (isSource(x.Path))
             {
-                if (g?["Options"] is JsonArray options)
-                    foreach (var o in options)
-                        Clean(o);
-                if (g?["Containers"] is JsonArray containers)
-                    foreach (var o in containers)
-                        Clean(o);
+                if (!materials.Contains(x.Path[(x.Path.LastIndexOf('/') + 1)..]))
+                    continue;
+                shared.Add(x.Path);
             }
 
-        return removed;
+            foreach (var t in Strings(x.File!, MtrlStrings.Textures))
+            {
+                var path = Wardrobe.Contracts.Library.GamePaths.Normalize(t);
+                shared.Add(path);
+                shared.Add(path.Replace("/--", "/", StringComparison.Ordinal)); // mod file lists leave the DX11 prefix out
+            }
+        }
+
+        return shared;
+
+        IEnumerable<string> Strings(string file, Func<byte[], IReadOnlyList<FileString>> read)
+        {
+            try
+            {
+                return ReassignmentService.ReadModFile(root, file) is { } bytes ? read(bytes).Select(s => s.Text).ToList() : [];
+            }
+            catch (Exception e) when (e is InvalidDataException or ArgumentException)
+            {
+                return [];
+            }
+        }
     }
 
     /// <summary>The mod's files to copy (backups Penumbra leaves, *.bak, are skipped).</summary>

@@ -58,7 +58,7 @@ public sealed class ScreenshotTaker(ScreenshotCapture capture, ISettingsStore se
     {
         options = s;
         var json = JsonSerializer.Serialize(s);
-        _ = Task.Run(() => settings.SetAsync(ScreenshotCapture.SettingsKey, json));
+        _ = settings.SetAsync(ScreenshotCapture.SettingsKey, json); // in order; saves in the background
     }
 
     /// <summary>

@@ -431,6 +431,31 @@ public sealed class SmartPriorityServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Undo_of_an_inherited_setting_keeps_options_chosen_since()
+    {
+        engine.ParentSettings[C] = new ModSettings(false, 4, new Dictionary<string, IReadOnlyList<string>> { ["Colour"] = ["Red"] }, true, false);
+        engine.SettingsStore[(self, C)] = engine.ParentSettings[C];
+        var done = await service.ActivateAsync(await PlanC(), Ct);
+        await engine.SetOptionsAsync(self, C, "Colour", ["Blue"], Ct);
+
+        Assert.Equal(1, (await service.UndoAsync(done.TransactionId!.Value, ct: Ct)).Restored);
+        var s = engine.SettingsStore[(self, C)];
+        Assert.Equal(("Blue", 4, false, false), (s.SelectedOptions["Colour"].Single(), s.Priority, s.Enabled, s.Inherited));
+    }
+
+    [Theory]
+    [InlineData(12, true)]   // between the two own mods: renumbering would change who wins
+    [InlineData(-5, false)]  // below everything before and after
+    public async Task Normalisation_refuses_to_change_the_order_against_inherited_mods(int inherited, bool refused)
+    {
+        engine.SettingsStore[(self, C)] = Fixtures.On(inherited) with { Inherited = true };
+        engine.HideInherited = true;
+        await library.RefreshAsync(Ct);
+        var (_, problem) = await service.PlanNormalizationAsync(Ct);
+        Assert.Equal(refused, problem?.Contains("inherits from") == true);
+    }
+
+    [Fact]
     public async Task Restore_original_and_reset_automatic_changes()
     {
         await service.ActivateAsync(await PlanC(), Ct); // 0 -> 16
@@ -512,7 +537,8 @@ public sealed class DefaultSelectionTests
         Assert.Equal(["Long"], c.DefaultSelections!["Len"]);
         Assert.Equal(["A", "C"], c.DefaultSelections["Extras"]);
         Assert.Equal(["First"], c.DefaultSelections["Plain"]);
-        Assert.False(c.DefaultSelections.ContainsKey("Variants"));
+        Assert.Equal(["V"], c.DefaultSelections["Variants"]);
+        Assert.Empty(c.ImcGroups); // no item to change
     }
 }
 

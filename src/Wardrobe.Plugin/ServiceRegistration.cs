@@ -97,26 +97,31 @@ internal static class ServiceRegistration
             .AddSingleton<IReassignmentStore, SqliteReassignmentStore>()
             .AddSingleton(sp => new ReassignmentService(sp.GetRequiredService<IModEngine>(), sp.GetRequiredService<GameTables>(),
                 sp.GetRequiredService<GameDataHolder>(), sp.GetRequiredService<CategoryIndex>(), sp.GetRequiredService<IReassignmentStore>(),
-                sp.GetRequiredService<IGlamourerBridge>(), Path.Combine(pi.ConfigDirectory.FullName, "reassignments")));
+                sp.GetRequiredService<IGlamourerBridge>(), Path.Combine(pi.ConfigDirectory.FullName, "reassignments"), sp.GetRequiredService<ICurrentCharacterSource>()));
 
-    public static IServiceCollection AddWardrobeOutfits(this IServiceCollection services, IDalamudPluginInterface pi, IPlayerState playerState, IObjectTable objectTable)
+    public static IServiceCollection AddWardrobeOutfits(this IServiceCollection services, IDalamudPluginInterface pi, IPlayerState playerState, IObjectTable objectTable,
+        IClientState clientState)
         => services
             .AddSingleton<IOutfitStore, SqliteOutfitStore>()
             .AddSingleton<IProfileStore, SqliteProfileStore>()
             .AddSingleton<ICurrentCharacterSource>(sp => new DalamudCurrentCharacter(playerState, sp.GetRequiredService<IGameThreadDispatcher>()))
             .AddSingleton<ProfileService>()
             .AddSingleton(objectTable)
+            .AddSingleton(clientState)
             .AddSingleton<IGlamourerBridge, GlamourerBridge>()
-            .AddSingleton<IWeaponGame>(sp => new WeaponGame(objectTable, sp.GetRequiredService<IFramework>()))
+            .AddSingleton<IWeaponGame>(sp => new WeaponGame(objectTable, clientState, sp.GetRequiredService<IFramework>()))
             .AddSingleton(sp => new HideWeapon(sp.GetRequiredService<IWeaponGame>(), sp.GetRequiredService<ISettingsStore>()))
             // Optional appearance integrations: each reports itself unavailable when its plugin is missing; Wardrobe works without them.
             .AddSingleton<IBodyScaleBridge, CustomizePlusBridge>()
             .AddSingleton<IHeelsBridge, SimpleHeelsBridge>()
-            .AddSingleton(sp => new ExternalAppearanceService(sp.GetRequiredService<IBodyScaleBridge>(), sp.GetRequiredService<IHeelsBridge>()))
+            .AddSingleton(sp => new ExternalAppearanceService(sp.GetRequiredService<IBodyScaleBridge>(), sp.GetRequiredService<IHeelsBridge>(),
+                sp.GetRequiredService<ICurrentCharacterSource>()))
             .AddSingleton(sp => new AppearanceDetector(sp.GetRequiredService<IModEngine>(), sp.GetRequiredService<ModLibraryService>(), sp.GetRequiredService<SmartPriorityService>()))
+            .AddSingleton(sp => new AlwaysWorn(sp.GetRequiredService<ISettingsStore>(), sp.GetRequiredService<IGlamourerBridge>()))
             .AddSingleton(sp => new OutfitService(sp.GetRequiredService<IModEngine>(), sp.GetRequiredService<ModLibraryService>(), sp.GetRequiredService<CategoryIndex>(),
                 sp.GetRequiredService<IOutfitStore>(), sp.GetRequiredService<IGlamourerBridge>(), sp.GetRequiredService<SmartPriorityService>(),
-                sp.GetRequiredService<ProfileService>(), sp.GetRequiredService<AppearanceDetector>(), sp.GetRequiredService<ExternalAppearanceService>()))
+                sp.GetRequiredService<ProfileService>(), sp.GetRequiredService<AppearanceDetector>(), sp.GetRequiredService<ExternalAppearanceService>(),
+                sp.GetRequiredService<ICurrentCharacterSource>(), sp.GetRequiredService<AlwaysWorn>()))
             .AddSingleton(sp => new WearService(sp.GetRequiredService<IGlamourerBridge>(), sp.GetRequiredService<ICurrentCharacterSource>(), sp.GetRequiredService<OutfitService>(),
                 sp.GetRequiredService<SmartPriorityService>()))
             .AddSingleton(_ => new OutfitImages(Path.Combine(pi.ConfigDirectory.FullName, "outfit-images")))

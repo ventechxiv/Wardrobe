@@ -39,7 +39,8 @@ public sealed class ImportQueue : IDisposable
     private readonly string stagingRoot;
     private readonly TimeSpan addedTimeout;
     private readonly Channel<Request> requests = Channel.CreateUnbounded<Request>(new UnboundedChannelOptions { SingleReader = true });
-    private readonly HashSet<long> handled = [];
+    private readonly HashSet<long> handled = []; // never queued automatically (again)
+    private readonly HashSet<long> active = []; // waiting or being imported now; both sets under the lock on "handled"
     private readonly CancellationTokenSource stop = new();
     private Task? worker;
 
@@ -86,6 +87,7 @@ public sealed class ImportQueue : IDisposable
 
         watcher.RequestReload();
         watcher.Changed += OnWatcherChanged;
+        library.Updated += OnLibraryUpdated;
         worker = Task.Run(() => RunAsync(stop.Token), CancellationToken.None);
         OnWatcherChanged();
     }
@@ -102,11 +104,24 @@ public sealed class ImportQueue : IDisposable
     public void Enqueue(long recordId, string? nestedEntry = null)
     {
         lock (handled)
+        {
             handled.Add(recordId);
-        _ = history.SetStateAsync(recordId, ImportState.Queued, null, chosenEntry: nestedEntry);
-        Interlocked.Increment(ref pending);
-        requests.Writer.TryWrite(new Request(recordId, nestedEntry, Automatic: false));
+            if (!active.Add(recordId))
+                return; // a second click while it waits or runs must not install it twice
+        }
+
+        Queue(new Request(recordId, nestedEntry, Automatic: false), null);
     }
+
+    private void Queue(Request request, string? message)
+    {
+        var written = history.SetStateAsync(request.RecordId, ImportState.Queued, message, chosenEntry: request.NestedEntry);
+        _ = written.ContinueWith(_ => watcher.RequestReload(), TaskScheduler.Default);
+        Interlocked.Increment(ref pending);
+        requests.Writer.TryWrite(request with { Written = written });
+    }
+
+    private const string NameTaken = "An installed mod has this name";
 
     /// <summary>Why this record would not be imported automatically, or null when it would be.</summary>
     public string? AutoImportBlocker(ImportRecord r)
@@ -115,10 +130,18 @@ public sealed class ImportQueue : IDisposable
             return "Only checked packages (or archives of packages) are imported automatically.";
         if (r.Baseline)
             return "Was already in the folder when Wardrobe started watching it.";
+        if (r.Message is DownloadWatcher.RecheckedNote or DownloadWatcher.UnignoredNote)
+            return "It waits for you.";
+        if (library.Snapshot is not { Error: null } known || known.LoadedAt == DateTimeOffset.MinValue)
+            return "The list of installed mods has not been read yet.";
+        if (!watcher.IsWatched(r.SourcePath))
+            return "Its folder is no longer watched.";
+        if (watcher.External?.Error is not null)
+            return "Penumbra's own import settings could not be read.";
         if (watcher.IsClaimedByExternal(Path.GetDirectoryName(r.SourcePath) ?? string.Empty))
             return "Penumbra's own watcher imports from this folder.";
         if (InstalledNameMatch(r) is { } match)
-            return $"An installed mod has this name (\"{match}\").";
+            return $"{NameTaken} (\"{match}\").";
         if (watcher.Records.Any(o => o.Id != r.Id && o.Sha256 == r.Sha256 && o.State is ImportState.Installed or ImportState.Queued or ImportState.Installing))
             return "The same file is already being imported or was imported.";
         return null;
@@ -126,11 +149,18 @@ public sealed class ImportQueue : IDisposable
 
     public string? InstalledNameMatch(ImportRecord r)
     {
-        if (r.Info?.Name is not { } name)
+        return InstalledNameMatch(r.Info?.Name);
+    }
+
+    private string? InstalledNameMatch(string? name, LibrarySnapshot? known = null)
+    {
+        if (name is null)
             return null;
         var key = LibraryReportBuilder.NormalizeName(name);
-        return library.Snapshot.Mods.FirstOrDefault(m => LibraryReportBuilder.NormalizeName(m.Name) == key)?.Name;
+        return (known ?? library.Snapshot).Mods.FirstOrDefault(m => LibraryReportBuilder.NormalizeName(m.Name) == key)?.Name;
     }
+
+    private void OnLibraryUpdated(LibrarySnapshot _) => OnWatcherChanged();
 
     private void OnWatcherChanged()
     {
@@ -138,14 +168,29 @@ public sealed class ImportQueue : IDisposable
             return;
         foreach (var r in watcher.Records)
         {
-            if (AutoImportBlocker(r) is not null)
+            if (AutoImportBlocker(r) is { } why)
+            {
+                // Decided for good: deleting that mod later must not bring this download in by itself.
+                if (why.StartsWith(NameTaken, StringComparison.Ordinal))
+                {
+                    lock (handled)
+                        if (!handled.Add(r.Id))
+                            continue;
+                    _ = Finish(r.Id, ImportState.AlreadyImported, $"Not imported automatically: {why}", null)
+                        .ContinueWith(t => watcher.RequestReload(), TaskScheduler.Default);
+                }
+
                 continue;
+            }
+
             lock (handled)
+            {
                 if (!handled.Add(r.Id))
                     continue;
-            _ = history.SetStateAsync(r.Id, ImportState.Queued, "Queued automatically.");
-            Interlocked.Increment(ref pending);
-            requests.Writer.TryWrite(new Request(r.Id, null, Automatic: true));
+                active.Add(r.Id);
+            }
+
+            Queue(new Request(r.Id, null, Automatic: true), "Queued automatically.");
         }
     }
 
@@ -159,6 +204,8 @@ public sealed class ImportQueue : IDisposable
                 Current = request.RecordId;
                 try
                 {
+                    if (request.Written is { } written)
+                        await written.ConfigureAwait(false); // "queued" must not overwrite a later state
                     await InstallAsync(request, ct).ConfigureAwait(false);
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
@@ -168,6 +215,8 @@ public sealed class ImportQueue : IDisposable
                 finally
                 {
                     Current = null;
+                    lock (handled)
+                        active.Remove(request.RecordId);
                 }
             }
         }
@@ -179,9 +228,28 @@ public sealed class ImportQueue : IDisposable
     /// <summary>One install, start to finish. Internal for tests.</summary>
     internal async Task InstallAsync(Request request, CancellationToken ct)
     {
-        var rec = (await history.GetRecentAsync(ct: ct).ConfigureAwait(false)).FirstOrDefault(r => r.Id == request.RecordId);
+        var all = await history.GetRecentAsync(ct: ct).ConfigureAwait(false);
+        var rec = all.FirstOrDefault(r => r.Id == request.RecordId);
         if (rec is null)
             return;
+        if (request.Automatic)
+        {
+            // Several downloads can be queued together: an earlier one may have brought this mod in by now.
+            if (rec.Sha256 is { } same && all.FirstOrDefault(o => o.Id != rec.Id && o.Sha256 == same && o.State == ImportState.Installed) is { } twin)
+            {
+                await Finish(rec.Id, ImportState.AlreadyImported, $"Same file as \"{twin.FileName}\", which was imported.", null).ConfigureAwait(false);
+                return;
+            }
+
+            if (library.IsStale)
+                await library.RefreshAsync(ct).ConfigureAwait(false); // the import before this one is not in the list yet
+            if (InstalledNameMatch(rec) is { } match)
+            {
+                await Finish(rec.Id, ImportState.AlreadyImported, $"Not imported automatically: {NameTaken} (\"{match}\").", null).ConfigureAwait(false);
+                return;
+            }
+        }
+
         if (!CanInstall)
         {
             await Finish(rec.Id, ImportState.Failed, "The mod engine cannot import packages right now (is Penumbra loaded?).", null).ConfigureAwait(false);
@@ -225,7 +293,7 @@ public sealed class ImportQueue : IDisposable
             }
             else if (rec.Kind == PackageKind.Container)
             {
-                await InstallAllAsync(rec, request, staging, ct).ConfigureAwait(false);
+                keepStaging = await InstallAllAsync(rec, request, staging, ct).ConfigureAwait(false);
                 return;
             }
             else
@@ -247,6 +315,7 @@ public sealed class ImportQueue : IDisposable
             }
 
             await history.SetStateAsync(rec.Id, ImportState.Installing, "Penumbra is importing…", chosenEntry: request.NestedEntry, ct: ct).ConfigureAwait(false);
+            watcher.RequestReload();
             var (mod, linkNote) = await InstallAndWaitAsync(package, expectedName, ct).ConfigureAwait(false);
             if (mod is null)
             {
@@ -281,15 +350,19 @@ public sealed class ImportQueue : IDisposable
     /// <summary>
     /// Every mod package inside an archive (.zip, .7z, .rar), one after another: each is copied out to Wardrobe's staging folder,
     /// checked like a download of its own, and handed to the engine. Nothing is extracted into the user's folders.
+    /// True when an import was not confirmed: Penumbra may still read that copy.
     /// </summary>
-    private async Task InstallAllAsync(ImportRecord rec, Request request, string staging, CancellationToken ct)
+    private async Task<bool> InstallAllAsync(ImportRecord rec, Request request, string staging, CancellationToken ct)
     {
         if (rec.Sha256 is { } expected && await Task.Run(() => PackageInspector.Sha256(rec.SourcePath), ct).ConfigureAwait(false) != expected)
         {
             await Finish(rec.Id, ImportState.Failed, "The file's content changed after it was checked.", null).ConfigureAwait(false);
-            return;
+            return false;
         }
 
+        var before = library.Snapshot; // packages of this archive may share a name with each other, only not with earlier mods
+        var unconfirmed = false;
+        var skipped = 0;
         var installed = new List<ModId>();
         var problems = new List<string>();
         var i = 0;
@@ -298,6 +371,7 @@ public sealed class ImportQueue : IDisposable
             i++;
             var file = Path.GetFileName(n.EntryPath);
             await history.SetStateAsync(rec.Id, ImportState.Installing, $"Penumbra is importing {i} of {rec.Nested.Count}: {file}…", ct: ct).ConfigureAwait(false);
+            watcher.RequestReload();
             string package;
             try
             {
@@ -317,11 +391,21 @@ public sealed class ImportQueue : IDisposable
                 continue;
             }
 
+            if (request.Automatic && InstalledNameMatch(inner.Info?.Name, before) is { } match)
+            {
+                skipped++;
+                problems.Add($"{file}: an installed mod has this name (\"{match}\")");
+                continue;
+            }
+
             var (mod, note) = await InstallAndWaitAsync(package, inner.Info?.Name, ct).ConfigureAwait(false);
             if (mod is { } m)
                 installed.Add(m);
             else
+            {
+                unconfirmed = true;
                 problems.Add($"{file}: {note}");
+            }
         }
 
         var enabledSomewhere = new List<string>();
@@ -331,8 +415,11 @@ public sealed class ImportQueue : IDisposable
 
         if (installed.Count == 0)
         {
-            await Finish(rec.Id, ImportState.Failed, $"None of the {rec.Nested.Count} packages could be imported: {string.Join("; ", problems)}", null).ConfigureAwait(false);
-            return;
+            if (skipped == rec.Nested.Count)
+                await Finish(rec.Id, ImportState.AlreadyImported, $"Not imported automatically: {string.Join("; ", problems)}", null).ConfigureAwait(false);
+            else
+                await Finish(rec.Id, ImportState.Failed, $"None of the {rec.Nested.Count} packages could be imported: {string.Join("; ", problems)}", null).ConfigureAwait(false);
+            return unconfirmed;
         }
 
         var message = $"Installed {installed.Count} of {rec.Nested.Count} packages: {string.Join(", ", installed.Select(m => m.Directory))}."
@@ -342,6 +429,7 @@ public sealed class ImportQueue : IDisposable
         notifier?.Notify(request.Automatic ? "Imported a new download" : "Imported",
             $"{Path.GetFileName(rec.SourcePath)}: {installed.Count} mod{(installed.Count == 1 ? "" : "s")}, {(enabledSomewhere.Count > 0 ? "check: some are enabled" : "disabled, ready when you are")}",
             problems.Count > 0 || enabledSomewhere.Count > 0 ? NoticeKind.Warning : NoticeKind.Success);
+        return unconfirmed;
     }
 
     /// <summary>
@@ -501,11 +589,12 @@ public sealed class ImportQueue : IDisposable
     public void Dispose()
     {
         watcher.Changed -= OnWatcherChanged;
+        library.Updated -= OnLibraryUpdated;
         stop.Cancel();
         requests.Writer.TryComplete();
         try { worker?.Wait(TimeSpan.FromSeconds(2)); } catch (AggregateException) { }
         stop.Dispose();
     }
 
-    internal readonly record struct Request(long RecordId, string? NestedEntry, bool Automatic);
+    internal readonly record struct Request(long RecordId, string? NestedEntry, bool Automatic, Task? Written = null);
 }

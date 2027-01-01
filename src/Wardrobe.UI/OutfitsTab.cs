@@ -79,7 +79,6 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
     private Action? openEditor; // set by an import task, run on the next frame
     private Task? studioLoad;
     private Task? familiesLoad;
-    private Outfit? variantAnchor; // "Add Variant from Current Look": the outfit whose family the next saved outfit joins
     private long? pendingDeleteFamily; // Delete on a family card: asks whether to delete the shown variant or the whole family
     private float studioReference; // tallest character (fraction of its picture) among the cards shown, for Preserve Relative scaling
 
@@ -92,17 +91,16 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
     private readonly Dictionary<(long, string), string?> picturePaths = [];
     private IReadOnlyList<Outfit>? picturePathsFor;
 
+    /// <summary>Brings this tab to the front (set by the main window).</summary>
+    public Action? ShowRequested { get; set; }
+
     public void Draw()
     {
-        saveWindow.Saved ??= id =>
+        saveWindow.Saved ??= _ =>
         {
             Say("Outfit saved", false);
             RecheckApplied();
-            if (Interlocked.Exchange(ref variantAnchor, null) is { } anchor && id != anchor.Id)
-                Run(families.AddAsync(anchor, [id]), $"Saved as a variant of \"{families.FamilyOf(anchor.Id)?.Name ?? anchor.Name}\"");
         };
-        if (variantAnchor is not null && !saveWindow.IsOpen)
-            variantAnchor = null; // the new variant was not saved
         saveWindow.PreviewRequested ??= o => _ = Wear(o, preview: true);
         importWindow.Wear ??= o => _ = Wear(o, preview: false);
         importWindow.Imported ??= _ => RecheckApplied();
@@ -113,6 +111,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         }
 
         LoadPrefs();
+        _ = screenshots.Options; // read before the first screenshot needs them
         studioLoad ??= Task.Run(() => studio.LoadAsync());
         familiesLoad ??= Task.Run(() => families.LoadAsync());
         ScreenshotEditorWindow.GalleryFill = prefs.Fill;
@@ -177,7 +176,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
     {
         prefs = p;
         var json = JsonSerializer.Serialize(p);
-        _ = Task.Run(() => settings.SetAsync(SettingsKey, json));
+        _ = settings.SetAsync(SettingsKey, json); // in order; saves in the background
     }
 
     // ───────────── Applied badge ─────────────
@@ -223,8 +222,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
             if (busy)
                 ImGui.BeginDisabled();
             if (ImGui.Button($"Undo \"{undo.OutfitName}\""))
-                Run(outfits.UndoAsync().ContinueWith(t => { Report(t.Result, "Restored the previous look"); RecheckApplied(); },
-                    TaskContinuationOptions.OnlyOnRanToCompletion), null);
+                Run(() => Undo());
             if (busy)
                 ImGui.EndDisabled();
             if (ImGui.IsItemHovered())
@@ -356,6 +354,19 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
             variantsWindow.Open(null);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Your outfit families, and suggestions for outfits whose names look like variants of each other.");
+        if (outfits.AlwaysWorn is { Items: { Count: > 0 } worn } always && ImGui.BeginMenu("Always worn"))
+        {
+            foreach (var item in worn)
+            {
+                if (ImGui.MenuItem($"{item.Name} ({WearPlanner.Label(item.Slot)})", "stop"))
+                    Run(always.RemoveAsync(item.Slot), $"{item.Name} no longer goes on with every outfit.");
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Goes on with every outfit that puts gear on. Click to stop that; it stays on you until you change it.\nAdd items in a mod's Wear tab: \"Always wear this item\".");
+            }
+
+            ImGui.EndMenu();
+        }
+
         ImGui.Separator();
         DrawProfileMenu();
         ImGui.EndPopup();
@@ -537,7 +548,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(entry.Favourite ? "Favourite (click to remove)" : "Add to favourites");
         if (ImGui.IsItemClicked())
-            Run(entry.Family is { } fam ? ToggleFamilyFavouriteAsync(entry, fam) : outfits.SetFavouriteAsync(o.Id, !o.Favourite), null);
+            Run(() => entry.Family is { } fam ? ToggleFamilyFavouriteAsync(entry, fam) : outfits.SetFavouriteAsync(o.Id, !o.Favourite));
         pillHovered = false;
         var badgeTop = pad;
         if (automation.RulesFor(o.Id) is { Count: > 0 } rules)
@@ -813,6 +824,12 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
 
     // ───────────── Pictures ─────────────
 
+    private async Task Undo()
+    {
+        Report(await outfits.UndoAsync().ConfigureAwait(false), "Restored the previous look");
+        RecheckApplied();
+    }
+
     private void PickPicture(Outfit o)
     {
         var id = o.Id;
@@ -821,16 +838,18 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
             if (!ok || picked.Count == 0)
                 return;
             // Copy it in, then crop it; the card only changes when the editor applies (cancelling removes the copy again).
-            Run(images.ImportAsync(picked[0]).ContinueWith(t =>
-            {
-                var imported = t.Result;
+            Run(() => Import(picked[0]));
+        }, 1, SaveOutfitWindow.ScreenshotFolder(), false);
+
+        async Task Import(string path)
+        {
+                var imported = await images.ImportAsync(path).ConfigureAwait(false);
                 Interlocked.Exchange(ref openEditor, () => screenshotEditor.Open(imported, null, o.Name, r => Run(SetPictureAsync(id, r), "Screenshot added"), () =>
                 {
                     if (!outfits.PictureInUse(imported))
                         TryDeletePicture(imported);
                 }));
-            }, TaskContinuationOptions.OnlyOnRanToCompletion), null);
-        }, 1, SaveOutfitWindow.ScreenshotFolder(), false);
+        }
     }
 
     /// <summary>The picture's right-click menu: the same picture and variant actions as in the outfit's menu.</summary>
@@ -936,7 +955,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         if (before is null)
         {
             // The outfit was deleted while the editor was open.
-            foreach (var f in new[] { result.ImageFile, result.Edit?.OriginalFile }.OfType<string>().Where(f => !outfits.PictureInUse(f)))
+            foreach (var f in new[] { result.ImageFile, result.Edit?.OriginalFile, result.Edit?.Mask?.MaskFile }.OfType<string>().Where(f => !outfits.PictureInUse(f)))
                 TryDeletePicture(f);
             return;
         }
@@ -956,6 +975,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         if (outfits.IsBusy)
             return;
         wearing = o.Id;
+        var since = DateTimeOffset.Now;
         try
         {
             var plan = await outfits.PlanAsync(o).ConfigureAwait(false);
@@ -965,11 +985,13 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
                 keepEnabled = [];
                 pendingAttention = attention;
                 pendingPlan = plan;
+                ShowRequested?.Invoke(); // the question is drawn on this tab; the click may have come from another window
                 return;
             }
 
             var outcome = await outfits.ApplyAsync(plan, new HashSet<ModId>()).ConfigureAwait(false);
-            automation.NoteManualWear(o.Id);
+            if (outcome.Worn)
+                automation.NoteManualWear(o.Id, since);
             Report(outcome, $"Wearing \"{o.Name}\"", plan.Warnings);
         }
         catch (Exception ex)
@@ -1002,7 +1024,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
                 profiles.Choose(p.Id);
         ImGui.Separator();
         if (ImGui.MenuItem("New profile…"))
-            profiles.DraftFromCurrentAsync().ContinueWith(t => profileDraft = t.Result, TaskContinuationOptions.OnlyOnRanToCompletion);
+            Run(() => NewDraft());
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("A profile for the character you are logged in as, with its current Penumbra collection and a suggested body framework.");
         if (active is not null)
@@ -1052,11 +1074,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         ImGui.TextColored(Dim, $"Character: {d.CharacterName ?? "none"}{(d.World is null ? "" : $" @ {d.World}")}");
         ImGui.TextColored(Dim, $"Expected Penumbra collection: {d.CollectionName ?? "any"}");
         if (ImGui.SmallButton("Use the character and collection I have now"))
-            profiles.DraftFromCurrentAsync().ContinueWith(t => profileDraft = d with
-            {
-                ContentId = t.Result.ContentId, CharacterName = t.Result.CharacterName, World = t.Result.World,
-                CollectionId = t.Result.CollectionId, CollectionName = t.Result.CollectionName,
-            }, TaskContinuationOptions.OnlyOnRanToCompletion);
+            Run(() => UseCurrent(d.Id));
         ImGui.TextColored(Dim, "Wardrobe never assigns collections; set that up in Penumbra. The profile only warns when they differ.");
 
         ImGui.Separator();
@@ -1086,7 +1104,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
                 ImGui.TextColored(Warn, "Delete this profile? Its outfits are kept and become shared by every character.");
                 if (ImGui.Button("Delete profile"))
                 {
-                    Run(profiles.DeleteAsync(d.Id).ContinueWith(_ => outfits.ReloadAsync()).Unwrap(), "Profile deleted");
+                    Run(DeleteProfile(d.Id), "Profile deleted");
                     profileDraft = null;
                     profileDelete = false;
                     ImGui.CloseCurrentPopup();
@@ -1204,8 +1222,7 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
             var keep = keepEnabled.ToHashSet();
             var name = plan.Outfit.Name;
             var id = plan.Outfit.Id;
-            Run(outfits.ApplyAsync(plan, keep).ContinueWith(t => { automation.NoteManualWear(id); Report(t.Result, $"Wearing \"{name}\""); RecheckApplied(); },
-                TaskContinuationOptions.OnlyOnRanToCompletion), null);
+            Run(() => WearPlan(plan, keep, id, name));
             pendingPlan = null;
             ImGui.CloseCurrentPopup();
         }
@@ -1283,15 +1300,58 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         RecheckApplied();
     }
 
+    private async Task WearPlan(OutfitPlan plan, HashSet<ModId> keep, long id, string name)
+    {
+        var since = DateTimeOffset.Now;
+        var outcome = await outfits.ApplyAsync(plan, keep).ConfigureAwait(false);
+        if (outcome.Worn)
+            automation.NoteManualWear(id, since);
+        Report(outcome, $"Wearing \"{name}\"");
+        RecheckApplied();
+    }
+
+    private async Task NewDraft() => profileDraft = await profiles.DraftFromCurrentAsync().ConfigureAwait(false);
+
+    /// <summary>Takes the current character and collection into the profile being edited, if it still is.</summary>
+    private async Task UseCurrent(long id)
+    {
+        var now = await profiles.DraftFromCurrentAsync().ConfigureAwait(false);
+        if (profileDraft is { } d && d.Id == id)
+            profileDraft = d with
+            {
+                ContentId = now.ContentId, CharacterName = now.CharacterName, World = now.World,
+                CollectionId = now.CollectionId, CollectionName = now.CollectionName,
+            };
+    }
+
+    private async Task DeleteProfile(long id)
+    {
+        await profiles.DeleteAsync(id).ConfigureAwait(false);
+        await studio.AssignProfileAsync(id, null).ConfigureAwait(false); // a later profile may get the same number
+        await outfits.ReloadAsync().ConfigureAwait(false);
+    }
+
     private void Report(ApplyOutcome r, string what, IReadOnlyList<string>? notes = null)
     {
         var note = notes is { Count: > 0 } ? $" Note: {string.Join(" ", notes)}" : string.Empty;
         Say(r.Problems.Count == 0 ? $"{what}: {r.Applied} changes.{note}" : $"{what} with problems: {string.Join("; ", r.Problems)}{note}", r.Problems.Count > 0);
     }
 
-    private void Run(Task task, string? success)
+    /// <summary>For work that reports its own result, perhaps before it returns: the old message goes first.</summary>
+    private void Run(Func<Task> work)
     {
         message = null;
+        Watch(work(), null);
+    }
+
+    private void Run(Task task, string success)
+    {
+        message = null;
+        Watch(task, success);
+    }
+
+    private void Watch(Task task, string? success)
+    {
         task.ContinueWith(t =>
         {
             if (t.IsFaulted)

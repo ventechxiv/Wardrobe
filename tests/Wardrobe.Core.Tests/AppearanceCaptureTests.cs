@@ -246,6 +246,7 @@ public sealed class AppearanceCaptureTests
         public int Clears;
         public string? Current;
         public BodyScaleSnapshot? Capture { get; set; }
+        public int Session { get; set; }
         public IntegrationInfo Info => new("Customize+", IsAvailable, "ok", "6.4", [], [], [], null);
         public bool IsAvailable { get; set; } = true;
         public event Action? Changed { add { } remove { } }
@@ -296,6 +297,7 @@ public sealed class AppearanceCaptureTests
     {
         public string? Current;
         public HeelsSnapshot? Capture { get; set; }
+        public int Session { get; set; }
         public IntegrationInfo Info => new("Simple Heels", IsAvailable, "ok", "2.5", [], [], [], null);
         public bool IsAvailable { get; set; } = true;
         public event Action? Changed { add { } remove { } }
@@ -312,11 +314,95 @@ public sealed class AppearanceCaptureTests
 
         public BridgeResult ClearNow()
         {
+            if (!IsAvailable)
+                return BridgeResult.Fail("Simple Heels is not loaded.");
             Current = null;
             return BridgeResult.Success;
         }
 
         public void Open() { }
+    }
+
+    [Fact]
+    public async Task An_offset_applied_before_simple_heels_restarted_is_forgotten()
+    {
+        var heels = new FakeHeels();
+        using var ext = new ExternalAppearanceService(null, heels);
+        static OutfitSnapshot? Snap(Outfit o) => o.Snapshot;
+        var a = WithExternal("A", null, ExternalAppearanceService.HeelsFromJson("""{"DefaultOffset":0.05}""", DateTimeOffset.Now));
+        var b = WithExternal("B", null, ExternalAppearanceService.HeelsFromJson("""{"DefaultOffset":0.1}""", DateTimeOffset.Now));
+        await ext.ApplyAsync(a, [], Ct);
+        Assert.Contains("0.05", ext.AppliedHeels);
+
+        (heels.Current, heels.Session) = (null, 1);
+        heels.Capture = ExternalAppearanceService.HeelsFromJson("""{"DefaultOffset":0.2}""", DateTimeOffset.Now);
+        Assert.Null(ext.AppliedHeels);
+        Assert.Equal(0.2f, (await ext.CaptureAsync(false, true, Ct)).Heels!.Offset); // what the character shows, not A's
+
+        var before = ext.Remember(Snap(b));
+        await ext.ApplyAsync(b, [], Ct);
+        Assert.Contains("0.1", heels.Current);
+        await ext.RestoreAsync(before, [], Ct);
+        Assert.Null(heels.Current); // not A's offset
+    }
+
+    [Fact]
+    public async Task Body_scaling_set_before_customize_plus_restarted_is_forgotten()
+    {
+        var body = new FakeBody();
+        using var ext = new ExternalAppearanceService(body, null);
+        var mine = ExternalAppearanceService.BodyFromJson(ExternalAppearanceService.NoBones, null, DateTimeOffset.Now);
+        await ext.ApplyAsync(WithExternal("A", mine, null), [], Ct);
+        Assert.NotNull(ext.AppliedBody);
+
+        (body.Current, body.Session) = (null, 1);
+        body.Capture = ExternalAppearanceService.BodyFromJson(Bones, "Own", DateTimeOffset.Now);
+        Assert.Equal(Bones, (await ext.CaptureAsync(true, false, Ct)).BodyScale!.BonesJson); // what the character shows, not A's
+
+        var b = WithExternal("B", mine, null);
+        var before = ext.Remember(b.Snapshot);
+        await ext.ApplyAsync(b, [], Ct);
+        await ext.RestoreAsync(before, [], Ct);
+        Assert.Null(body.Current); // not A's scaling
+    }
+
+    [Fact]
+    public async Task Body_scaling_and_heels_are_in_place_only_as_the_outfit_saved_them()
+    {
+        var (profile, slim, tall) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var body = new FakeBody { Active = profile };
+        body.Profiles[profile] = [new(slim, "Slim", false, 1), new(tall, "Tall", true, 1)];
+        var heels = new FakeHeels();
+        using var ext = new ExternalAppearanceService(body, heels);
+        var saved = ExternalAppearanceService.BodyFromJson(Bones, "P", DateTimeOffset.Now) with
+        {
+            ProfileId = profile, Templates = [new(slim, "Slim", true, 1), new(tall, "Tall", false, 1)],
+        };
+        var outfit = WithExternal("A", saved, ExternalAppearanceService.HeelsFromJson("""{"DefaultOffset":0.05}""", DateTimeOffset.Now));
+        Assert.False(await ext.InPlaceAsync(outfit.Snapshot!, Ct));
+        await ext.ApplyAsync(outfit, [], Ct);
+        Assert.True(await ext.InPlaceAsync(outfit.Snapshot!, Ct));
+
+        body.Profiles[profile][0] = new(slim, "Slim", false, 1);
+        Assert.False(await ext.InPlaceAsync(outfit.Snapshot!, Ct));
+        body.Profiles[profile][0] = new(slim, "Slim", true, 1);
+        heels.Session = 1; // Simple Heels was restarted
+        Assert.False(await ext.InPlaceAsync(outfit.Snapshot!, Ct));
+        heels.IsAvailable = false; // nothing that wearing it again could do
+        Assert.True(await ext.InPlaceAsync(outfit.Snapshot!, Ct));
+        Assert.True(await ext.InPlaceAsync(WithExternal("Plain", null, null).Snapshot!, Ct));
+    }
+
+    [Fact]
+    public async Task Undo_says_nothing_about_heels_that_were_never_applied()
+    {
+        using var ext = new ExternalAppearanceService(null, new FakeHeels { IsAvailable = false });
+        var outfit = WithExternal("Tall", null, ExternalAppearanceService.HeelsFromJson("""{"DefaultOffset":0.05}""", DateTimeOffset.Now));
+        var before = ext.Remember(outfit.Snapshot);
+        await ext.ApplyAsync(outfit, [], Ct);
+        var problems = new List<string>();
+        await ext.RestoreAsync(before, problems, Ct);
+        Assert.Empty(problems);
     }
 
     private static Outfit WithExternal(string name, BodyScaleSnapshot? body, HeelsSnapshot? heels)
@@ -389,6 +475,32 @@ public sealed class AppearanceCaptureTests
         Assert.Equal([false, true], body.Profiles[profile].Select(t => t.Enabled));
         Assert.Empty(problems);
         Assert.Equal(0, body.Clears); // never removes a temporary profile Wardrobe did not set
+    }
+
+    [Fact]
+    public async Task What_an_outfit_applied_belongs_to_the_character_wearing_it()
+    {
+        var body = new FakeBody { Active = Guid.NewGuid() };
+        var who = new FixedCharacter(new Wardrobe.Contracts.Profiles.CurrentCharacter(1, "a", null));
+        using var ext = new ExternalAppearanceService(body, null, who);
+        await ext.ApplyAsync(WithExternal("Old", ExternalAppearanceService.BodyFromJson(Bones, null, DateTimeOffset.Now), null), [], Ct);
+        Assert.NotNull(ext.AppliedBody);
+
+        who.Who = new(2, "b", null);
+        await ext.FollowCharacterAsync(Ct);
+        Assert.Null(ext.AppliedBody);
+        who.Who = null; // logging out changes nothing
+        await ext.FollowCharacterAsync(Ct);
+        who.Who = new(1, "a", null);
+        await ext.FollowCharacterAsync(Ct);
+        Assert.NotNull(ext.AppliedBody);
+
+        who.Who = new(2, "b", null);
+        await ext.FollowCharacterAsync(Ct);
+        body.Session++; // removed at the login
+        who.Who = new(1, "a", null);
+        await ext.FollowCharacterAsync(Ct);
+        Assert.Null(ext.AppliedBody);
     }
 
     [Fact]

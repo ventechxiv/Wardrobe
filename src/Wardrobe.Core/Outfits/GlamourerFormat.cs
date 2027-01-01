@@ -19,6 +19,9 @@ public static class GlamourerFormat
         ("Ears", GearSlot.Ears), ("Neck", GearSlot.Neck), ("Wrists", GearSlot.Wrists), ("RFinger", GearSlot.RightRing), ("LFinger", GearSlot.LeftRing),
     ];
 
+    /// <summary>The slot's name in the JSON.</summary>
+    public static string Key(GearSlot slot) => Slots.First(s => s.Slot == slot).Key;
+
     public static IReadOnlyList<GlamourerDesignMod> DesignMods(string json)
     {
         using var doc = JsonDocument.Parse(json);

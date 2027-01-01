@@ -44,7 +44,17 @@ public sealed class StudioService(ISettingsStore settings)
         => new(id, name, StudioFraming.FullBody, StudioAlignment.Feet, true, StudioScaling.Uniform, 0.06f, 0.05f, 0.06f, bg,
             new StudioShadow(shadow), BuiltIn: true);
 
-    public async Task LoadAsync(CancellationToken ct = default)
+    private readonly Lock loading = new();
+    private Task? load;
+
+    /// <summary>Reads the saved presets once (again after a failure). Every change waits for it, so none is overwritten by a late read.</summary>
+    public Task LoadAsync(CancellationToken ct = default)
+    {
+        lock (loading)
+            return load is null or { IsFaulted: true } or { IsCanceled: true } ? load = ReadAsync(ct) : load;
+    }
+
+    private async Task ReadAsync(CancellationToken ct)
     {
         try
         {
@@ -84,6 +94,7 @@ public sealed class StudioService(ISettingsStore settings)
     /// <summary>A custom preset renamed (built-in presets keep their names).</summary>
     public async Task<StudioPreset?> RenameAsync(string id, string name)
     {
+        await LoadAsync().ConfigureAwait(false);
         var index = custom.FindIndex(p => p.Id == id);
         if (index < 0 || string.IsNullOrWhiteSpace(name))
             return null;
@@ -96,29 +107,30 @@ public sealed class StudioService(ISettingsStore settings)
     /// <summary>True when Studio draws this outfit (on globally, not turned off for it, and it has a picture).</summary>
     public bool Applies(Outfit outfit) => Assignments.Enabled && outfit.ImageFile is not null && outfit.PictureEdit?.Studio?.Off != true;
 
-    public Task SetEnabledAsync(bool on) => SaveAssignmentsAsync(Assignments with { Enabled = on });
+    public Task SetEnabledAsync(bool on) => ChangeAsync(a => a with { Enabled = on });
 
-    public Task SetDefaultAsync(string id) => SaveAssignmentsAsync(Assignments with { Global = id });
+    public Task SetDefaultAsync(string id) => ChangeAsync(a => a with { Global = id });
 
-    public Task AssignCategoryAsync(string category, string? id)
+    public Task AssignCategoryAsync(string category, string? id) => ChangeAsync(a =>
     {
-        var map = new Dictionary<string, string>(Assignments.Categories ?? new Dictionary<string, string>());
+        var map = new Dictionary<string, string>(a.Categories ?? new Dictionary<string, string>());
         if (id is null) map.Remove(category);
         else map[category] = id;
-        return SaveAssignmentsAsync(Assignments with { Categories = map });
-    }
+        return a with { Categories = map };
+    });
 
-    public Task AssignProfileAsync(long profile, string? id)
+    public Task AssignProfileAsync(long profile, string? id) => ChangeAsync(a =>
     {
-        var map = new Dictionary<long, string>(Assignments.Profiles ?? new Dictionary<long, string>());
+        var map = new Dictionary<long, string>(a.Profiles ?? new Dictionary<long, string>());
         if (id is null) map.Remove(profile);
         else map[profile] = id;
-        return SaveAssignmentsAsync(Assignments with { Profiles = map });
-    }
+        return a with { Profiles = map };
+    });
 
     /// <summary>Saves a preset. A built-in or new one is saved as a new custom preset; returns the saved preset.</summary>
     public async Task<StudioPreset> SaveAsync(StudioPreset preset, string? newName = null)
     {
+        await LoadAsync().ConfigureAwait(false);
         var name = string.IsNullOrWhiteSpace(newName) ? preset.Name : newName.Trim();
         StudioPreset saved;
         var index = custom.FindIndex(p => p.Id == preset.Id);
@@ -142,6 +154,7 @@ public sealed class StudioService(ISettingsStore settings)
     /// <summary>Deletes a custom preset; anything assigned to it falls back to the next level.</summary>
     public async Task DeleteAsync(string id)
     {
+        await LoadAsync().ConfigureAwait(false);
         if (custom.RemoveAll(p => p.Id == id) == 0)
             return;
         await SavePresetsAsync().ConfigureAwait(false);
@@ -167,6 +180,12 @@ public sealed class StudioService(ISettingsStore settings)
     // Writes one at a time in the order they were made (the JSON is taken on the caller's thread; the settings store writes on the
     // thread pool, so two quick changes could otherwise be stored in the wrong order and keep the older one).
     private Task SavePresetsAsync() => WriteAsync(PresetsKey, JsonSerializer.Serialize(custom, Json));
+
+    private async Task ChangeAsync(Func<StudioAssignments, StudioAssignments> change)
+    {
+        await LoadAsync().ConfigureAwait(false);
+        await SaveAssignmentsAsync(change(Assignments)).ConfigureAwait(false);
+    }
 
     private Task SaveAssignmentsAsync(StudioAssignments a)
     {

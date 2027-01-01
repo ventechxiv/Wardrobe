@@ -220,7 +220,9 @@ public sealed class ImportQueueTests : IDisposable
 
         Assert.Equal(ImportState.Installed, (await Get(rig, fresh.Id)).State);
         Assert.Equal(fresh.SourcePath, Assert.Single(rig.Engine.ImportCalls));
-        Assert.Contains("An installed mod has this name", rig.Queue.AutoImportBlocker(await Get(rig, rings.Id)) ?? "");
+        var held = await Get(rig, rings.Id);
+        Assert.Equal(ImportState.AlreadyImported, held.State); // held back for good, with the reason
+        Assert.Contains("An installed mod has this name", held.Message);
         var oldRec = (await rig.History.GetRecentAsync(ct: Ct)).Single(r => r.FileName == "old.pmp");
         Assert.True(oldRec.Baseline, $"{oldRec.State} {oldRec.Message} baseline={oldRec.Baseline}");
         Assert.Contains("already in the folder", rig.Queue.AutoImportBlocker(oldRec) ?? "");
@@ -256,6 +258,112 @@ public sealed class ImportQueueTests : IDisposable
         Assert.Contains("broken.pmp", done.Message);      // ...which is reported, not fatal
         Assert.Empty(rig.Engine.SetEnabledCalls);
         Assert.Empty(Directory.EnumerateFiles(rig.Staging, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task Clicking_import_twice_installs_once()
+    {
+        using var rig = Create();
+        PenumbraAdds(rig.Engine, "Fireworks", "Fireworks - by Solona");
+        await rig.Library.RefreshAsync(Ct);
+        var rec = await Download(rig, "Fireworks.pmp", Zips.PenumbraV4());
+        await rig.Queue.StartAsync(Ct);
+        rig.Queue.Enqueue(rec.Id);
+        rig.Queue.Enqueue(rec.Id);
+        for (var i = 0; i < 100 && (await Get(rig, rec.Id)).State != ImportState.Installed; i++)
+            await Task.Delay(50, Ct);
+        await Task.Delay(200, Ct);
+        Assert.Equal(ImportState.Installed, (await Get(rig, rec.Id)).State);
+        Assert.Single(rig.Engine.ImportCalls);
+    }
+
+    [Fact]
+    public async Task Automatic_import_of_an_archive_skips_what_is_installed_and_waits_for_the_library()
+    {
+        using var rig = Create(setup: e => e.InstalledMods[new ModId("Top")] = "Top");
+        rig.Engine.OnImport = path =>
+        {
+            var name = PackageInspector.Inspect(path).Info!.Name!;
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(30);
+                rig.Engine.InstalledMods[new ModId(name)] = rig.Engine.MetadataNames[new ModId(name)] = name;
+                rig.Engine.RaiseChanged(new ModChange(ModChangeKind.Added, new ModId(name), null));
+            });
+            return EngineResult.Ok();
+        };
+        await rig.Watcher.StartAsync(Ct);
+        await rig.Queue.StartAsync(Ct);
+        await rig.Queue.SetAutoImportAsync(true, Ct);
+        var rec = await Download(rig, "set.zip", Zips.Make(("Top.pmp", Zips.PenumbraV4("Top")), ("Skirt.pmp", Zips.PenumbraV4("Skirt"))));
+        await Task.Delay(200, Ct);
+        Assert.Empty(rig.Engine.ImportCalls); // the mod list is not read yet, so "already installed" cannot be told
+
+        await rig.Library.RefreshAsync(Ct);
+        for (var i = 0; i < 100 && (await Get(rig, rec.Id)).State != ImportState.Installed; i++)
+            await Task.Delay(50, Ct);
+        Assert.Equal(ImportState.Installed, (await Get(rig, rec.Id)).State);
+        Assert.Contains("Skirt", Assert.Single(rig.Engine.ImportCalls));
+    }
+
+    [Fact]
+    public async Task A_file_no_longer_ignored_waits_for_the_user()
+    {
+        using var rig = Create();
+        PenumbraAdds(rig.Engine, "Fireworks", "Fireworks - by Solona");
+        await rig.Library.RefreshAsync(Ct);
+        var rec = await Download(rig, "Fireworks.pmp", Zips.PenumbraV4());
+        await rig.Watcher.SetIgnoredAsync(rec.Id, true, Ct);
+        await rig.Queue.StartAsync(Ct);
+        await rig.Queue.SetAutoImportAsync(true, Ct);
+        await rig.Watcher.SetIgnoredAsync(rec.Id, false, Ct);
+        await Task.Delay(200, Ct);
+        Assert.Equal(ImportState.Ready, (await Get(rig, rec.Id)).State);
+        Assert.Empty(rig.Engine.ImportCalls);
+    }
+
+    [Fact]
+    public async Task Automatic_import_sees_the_mod_the_import_before_it_added()
+    {
+        using var rig = Create();
+        PenumbraAdds(rig.Engine, "Dress", "Dress");
+        await rig.Library.RefreshAsync(Ct);
+        var one = await Download(rig, "one.pmp", Zips.PenumbraV4("Dress"));
+        var two = await Download(rig, "two.pmp", [.. Zips.Make(("meta.json", """{"FileVersion":4,"Name":"Dress","Version":"2"}"""u8.ToArray()))]);
+        await rig.Queue.InstallAsync(new ImportQueue.Request(one.Id, null, true), Ct);
+        await rig.Queue.InstallAsync(new ImportQueue.Request(two.Id, null, true), Ct);
+        Assert.Equal(ImportState.AlreadyImported, (await Get(rig, two.Id)).State);
+        Assert.Single(rig.Engine.ImportCalls);
+    }
+
+    [Fact]
+    public async Task Nothing_is_imported_automatically_from_a_folder_no_longer_watched()
+    {
+        using var rig = Create();
+        await rig.Library.RefreshAsync(Ct);
+        var rec = await Download(rig, "Fireworks.pmp", Zips.PenumbraV4());
+        Assert.Null(rig.Queue.AutoImportBlocker(rec));
+        await rig.Watcher.RemoveFolderAsync(rig.Watcher.Folders[0].Path, Ct);
+        Assert.Contains("no longer watched", rig.Queue.AutoImportBlocker(rec));
+    }
+
+    [Fact]
+    public async Task Deleting_a_mod_never_brings_in_a_download_that_was_held_back_for_its_name()
+    {
+        using var rig = Create();
+        rig.Engine.InstalledMods[new ModId("Dress")] = "Dress";
+        await rig.Library.RefreshAsync(Ct);
+        await rig.Queue.StartAsync(Ct);
+        await rig.Queue.SetAutoImportAsync(true, Ct);
+        var rec = await Download(rig, "new.pmp", Zips.PenumbraV4("Dress"));
+        await rig.Library.RefreshAsync(Ct);
+        for (var i = 0; i < 100 && (await Get(rig, rec.Id)).State != ImportState.AlreadyImported; i++)
+            await Task.Delay(20, Ct);
+        Assert.Equal(ImportState.AlreadyImported, (await Get(rig, rec.Id)).State);
+        rig.Engine.InstalledMods.Remove(new ModId("Dress"));
+        await rig.Library.RefreshAsync(Ct);
+        await Task.Delay(200, Ct);
+        Assert.Empty(rig.Engine.ImportCalls);
     }
 
     [Fact]

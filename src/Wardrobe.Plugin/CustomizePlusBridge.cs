@@ -25,6 +25,7 @@ public sealed class CustomizePlusBridge : IBodyScaleBridge, IDisposable
 
     // Customize+ ErrorCode values.
     private const int Success = 0;
+    private const int InvalidCharacter = 1;
     private const int ProfileNotFound = 3;
     private const int InvalidArgument = 4;
 
@@ -41,6 +42,7 @@ public sealed class CustomizePlusBridge : IBodyScaleBridge, IDisposable
     private readonly ICallGateSubscriber<Guid, (int, List<(Guid, string, List<(string, Vector3, Vector3, Vector3, bool, bool, bool, Vector3, bool)>, bool)>?)> templates;
     private readonly ICallGateSubscriber<ushort, string, (int, Guid?)> setTemporary;
     private readonly ICallGateSubscriber<ushort, int> deleteTemporary;
+    private readonly ICallGateSubscriber<Guid, int> deleteTemporaryById;
     private readonly ICallGateSubscriber<Guid, Guid, int> enableTemplate;
     private readonly ICallGateSubscriber<Guid, Guid, int> disableTemplate;
     private readonly ICallGateSubscriber<ushort, Guid, object> onUpdate;
@@ -48,12 +50,17 @@ public sealed class CustomizePlusBridge : IBodyScaleBridge, IDisposable
     private string status = "Not checked yet.";
     private string? version;
     private string? lastError;
+    private readonly PluginStops stops;
+    private readonly IClientState client;
+    private Guid? temporary; // the profile Wardrobe set (framework thread only)
+    private int removedAtLogin;
 
-    public CustomizePlusBridge(IDalamudPluginInterface pi, IGameThreadDispatcher game, IPluginLog log, ICommandManager commands)
+    public CustomizePlusBridge(IDalamudPluginInterface pi, IGameThreadDispatcher game, IPluginLog log, ICommandManager commands, IClientState client)
     {
         this.game = game;
         this.log = log;
         this.commands = commands;
+        this.client = client;
         apiVersion = pi.GetIpcSubscriber<(int, int)>(Prefix + "General.GetApiVersion");
         isValid = pi.GetIpcSubscriber<bool>(Prefix + "General.IsValid");
         activeProfile = pi.GetIpcSubscriber<ushort, (int, Guid?)>(Prefix + "Profile.GetActiveProfileIdOnCharacter");
@@ -63,14 +70,42 @@ public sealed class CustomizePlusBridge : IBodyScaleBridge, IDisposable
             Prefix + "Profile.GetTemplates");
         setTemporary = pi.GetIpcSubscriber<ushort, string, (int, Guid?)>(Prefix + "Profile.SetTemporaryProfileOnCharacter");
         deleteTemporary = pi.GetIpcSubscriber<ushort, int>(Prefix + "Profile.DeleteTemporaryProfileOnCharacter");
+        deleteTemporaryById = pi.GetIpcSubscriber<Guid, int>(Prefix + "Profile.DeleteTemporaryProfileByUniqueId");
         enableTemplate = pi.GetIpcSubscriber<Guid, Guid, int>(Prefix + "Profile.EnableTemplateByUniqueId");
         disableTemplate = pi.GetIpcSubscriber<Guid, Guid, int>(Prefix + "Profile.DisableTemplateByUniqueId");
         onUpdate = pi.GetIpcSubscriber<ushort, Guid, object>(Prefix + "Profile.OnUpdate");
+        stops = new PluginStops(pi, "CustomizePlus");
         onUpdate.Subscribe(OnProfileUpdate);
+        client.Login += OnLogin;
         _ = RefreshAsync();
     }
 
     public bool IsAvailable { get; private set; }
+
+    public int Session => stops.Count + Volatile.Read(ref removedAtLogin);
+
+    // Customize+ drops a temporary profile by itself some time after its character left, which Wardrobe cannot see. Removing it at every login
+    // (it may belong to another character) leaves no doubt: nothing is set until an outfit is worn.
+    private void OnLogin()
+    {
+        if (temporary is not { } id || !deleteTemporaryById.HasFunction)
+            return;
+        try
+        {
+            if (deleteTemporaryById.InvokeFunc(id) is var code && code is not (Success or InvalidCharacter or ProfileNotFound))
+            {
+                Fail($"Customize+ could not remove the temporary profile (code {code}).");
+                return;
+            }
+
+            temporary = null;
+            Interlocked.Increment(ref removedAtLogin);
+        }
+        catch (Exception e)
+        {
+            log.Warning(e, "Removing the temporary Customize+ profile failed.");
+        }
+    }
 
     public event Action? Changed;
 
@@ -82,7 +117,7 @@ public sealed class CustomizePlusBridge : IBodyScaleBridge, IDisposable
             "Fallback when the profile or a ticked template was deleted: the saved bone set as a temporary profile (Customize+ shows the character as locked until it is removed)"],
         ["Templates added to the profile after saving are left as they are",
             "Profiles are not switched on or off, and their character assignments are not changed",
-            "Temporary profiles (fallback only) do not survive a Customize+ reload; wear the outfit again afterwards",
+            "Temporary profiles (fallback only) do not survive a Customize+ reload or logging out; wear the outfit again afterwards",
             "Default/other-character profiles are not captured (local player only)"],
         lastError);
 
@@ -265,7 +300,9 @@ public sealed class CustomizePlusBridge : IBodyScaleBridge, IDisposable
         {
             return await game.RunAsync(() =>
             {
-                var (code, _) = setTemporary.InvokeFunc(LocalPlayer, bonesJson);
+                var (code, id) = setTemporary.InvokeFunc(LocalPlayer, bonesJson);
+                if (code == Success)
+                    temporary = id;
                 return code == Success ? BridgeResult.Success : Fail($"Customize+ refused the saved body scaling (code {code}).");
             }).ConfigureAwait(false);
         }
@@ -294,9 +331,13 @@ public sealed class CustomizePlusBridge : IBodyScaleBridge, IDisposable
         {
             if (!deleteTemporary.HasFunction)
                 return BridgeResult.Fail("Customize+ is not loaded.");
-            var code = deleteTemporary.InvokeFunc(LocalPlayer);
-            // Nothing to remove counts as done.
-            return code is Success or ProfileNotFound ? BridgeResult.Success : Fail($"Customize+ could not remove the temporary profile (code {code}).");
+            // By its id where known: that also works while the character is not there (character list). Nothing to remove counts as done.
+            var byId = temporary is not null && deleteTemporaryById.HasFunction;
+            var code = byId ? deleteTemporaryById.InvokeFunc(temporary!.Value) : deleteTemporary.InvokeFunc(LocalPlayer);
+            if (code is not (Success or ProfileNotFound) && !(byId && code == InvalidCharacter))
+                return Fail($"Customize+ could not remove the temporary profile (code {code}).");
+            temporary = null;
+            return BridgeResult.Success;
         }
         catch (Exception e)
         {
@@ -347,5 +388,10 @@ public sealed class CustomizePlusBridge : IBodyScaleBridge, IDisposable
         return BridgeResult.Fail(error);
     }
 
-    public void Dispose() => onUpdate.Unsubscribe(OnProfileUpdate);
+    public void Dispose()
+    {
+        stops.Dispose();
+        client.Login -= OnLogin;
+        onUpdate.Unsubscribe(OnProfileUpdate);
+    }
 }

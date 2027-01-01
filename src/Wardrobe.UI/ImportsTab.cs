@@ -87,7 +87,7 @@ public sealed class ImportsTab(DownloadWatcher watcher, ModLibraryService librar
                 ImGui.SetTooltip($"{r.SourcePath}\n{r.Size / 1024.0 / 1024.0:0.0} MB · found {r.DetectedAt.LocalDateTime:g}\nSHA-256 {r.Sha256 ?? "(not yet)"}");
 
             ImGui.TableNextColumn();
-            DrawContents(r);
+            DrawContents(r, installed, byHash);
 
             ImGui.TableNextColumn();
             var (label, color) = StateLabel(r.State);
@@ -110,23 +110,25 @@ public sealed class ImportsTab(DownloadWatcher watcher, ModLibraryService librar
             ImGui.TableNextColumn();
             var isArchive = r.Kind == PackageKind.Container && r.Nested.Count > 0;
             if ((r.State is ImportState.Ready or ImportState.AlreadyImported && r.Kind is PackageKind.PenumbraPackage or PackageKind.TexToolsPackage)
-                || (isArchive && r.State is ImportState.Ready or ImportState.NeedsChoice))
+                || (isArchive && r.State is ImportState.Ready or ImportState.NeedsChoice or ImportState.AlreadyImported or ImportState.Installed or ImportState.Failed))
             {
                 var canInstall = queue.CanInstall;
                 if (!canInstall)
                     ImGui.BeginDisabled();
                 if (ImGui.SmallButton(isArchive ? $"Import all ({r.Nested.Count})##{r.Id}" : $"Import##{r.Id}"))
-                    RequestImport(r, null, isArchive ? r.FileName : r.Info?.Name ?? r.FileName, Duplicate(r, installed, byHash));
+                    RequestImport(r, null, isArchive ? r.FileName : r.Info?.Name ?? r.FileName,
+                        (isArchive ? r.Nested.Select(n => InstalledByFileName(Path.GetFileName(n.EntryPath))).FirstOrDefault(d => d is not null) : null)
+                        ?? Duplicate(r, installed, byHash));
                 if (isArchive && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     ImGui.SetTooltip("Imports every mod package in this archive, one after another. Each starts disabled.");
                 if (!canInstall)
                     ImGui.EndDisabled();
                 ImGui.SameLine();
             }
-            else if (r.State == ImportState.Failed && (r.Kind is PackageKind.PenumbraPackage or PackageKind.TexToolsPackage || r.ChosenEntry is not null || isArchive))
+            else if (r.State == ImportState.Failed && (r.Kind is PackageKind.PenumbraPackage or PackageKind.TexToolsPackage || r.ChosenEntry is not null))
             {
                 if (ImGui.SmallButton($"Retry##{r.Id}"))
-                    RequestImport(r, r.ChosenEntry, r.Info?.Name ?? r.FileName, "It failed or was interrupted before. Check Penumbra first: it may already have imported it.");
+                    RequestImport(r, r.ChosenEntry, r.Info?.Name ?? r.FileName, FailedBefore);
                 ImGui.SameLine();
             }
 
@@ -175,10 +177,14 @@ public sealed class ImportsTab(DownloadWatcher watcher, ModLibraryService librar
     /// <summary>Why importing this would likely create a second copy, or null.</summary>
     private static string? Duplicate(ImportRecord r, IReadOnlyDictionary<string, string> installed, ILookup<string, ImportRecord> byHash)
     {
+        if (r.State == ImportState.Failed)
+            return FailedBefore;
         if (r.Info?.Name is { } name && installed.TryGetValue(LibraryReportBuilder.NormalizeName(name), out var match))
             return $"An installed mod is already called \"{match}\".";
         if (r.Sha256 is { } h && byHash[h].FirstOrDefault(o => o.Id != r.Id && o.State == ImportState.Installed) is { } done)
             return $"The same file was imported before (\"{done.FileName}\").";
+        if (r.State == ImportState.Installed)
+            return "You imported from this archive before."; // perhaps only one of its packages
         return r.State == ImportState.AlreadyImported ? r.Message : null;
     }
 
@@ -278,7 +284,7 @@ public sealed class ImportsTab(DownloadWatcher watcher, ModLibraryService librar
             ImGui.TextColored(Bad, a);
     }
 
-    private void DrawContents(ImportRecord r)
+    private void DrawContents(ImportRecord r, IReadOnlyDictionary<string, string> installed, ILookup<string, ImportRecord> byHash)
     {
         switch (r.Kind)
         {
@@ -293,10 +299,10 @@ public sealed class ImportsTab(DownloadWatcher watcher, ModLibraryService librar
                 foreach (var n in r.Nested)
                 {
                     var file = Path.GetFileName(n.EntryPath);
-                    if (r.State is ImportState.Ready or ImportState.NeedsChoice && queue.CanInstall)
+                    if (r.State is ImportState.Ready or ImportState.NeedsChoice or ImportState.AlreadyImported or ImportState.Installed or ImportState.Failed && queue.CanInstall)
                     {
                         if (ImGui.SmallButton($"Only this##{r.Id}_{n.EntryPath}"))
-                            RequestImport(r, n.EntryPath, file, InstalledByFileName(file));
+                            RequestImport(r, n.EntryPath, file, InstalledByFileName(file) ?? Duplicate(r, installed, byHash));
                         ImGui.SameLine();
                     }
 
@@ -314,6 +320,8 @@ public sealed class ImportsTab(DownloadWatcher watcher, ModLibraryService librar
                 break;
         }
     }
+
+    private const string FailedBefore = "It failed or was interrupted before. Check Penumbra first: it may already have imported it.";
 
     /// <summary>Nested packages carry no name until extracted; compare the file name with installed mods as a hint.</summary>
     private string? InstalledByFileName(string file)

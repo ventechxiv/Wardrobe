@@ -30,6 +30,7 @@ public sealed partial class SaveOutfitWindow
     private AppearanceCategory capture = AppearanceCategory.CompleteAppearance;
     private bool legacy;
     private AppearanceDetection? detection;
+    private AppearanceCategory fresh; // the parts taken from the character now; the others are as saved
     private Dictionary<ModId, ModAppearance> appearance = [];
     private HashSet<ModId> refresh = [];
     private bool includeBody;
@@ -41,6 +42,9 @@ public sealed partial class SaveOutfitWindow
     private string? recapturing;
     private bool readingBody;
     private bool readingHeels;
+    private string? bodyKept; // why the saved body scaling (or heels) stayed when it was read again; not saved with the outfit
+    private string? heelsKept;
+    private bool checkingExternal;
 
     /// <summary>The dialog uses complete appearance capture (the outfit is not a legacy clothing-only one, and the mode picks mods).</summary>
     private bool UsesAppearance => mode == CaptureMode.CompleteOutfit && outfits.Detector is not null && !legacy;
@@ -54,10 +58,12 @@ public sealed partial class SaveOutfitWindow
     /// <summary>Appearance state for a new outfit, or from the outfit being edited.</summary>
     private void ResetAppearance(Outfit? existing)
     {
-        recapturing = null;
+        recapturing = bodyKept = heelsKept = null;
         refresh = [];
         bodyStatus = SavedProfileStatus.Unknown;
         detection = null;
+        modeBefore = null;
+        fresh = AppearanceCategory.None;
         var s = existing?.Snapshot;
         if (existing is null)
         {
@@ -79,11 +85,12 @@ public sealed partial class SaveOutfitWindow
         includeBody = s?.RestoresBodyScale ?? false;
         includeHeels = s?.RestoresHeels ?? false;
         gaps = s?.Gaps?.ToList() ?? [];
+        var s1 = session;
         if (bodyScale is { ProfileId: not null } saved && outfits.External?.Body is { } bridge)
             bridge.CompareAsync(saved).ContinueWith(t =>
             {
                 if (t.IsCompletedSuccessfully)
-                    pending.Enqueue(() => bodyStatus = t.Result);
+                    Post(s1, () => bodyStatus = t.Result);
             }, TaskScheduler.Default);
     }
 
@@ -95,11 +102,41 @@ public sealed partial class SaveOutfitWindow
         includeHeels = on && outfits.External?.HeelsAvailable == true;
     }
 
+    /// <summary>
+    /// Looks again for Customize+ and Simple Heels, which may have started after Wardrobe. With <paramref name="include"/>, one that was
+    /// missing and is there now is captured like the other.
+    /// </summary>
+    private void RecheckExternal(bool include)
+    {
+        if (outfits.External is not { } ext || ext is { BodyAvailable: true, HeelsAvailable: true })
+            return;
+        var (hadBody, hadHeels, s) = (ext.BodyAvailable, ext.HeelsAvailable, session);
+        checkingExternal = true;
+        ext.RefreshAsync().ContinueWith(t => Post(s, () =>
+        {
+            checkingExternal = false;
+            if (!include || legacy || mode == CaptureMode.AppearanceOnly)
+                return;
+            if (!hadBody && ext.BodyAvailable && !includeBody)
+            {
+                includeBody = true;
+                CaptureBody();
+            }
+
+            if (!hadHeels && ext.HeelsAvailable && !includeHeels)
+            {
+                includeHeels = true;
+                CaptureHeels();
+            }
+        }), TaskScheduler.Default);
+    }
+
     /// <summary>Takes the mods and detection of a fresh capture (the whole look).</summary>
     private void ApplyCapture(LookCapture c)
     {
         fromWorn = c.FromWornItems;
         detection = c.Detection;
+        fresh = ~AppearanceCategory.None;
         refresh = [];
         // The parts ticked now (they may have changed while the capture ran).
         appearance = c.Detection is { } d ? d.For(capture).ToDictionary(x => x.Mod, x => x.ToAppearance()) : [];
@@ -119,19 +156,22 @@ public sealed partial class SaveOutfitWindow
         if (outfits.External is not { } ext)
             return;
         readingBody = true;
-        ext.CaptureAsync(true, false).ContinueWith(t => pending.Enqueue(() =>
+        bodyKept = null;
+        var s = session;
+        ext.CaptureAsync(true, false).ContinueWith(t => Post(s, () =>
         {
             readingBody = false;
-            gaps.RemoveAll(g => g.Contains("Customize+", StringComparison.Ordinal) || g.StartsWith("Body scaling", StringComparison.Ordinal));
-            if (!t.IsCompletedSuccessfully)
+            var read = t.IsCompletedSuccessfully ? t.Result : new ExternalCaptureResult(null, null, [$"Body scaling not captured: {t.Exception?.GetBaseException().Message}"]);
+            if (read.BodyScale is null && bodyScale is not null)
             {
-                gaps.Add($"Body scaling not captured: {t.Exception?.GetBaseException().Message}");
+                bodyKept = $"The body scaling of this outfit stayed as it was: {string.Join(" ", read.Gaps)}";
                 return;
             }
 
-            bodyScale = t.Result.BodyScale;
+            gaps.RemoveAll(g => g.Contains("Customize+", StringComparison.Ordinal) || g.StartsWith("Body scaling", StringComparison.Ordinal));
+            bodyScale = read.BodyScale;
             bodyStatus = SavedProfileStatus.Same;
-            gaps.AddRange(t.Result.Gaps);
+            gaps.AddRange(read.Gaps);
         }), TaskScheduler.Default);
     }
 
@@ -140,18 +180,21 @@ public sealed partial class SaveOutfitWindow
         if (outfits.External is not { } ext)
             return;
         readingHeels = true;
-        ext.CaptureAsync(false, true).ContinueWith(t => pending.Enqueue(() =>
+        heelsKept = null;
+        var s = session;
+        ext.CaptureAsync(false, true).ContinueWith(t => Post(s, () =>
         {
             readingHeels = false;
-            gaps.RemoveAll(g => g.Contains("Heels", StringComparison.Ordinal));
-            if (!t.IsCompletedSuccessfully)
+            var read = t.IsCompletedSuccessfully ? t.Result : new ExternalCaptureResult(null, null, [$"Heels not captured: {t.Exception?.GetBaseException().Message}"]);
+            if (read.Heels is null && heels is not null)
             {
-                gaps.Add($"Heels not captured: {t.Exception?.GetBaseException().Message}");
+                heelsKept = $"The heels of this outfit stayed as they were: {string.Join(" ", read.Gaps)}";
                 return;
             }
 
-            heels = t.Result.Heels;
-            gaps.AddRange(t.Result.Gaps);
+            gaps.RemoveAll(g => g.Contains("Heels", StringComparison.Ordinal));
+            heels = read.Heels;
+            gaps.AddRange(read.Gaps);
         }), TaskScheduler.Default);
     }
 
@@ -161,42 +204,68 @@ public sealed partial class SaveOutfitWindow
     /// </summary>
     private void SetCapture(AppearanceCategory value)
     {
-        var added = value & ~capture;
+        var (added, changed) = (value & ~capture, value ^ capture);
         capture = value;
         foreach (var m in mods.ToList())
             if (appearance.TryGetValue(m, out var a) && a.Evidence != ModEvidence.Manual && (a.Categories & capture) == 0)
                 mods.Remove(m);
-        if (detection is { } d)
-            foreach (var x in d.For(added))
-            {
-                mods.Add(x.Mod);
-                appearance[x.Mod] = x.ToAppearance();
-            }
+        // A part ticked again gets its saved mods back, unless it was read from the character since or had none.
+        foreach (var part in Enum.GetValues<AppearanceCategory>().Where(p => System.Numerics.BitOperations.IsPow2((uint)p) && (added & p) != 0))
+        {
+            var saved = (fresh & part) != 0 ? [] : (editing?.Mods ?? []).Where(m => m.Appearance is { } a && (a.Categories & part) != 0).ToList();
+            foreach (var m in saved)
+                if (mods.Add(m.Mod))
+                    appearance[m.Mod] = m.Appearance!;
+            if (saved.Count == 0)
+                foreach (var x in detection?.For(part) ?? [])
+                {
+                    mods.Add(x.Mod);
+                    appearance[x.Mod] = x.ToAppearance();
+                }
+        }
 
-        parts = (capture & AppearanceCategory.AdvancedDyes) != 0 ? parts | LookParts.AdvancedDyes : parts & ~LookParts.AdvancedDyes;
+        PartsFollowCapture(changed); // the other boxes stay as the user ticked them
+    }
+
+    /// <summary>Ticks or unticks what belongs to these captured parts (dyes, mod settings) under "Include in saved look".</summary>
+    private void PartsFollowCapture(AppearanceCategory changed)
+    {
+        if ((changed & AppearanceCategory.AdvancedDyes) != 0)
+            parts = (capture & AppearanceCategory.AdvancedDyes) != 0 ? parts | LookParts.AdvancedDyes : parts & ~LookParts.AdvancedDyes;
         const LookParts settings = LookParts.ModOptions | LookParts.ModPriorities;
-        parts = (capture & AppearanceCategory.ModSettings) != 0 ? parts | settings : parts & ~settings;
+        if ((changed & AppearanceCategory.ModSettings) != 0)
+            parts = (capture & AppearanceCategory.ModSettings) != 0 ? parts | settings : parts & ~settings;
     }
 
     /// <summary>
     /// Reads one part again from the character, keeping everything else: its detected mods are replaced (taking their current options and
     /// priority) and, for hair, face, eyes, skin, body and racial features, the matching Glamourer customization values are taken too.
     /// </summary>
-    private void Recapture(AppearanceCategory part, string label)
+    private void Recapture(AppearanceCategory part, string label, Action? failed = null)
     {
         recapturing = label;
         error = null;
-        outfits.CaptureLookAsync(CaptureMode.CompleteOutfit, part, false, false).ContinueWith(t => pending.Enqueue(() =>
+        var s = session;
+        outfits.CaptureLookAsync(CaptureMode.CompleteOutfit, part, false, false).ContinueWith(t => Post(s, () =>
         {
             recapturing = null;
             if (!t.IsCompletedSuccessfully)
             {
                 error = t.Exception?.GetBaseException().Message ?? $"Reading {label} failed.";
+                failed?.Invoke();
                 return;
             }
 
             var c = t.Result;
+            if (c.ModsProblem is { } unread)
+            {
+                error = $"Your mods could not be read, so {label} stays as it was: {unread}";
+                failed?.Invoke();
+                return;
+            }
+
             detection = c.Detection ?? detection;
+            fresh |= part;
             foreach (var m in mods.ToList())
                 if (appearance.TryGetValue(m, out var a) && a.Evidence != ModEvidence.Manual
                                                          && (a.Categories & part) != 0 && (a.Categories & ~part & ~AppearanceCategory.Dependencies) == 0)
@@ -231,13 +300,19 @@ public sealed partial class SaveOutfitWindow
     /// </summary>
     private void UpgradeSnapshot()
     {
+        var before = (capture, includeBody, includeHeels);
         legacy = false;
         capture = AppearanceCategory.CompleteAppearance;
         foreach (var m in mods)
             if (!appearance.ContainsKey(m))
                 appearance[m] = new ModAppearance(AppearanceCategory.Clothing, ModEvidence.Manual, 0, []);
         DefaultExternal();
-        Recapture(AppearanceCategory.CompleteAppearance & ~AppearanceCategory.ClothingOnly | AppearanceCategory.Dependencies, "your appearance");
+        RecheckExternal(include: true); // before anything else looks for them, so it sees what was missing
+        Recapture(AppearanceCategory.CompleteAppearance & ~AppearanceCategory.ClothingOnly | AppearanceCategory.Dependencies, "your appearance", () =>
+        {
+            legacy = true; // still the old outfit: the upgrade can be tried again
+            (capture, includeBody, includeHeels) = before;
+        });
         CaptureExternal();
     }
 
@@ -380,7 +455,9 @@ public sealed partial class SaveOutfitWindow
             ImGui.Separator();
         }
 
-        var byGroup = shown.GroupBy(m => appearance.TryGetValue(m, out var a) ? AppearanceClassifier.PrimaryGroup(a.Categories) : AppearanceCategory.None)
+        // Mods on the character that are not in the outfit are listed by what they change now.
+        var byGroup = shown.GroupBy(m => appearance.TryGetValue(m, out var a) ? AppearanceClassifier.PrimaryGroup(a.Categories)
+                : !mods.Contains(m) && found.TryGetValue(m, out var worn) ? AppearanceClassifier.PrimaryGroup(worn.Categories) : AppearanceCategory.None)
             .ToDictionary(g => g.Key, g => g.OrderBy(m => rows.GetValueOrDefault(m)?.Name ?? m.Directory, StringComparer.OrdinalIgnoreCase).ToList());
         foreach (var (group, label) in AppearanceClassifier.Groups.Prepend((AppearanceCategory.None, "Saved before appearance capture")))
         {
@@ -395,11 +472,12 @@ public sealed partial class SaveOutfitWindow
             if (group != AppearanceCategory.None && outfits.Detector is not null)
             {
                 ImGui.SameLine();
-                if (recapturing is not null || capturing)
+                var reading = recapturing is not null || capturing; // read once: the click changes it
+                if (reading)
                     ImGui.BeginDisabled();
                 if (ImGui.SmallButton($"Recapture##rc{group}"))
                     Recapture(group, label.ToLowerInvariant());
-                if (recapturing is not null || capturing)
+                if (reading)
                     ImGui.EndDisabled();
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     ImGui.SetTooltip($"Reads {label.ToLowerInvariant()} from your character again, with current options and priorities. Everything else stays as saved."
@@ -428,9 +506,15 @@ public sealed partial class SaveOutfitWindow
         if (ImGui.Checkbox($"##inc{m.Directory}", ref on))
         {
             if (on)
+            {
                 mods.Add(m);
+                if (found is not null)
+                    appearance.TryAdd(m, found.ToAppearance());
+            }
             else
+            {
                 mods.Remove(m);
+            }
         }
 
         if (ImGui.IsItemHovered())
@@ -541,7 +625,7 @@ public sealed partial class SaveOutfitWindow
                 "Saves the heel offset Simple Heels uses for what you wear now. A saved zero means \"no offset\";\n"
                 + "an outfit without heels saved leaves Simple Heels as it is.");
 
-        foreach (var g in gaps)
+        foreach (var g in gaps.Concat(new[] { bodyKept, heelsKept }.OfType<string>()))
             ImGui.TextColored(Warn, g);
     }
 
@@ -549,7 +633,8 @@ public sealed partial class SaveOutfitWindow
     {
         if (!available && !captured)
             ImGui.BeginDisabled();
-        ImGui.Checkbox($"{label}##ext{label}", ref include);
+        if (ImGui.Checkbox($"{label}##ext{label}", ref include) && include && available && !captured && !reading)
+            recapture(); // ticked with nothing saved yet: read it now
         if (!available && !captured)
             ImGui.EndDisabled();
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))

@@ -72,9 +72,14 @@ public sealed class AutomateOutfitWindow : Window
         scope = useProfileId ? profileId : outfit.ProfileId ?? profiles.Active?.Id;
         LoadScope();
         message = null;
+        askReplace = false; // a question left open was about the earlier outfit
+        opened++;
+        saving = false;
         IsOpen = true;
         BringToFront();
     }
+
+    private volatile int opened; // a save started for an earlier outfit leaves this one's window alone
 
     private void LoadScope()
     {
@@ -338,8 +343,11 @@ public sealed class AutomateOutfitWindow : Window
     {
         saving = true;
         message = null;
+        var mine = opened;
         task.ContinueWith(t =>
         {
+            if (mine != opened)
+                return;
             saving = false;
             if (t.IsFaulted)
             {

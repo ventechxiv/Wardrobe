@@ -26,6 +26,7 @@ public sealed class DownloadWatcher : IDisposable
     private readonly ConcurrentDictionary<string, Observation> pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<FileSystemWatcher> watchers = [];
     private readonly SemaphoreSlim processGate = new(1, 1);
+    private readonly SemaphoreSlim reloadGate = new(1, 1); // an older read must not replace a newer one
     private readonly CancellationTokenSource stop = new();
     private volatile IReadOnlyList<WatchedFolder> folders = [];
     private volatile IReadOnlyList<ImportRecord> records = [];
@@ -53,7 +54,10 @@ public sealed class DownloadWatcher : IDisposable
     public int Waiting => pending.Count;
 
     public ExternalWatcherState? External { get; private set; }
-    public string? LastError { get; private set; }
+    public string? LastError => watchError ?? fileError;
+
+    private string? watchError; // until the folders are watched again
+    private string? fileError; // until the next look at the folders or files
     public bool IsRunning => loop is { IsCompleted: false };
 
     /// <summary>Loads settings (first run: the default folder), starts OS watchers and the processing loop.</summary>
@@ -71,7 +75,29 @@ public sealed class DownloadWatcher : IDisposable
         RefreshExternal();
         RestartWatchers();
         await ReloadRecordsAsync(ct).ConfigureAwait(false);
+        await RecheckRefusedAsync(ct).ConfigureAwait(false);
         loop = Task.Run(() => RunAsync(stop.Token), CancellationToken.None);
+    }
+
+    /// <summary>Shown on files refused up to 1.3.1.0 that turned out fine. They wait for the user, however old they are.</summary>
+    public const string RecheckedNote = "Refused by mistake by an earlier version of Wardrobe. You can import it now.";
+
+    /// <summary>Un-ignoring means "offer it again", not "import it now".</summary>
+    public const string UnignoredNote = "No longer ignored. You can import it now.";
+
+    /// <summary>Up to 1.3.1.0 files with very plain textures were refused. Looks at those still there once more.</summary>
+    private async Task RecheckRefusedAsync(CancellationToken ct)
+    {
+        var refused = records.Where(r => r is { State: ImportState.NotImportable, Kind: PackageKind.Rejected }
+                                         && r.Message?.StartsWith("Suspicious compression ratio", StringComparison.Ordinal) == true && FileMatches(r, r.SourcePath)).ToList();
+        foreach (var r in refused)
+        {
+            await history.SetStateAsync(r.Id, ImportState.Detected, RecheckedNote, ct: ct).ConfigureAwait(false);
+            pending.TryAdd(r.SourcePath, new Observation(-1, default, time.GetUtcNow()));
+        }
+
+        if (refused.Count > 0)
+            await ReloadRecordsAsync(ct).ConfigureAwait(false);
     }
 
     public async Task AddFolderAsync(string path, CancellationToken ct = default)
@@ -113,7 +139,15 @@ public sealed class DownloadWatcher : IDisposable
         if (records.FirstOrDefault(r => r.Id == id) is not { } rec)
             return;
         var state = ignored ? ImportState.Ignored : StateFor(rec.Kind, rec.Nested.Count);
-        await history.SetStateAsync(id, state, ignored ? "Ignored by you." : null, ct: ct).ConfigureAwait(false);
+        var message = ignored ? "Ignored by you." : state == ImportState.Ready ? UnignoredNote : null;
+        if (!ignored && rec.Kind == PackageKind.Rejected && FileMatches(rec, rec.SourcePath))
+        {
+            (state, message) = (ImportState.Detected, RecheckedNote); // look again: the reason is no longer known, and the rules may have changed
+        }
+
+        await history.SetStateAsync(id, state, message, ct: ct).ConfigureAwait(false);
+        if (state == ImportState.Detected)
+            pending.TryAdd(rec.SourcePath, new Observation(-1, default, time.GetUtcNow()));
         await ReloadRecordsAsync(ct).ConfigureAwait(false);
     }
 
@@ -121,6 +155,7 @@ public sealed class DownloadWatcher : IDisposable
     public void Reconcile()
     {
         lastReconcile = time.GetUtcNow();
+        fileError = null;
         foreach (var f in folders)
         {
             if (!Directory.Exists(f.Path))
@@ -132,7 +167,7 @@ public sealed class DownloadWatcher : IDisposable
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                LastError = $"Could not list {f.Path}: {e.Message}";
+                fileError = $"Could not list {f.Path}: {e.Message}";
             }
         }
     }
@@ -140,6 +175,8 @@ public sealed class DownloadWatcher : IDisposable
     /// <summary>One pass of the processing loop: completes and processes settled files.</summary>
     public async Task TickAsync(CancellationToken ct = default)
     {
+        if (External?.Error is not null)
+            RefreshExternal();
         if (time.GetUtcNow() - lastReconcile >= reconcileEvery)
             Reconcile();
 
@@ -181,9 +218,10 @@ public sealed class DownloadWatcher : IDisposable
             if (rec.State != ImportState.Detected)
                 return; // this exact file version was handled before
 
+            RefreshExternal(); // Penumbra's own importer may have been switched on or off since
             var (result, hash) = await Task.Run(() => (PackageInspector.Inspect(info.FullName), PackageInspector.Sha256(info.FullName)), ct).ConfigureAwait(false);
             var state = StateFor(result.Kind, result.Nested.Count);
-            string? message = null;
+            var message = state == ImportState.Ready && rec.Message == RecheckedNote ? RecheckedNote : null;
             if (result.Kind is not (PackageKind.Rejected or PackageKind.NotAMod or PackageKind.UnsupportedContainer)
                 && (await history.FindByHashAsync(hash, rec.Id, ct).ConfigureAwait(false)).FirstOrDefault() is { } earlier)
             {
@@ -194,12 +232,13 @@ public sealed class DownloadWatcher : IDisposable
             }
 
             await history.SaveInspectionAsync(rec.Id, hash, result, state, message, ct).ConfigureAwait(false);
+            fileError = null;
             await ReloadRecordsAsync(ct).ConfigureAwait(false);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             pending.TryAdd(info.FullName, new Observation(-1, default, time.GetUtcNow())); // retry later
-            LastError = $"{info.Name}: {e.Message}";
+            fileError = $"{info.Name}: {e.Message}";
         }
         finally
         {
@@ -252,6 +291,7 @@ public sealed class DownloadWatcher : IDisposable
 
     private void RefreshExternal()
     {
+        var before = External;
         try
         {
             External = external?.Read();
@@ -260,12 +300,18 @@ public sealed class DownloadWatcher : IDisposable
         {
             External = new ExternalWatcherState("?", false, false, null, e.Message);
         }
+
+        if (External != before)
+            Changed?.Invoke(); // downloads may have been waiting for this
     }
 
     /// <summary>True when another manager auto-imports from this folder, so Wardrobe must not (step 2).</summary>
     public bool IsClaimedByExternal(string folder)
         => External is { WatchEnabled: true, AutoImportEnabled: true, Folder: { } f }
            && string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(f)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)), StringComparison.OrdinalIgnoreCase);
+
+    public bool IsWatched(string file)
+        => Path.GetDirectoryName(file) is { } folder && folders.Any(f => string.Equals(f.Path, folder, StringComparison.OrdinalIgnoreCase));
 
     private async Task RunAsync(CancellationToken ct)
     {
@@ -280,7 +326,7 @@ public sealed class DownloadWatcher : IDisposable
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
                 {
-                    LastError = e.Message;
+                    fileError = e.Message;
                 }
             }
         }
@@ -296,6 +342,7 @@ public sealed class DownloadWatcher : IDisposable
             foreach (var w in watchers)
                 w.Dispose();
             watchers.Clear();
+            watchError = null;
             foreach (var f in folders.Where(f => Directory.Exists(f.Path)))
             {
                 try
@@ -315,7 +362,7 @@ public sealed class DownloadWatcher : IDisposable
                 }
                 catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException)
                 {
-                    LastError = $"Cannot watch {f.Path}: {e.Message}";
+                    watchError = $"Cannot watch {f.Path}: {e.Message}";
                 }
             }
         }
@@ -326,7 +373,16 @@ public sealed class DownloadWatcher : IDisposable
 
     private async Task ReloadRecordsAsync(CancellationToken ct)
     {
-        records = await history.GetRecentAsync(ct: ct).ConfigureAwait(false);
+        await reloadGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            records = await history.GetRecentAsync(ct: ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            reloadGate.Release();
+        }
+
         Changed?.Invoke();
     }
 

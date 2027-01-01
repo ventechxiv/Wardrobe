@@ -53,6 +53,7 @@ public static class PenumbraContentsReader
                 $"meta.json FileVersion {version} stores options in separate files, which Wardrobe does not read yet.");
 
         var options = new List<ModOptionContents>();
+        var imcGroups = new List<ImcGroupContents>();
         var defaults = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
         if (root.TryGetProperty("DefaultData", out var dd) && dd.ValueKind == JsonValueKind.Object)
             options.Add(ReadContainer(dd, null, null));
@@ -73,9 +74,15 @@ public static class PenumbraContentsReader
                         continue;
                     var optionName = Str(o, "Name") ?? "(unnamed option)";
                     names.Add(optionName);
-                    options.Add(ReadContainer(o, groupName, optionName));
+                    options.Add(ReadContainer(o, groupName, optionName) with
+                    {
+                        GroupPriority = Int(g, "Priority"),
+                        OptionPriority = Str(g, "Type") == "Multi" ? Int(o, "Priority") : 0, // other kinds have none
+                    });
                 }
 
+                if (Str(g, "Type") == "Imc" && ReadImcGroup(g, groupName, opts) is { } imc)
+                    imcGroups.Add(imc);
                 if (DefaultSelection(g, names) is { } selected)
                     defaults[groupName] = selected;
             }
@@ -85,13 +92,13 @@ public static class PenumbraContentsReader
             root.TryGetProperty("ModTags", out var tags) && tags.ValueKind == JsonValueKind.Array
                 ? tags.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!).ToList()
                 : []);
-        return new ModContents(id, fingerprint, version, options, null, text, defaults);
+        return new ModContents(id, fingerprint, version, options, null, text, defaults) { ImcGroups = imcGroups };
     }
 
     /// <summary>
     /// Options a fresh install selects. <c>DefaultSettings</c> is an option index for Single groups and a bit mask
-    /// for Multi groups (checked on the user's library 2026-12-01: every Single value is below the option count,
-    /// every Multi value fits the mask); missing means 0. Other group types (Imc, Combining) return null: unknown.
+    /// for Multi and Imc groups (Multi checked on the user's library 2026-12-01: every Single value is below the option count,
+    /// every Multi value fits the mask); missing means 0. Other group types (Combining) return null: unknown.
     /// </summary>
     private static IReadOnlyList<string>? DefaultSelection(JsonElement g, List<string> names)
     {
@@ -100,11 +107,25 @@ public static class PenumbraContentsReader
         {
             case "Single":
                 return names.Count == 0 ? [] : [names[(int)Math.Min(raw, (ulong)names.Count - 1)]];
-            case "Multi":
+            case "Multi" or "Imc":
                 return names.Where((_, i) => i < 64 && (raw & (1UL << i)) != 0).ToList();
             default:
                 return null;
         }
+    }
+
+    /// <summary>Shape checked on the user's library 2027-01-01 (60 groups); null when it has no readable item or entry.</summary>
+    private static ImcGroupContents? ReadImcGroup(JsonElement g, string name, JsonElement options)
+    {
+        if (!g.TryGetProperty("Identifier", out var id) || id.ValueKind != JsonValueKind.Object || Str(id, "ObjectType") is not { } type
+            || Str(id, "EquipSlot") is not { } slot || !g.TryGetProperty("DefaultEntry", out var entry) || entry.ValueKind != JsonValueKind.Object)
+            return null;
+        return new ImcGroupContents(name, Int(g, "Priority"), type, Int(id, "PrimaryId"), Int(id, "Variant"), slot, entry.GetRawText(),
+            True(g, "AllVariants"), True(g, "OnlyAttributes"),
+            [.. options.EnumerateArray().Where(o => o.ValueKind == JsonValueKind.Object)
+                .Select(o => new ImcGroupOption(Str(o, "Name") ?? "(unnamed option)", Int(o, "AttributeMask"), True(o, "IsDisableSubMod")))]);
+
+        static bool True(JsonElement e, string key) => e.TryGetProperty(key, out var p) && p.ValueKind == JsonValueKind.True;
     }
 
     private static ModOptionContents ReadContainer(JsonElement e, string? group, string? option)
@@ -139,6 +160,9 @@ public static class PenumbraContentsReader
             if (p.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(p.Name))
                 into.Add(new ResourceRedirect(p.Name, p.Value.GetString()!, kind));
     }
+
+    private static int Int(JsonElement e, string name)
+        => e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out var v) ? v : 0;
 
     private static string? Str(JsonElement e, string name)
         => e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;

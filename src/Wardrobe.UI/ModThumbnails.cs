@@ -34,6 +34,7 @@ public sealed class ModThumbnails : IDisposable
         this.categories = categories;
         this.gameData = gameData;
         engine.Changed += OnChanged;
+        engine.HealthChanged += OnHealthChanged;
     }
 
     /// <summary>The mod's own pictures if already known (starts the lookup otherwise).</summary>
@@ -134,11 +135,17 @@ public sealed class ModThumbnails : IDisposable
     {
         if (change.Mod is { } mod && change.Kind is ModChangeKind.Added or ModChangeKind.Deleted or ModChangeKind.Moved or ModChangeKind.MetadataChanged)
             images.TryRemove(mod, out _);
-        if (change.Kind == ModChangeKind.EngineStateChanged)
+        if (change.Kind is ModChangeKind.EngineStateChanged or ModChangeKind.LibraryMoved)
             images.Clear();
     }
 
-    public void Dispose() => engine.Changed -= OnChanged;
+    private void OnHealthChanged(EngineHealth health) => images.Clear(); // lookups fail while the engine is away
+
+    public void Dispose()
+    {
+        engine.Changed -= OnChanged;
+        engine.HealthChanged -= OnHealthChanged;
+    }
 }
 
 public enum ThumbnailKind

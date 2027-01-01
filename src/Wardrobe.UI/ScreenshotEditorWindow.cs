@@ -58,8 +58,18 @@ public sealed class ScreenshotEditorWindow : Window
     private bool showBefore;
     private Brush brush;
     private float brushSize = 26f;
-    private readonly List<IReadOnlyList<MaskStroke>> undo = [];
-    private readonly List<IReadOnlyList<MaskStroke>> redo = [];
+    private readonly List<MaskStep> undo = [];
+    private readonly List<MaskStep> redo = [];
+
+    /// <summary>The brush work to go back to; sensitivity and feather only for Reset, the one step that changes them too.</summary>
+    private sealed record MaskStep(IReadOnlyList<MaskStroke> Strokes, (float Sensitivity, float Feather)? Look = null)
+    {
+        /// <summary>The mask after going to this step, and the step that leads back.</summary>
+        public (PictureMask Mask, MaskStep Back) On(PictureMask m)
+            => (Look is { } l ? m with { Strokes = Strokes, Sensitivity = l.Sensitivity, Feather = l.Feather } : m with { Strokes = Strokes },
+                new MaskStep(m.Strokes ?? [], Look is null ? null : (m.Sensitivity, m.Feather)));
+    }
+
     private List<MaskStroke>? stroke;
     private PixelImage? previewImage;
     private AlphaMask? previewMask;
@@ -75,7 +85,7 @@ public sealed class ScreenshotEditorWindow : Window
     private Action<PictureResult>? applied;
     private Action? cancelled;
     private Action? retake;
-    private bool done;
+    private bool done = true;
 
     private CropRect crop = CropRect.Full;
     private PictureAspect aspect = PictureAspect.WardrobeCard;
@@ -119,8 +129,14 @@ public sealed class ScreenshotEditorWindow : Window
     public void Open(string originalFile, PictureEdit? current, string title, Action<PictureResult> onApplied, Action? onCancelled = null,
         Action? onRetake = null, BackgroundRequest? background = null)
     {
-        if (IsOpen && !done)
+        if (!done) // also when it was closed this frame and OnClose has not run
+        {
             cancelled?.Invoke(); // a different picture replaces an unfinished edit
+            DeleteUnusedMasks(null);
+            if (Interlocked.Exchange(ref rendered, null) is { } unused)
+                TryDelete(unused.ImageFile);
+        }
+
         original = originalFile;
         saved = current is not null && current.OriginalFile == originalFile ? current : null;
         applied = onApplied;
@@ -389,7 +405,7 @@ public sealed class ScreenshotEditorWindow : Window
         {
             if (stroke.Count > 0 && mask is { } m)
             {
-                undo.Add(m.Strokes ?? []);
+                undo.Add(new MaskStep(m.Strokes ?? []));
                 redo.Clear();
                 mask = m with { Strokes = [.. m.Strokes ?? [], .. stroke] };
                 RequestPreview();
@@ -630,6 +646,8 @@ public sealed class ScreenshotEditorWindow : Window
         previewMask = null;
         previewSource = null;
         mask = saved?.Mask;
+        if (request?.Remove == true && mask is { } kept)
+            mask = kept with { Enabled = true }; // asked for now, even when it was switched off in the saved picture
         removeBackground = mask is { Enabled: true } || request?.Remove == true;
         hint = request?.Hint ?? BackgroundRemover.HintFor(saved);
         decontaminateDefault = request?.Decontaminate ?? true;
@@ -670,6 +688,7 @@ public sealed class ScreenshotEditorWindow : Window
             createdMasks.Add(t.Result.MaskFile);
             // A new mask keeps the user's earlier settings, not their brush work (it belonged to the old mask).
             mask = mask is { } old ? t.Result with { Sensitivity = old.Sensitivity, Feather = old.Feather, Decontaminate = old.Decontaminate } : t.Result;
+            mask = mask with { Enabled = removeBackground }; // "Keep" may have been chosen while it ran
             undo.Clear();
             redo.Clear();
             RequestPreview();
@@ -835,35 +854,36 @@ public sealed class ScreenshotEditorWindow : Window
         ImGui.SliderFloat("##brushSize", ref brushSize, 4f, 160f, $"Brush size {brushSize:0} px", ImGuiSliderFlags.Logarithmic);
 
         var third = (width - ImGui.GetStyle().ItemSpacing.X * 2) / 3;
-        if (undo.Count == 0)
+        var (noUndo, noRedo) = (undo.Count == 0, redo.Count == 0); // read once: the clicks change them
+        if (noUndo)
             ImGui.BeginDisabled();
         if (ImGui.Button("Undo##mask", new Vector2(third, 0)) && mask is { } mu)
         {
-            redo.Add(mu.Strokes ?? []);
-            mask = mu with { Strokes = undo[^1] };
+            (mask, var back) = undo[^1].On(mu);
+            redo.Add(back);
             undo.RemoveAt(undo.Count - 1);
             RequestPreview();
         }
 
-        if (undo.Count == 0)
+        if (noUndo)
             ImGui.EndDisabled();
         ImGui.SameLine();
-        if (redo.Count == 0)
+        if (noRedo)
             ImGui.BeginDisabled();
         if (ImGui.Button("Redo##mask", new Vector2(third, 0)) && mask is { } mr)
         {
-            undo.Add(mr.Strokes ?? []);
-            mask = mr with { Strokes = redo[^1] };
+            (mask, var back) = redo[^1].On(mr);
+            undo.Add(back);
             redo.RemoveAt(redo.Count - 1);
             RequestPreview();
         }
 
-        if (redo.Count == 0)
+        if (noRedo)
             ImGui.EndDisabled();
         ImGui.SameLine();
         if (ImGui.Button("Reset##mask", new Vector2(third, 0)) && mask is { } mz)
         {
-            undo.Add(mz.Strokes ?? []);
+            undo.Add(new MaskStep(mz.Strokes ?? [], (mz.Sensitivity, mz.Feather)));
             redo.Clear();
             mask = mz with { Strokes = null, Sensitivity = 0.5f, Feather = 1f };
             RequestPreview();
@@ -965,15 +985,18 @@ public sealed class ScreenshotEditorWindow : Window
         if (ImGui.Button("Cancel", new Vector2(buttonWidth, 0)))
             IsOpen = false;
         ImGui.SameLine();
-        if (busy || tex is null)
+        var cutting = removeBackground && masking is { IsCompleted: false };
+        if (busy || cutting || tex is null)
             ImGui.BeginDisabled();
         ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.24f, 0.45f, 0.32f, 1f));
         ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.29f, 0.55f, 0.38f, 1f));
         if (ImGui.Button("Apply Crop", new Vector2(buttonWidth, 0)) && tex is not null)
             Apply(tex);
         ImGui.PopStyleColor(2);
-        if (busy || tex is null)
+        if (busy || cutting || tex is null)
             ImGui.EndDisabled();
+        if (cutting && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip("The background is still being removed. To use the picture as it is, choose to keep the background.");
     }
 
     private void Apply(IDalamudTextureWrap tex)

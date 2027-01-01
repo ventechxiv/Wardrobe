@@ -59,10 +59,12 @@ public sealed class SmartPriorityUi
 
     private readonly PenumbraLinks? penumbra;
     private readonly ModOptionsService? options;
+    private readonly AlwaysWorn? alwaysWorn;
 
     public SmartPriorityUi(SmartPriorityService service, ModLibraryService library, IUserNotifier notifier, WearService wear,
-        ProfileService profiles, CategoryIndex categories, PenumbraLinks? penumbra = null, ModOptionsService? options = null)
+        ProfileService profiles, CategoryIndex categories, PenumbraLinks? penumbra = null, ModOptionsService? options = null, AlwaysWorn? alwaysWorn = null)
     {
+        this.alwaysWorn = alwaysWorn;
         this.options = options;
         this.penumbra = penumbra;
         this.service = service;
@@ -112,13 +114,15 @@ public sealed class SmartPriorityUi
     /// "Wear this" and "Wear all": turn the mod on through Smart Priority (same checks and confirmation as a toggle), then put the given
     /// items on your character through Glamourer. Your Glamourer look is saved first for "Undo wear".
     /// </summary>
-    public void Wear(ModId mod, params IReadOnlyList<WearItem> items)
+    /// <returns>False when nothing was started because another change is still running.</returns>
+    public bool Wear(ModId mod, params IReadOnlyList<WearItem> items)
     {
         if (IsBusy)
-            return;
+            return false;
         wearFor = mod;
         wearItems = items;
         enablePlanning = service.PlanAsync(mod);
+        return true;
     }
 
     private void Dress(ModId mod, PriorityRaise? raise = null)
@@ -194,7 +198,7 @@ public sealed class SmartPriorityUi
         if (running is { IsCompleted: true } r)
         {
             running = null;
-            message = r.IsFaulted ? r.Exception?.GetBaseException().Message : r.Result.Summary;
+            message = r.IsFaulted ? r.Exception?.GetBaseException().Message : ReferenceEquals(r.Result, Quiet) ? null : r.Result.Summary;
         }
 
         DrawConfirm();
@@ -288,7 +292,8 @@ public sealed class SmartPriorityUi
         enabling = library.SetEnabledAsync(mod, true).ContinueWith(t =>
         {
             var ok = t.IsCompletedSuccessfully && t.Result.IsSuccess;
-            Notify("Mod enabled", ok ? "Enabled without changing priorities. Conflicting mods with a higher priority still win." : "Could not enable the mod.",
+            Notify(ok ? "Mod enabled" : "Mod not enabled", ok ? "Enabled without changing priorities. Conflicting mods with a higher priority still win."
+                    : (t.IsCompletedSuccessfully ? t.Result.Message : t.Exception?.GetBaseException().Message) ?? "Could not enable the mod.",
                 ok ? NoticeKind.Info : NoticeKind.Error);
             if (ok && dress)
                 Dress(mod);
@@ -361,13 +366,13 @@ public sealed class SmartPriorityUi
         if (ImGui.SmallButton("Check conflicts"))
         {
             previewFor = row.Id;
-            preview = service.PlanAsync(row.Id);
+            this.preview = service.PlanAsync(row.Id);
         }
 
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Shows which enabled mods change the same files and what Smart Priority would do. Changes nothing.");
 
-        if (previewFor == row.Id && preview is not null)
+        if (previewFor == row.Id && this.preview is { } preview) // one copy: a change clears the field from another thread
         {
             if (!preview.IsCompleted)
                 ImGui.TextColored(Dim, "Checking…");
@@ -381,7 +386,7 @@ public sealed class SmartPriorityUi
             }
         }
 
-        protections ??= service.GetProtectionsAsync();
+        var protections = this.protections ??= service.GetProtectionsAsync();
         var mine = protections is { IsCompletedSuccessfully: true } t ? t.Result.Where(p => p.Mod == row.Id).Select(p => p.Kind).ToHashSet() : null;
         if (mine is not null)
         {
@@ -446,8 +451,10 @@ public sealed class SmartPriorityUi
         var items = WearItems(row.Id);
         if (wearPickFor != row.Id)
         {
-            wearPickFor = row.Id;
-            wearPick = 0;
+            // Start on the item that is always worn, or its tick would seem to be gone. The items may still be loading.
+            wearPick = Math.Max(0, items.ToList().FindIndex(i => alwaysWorn?.Has(row.Id, i) == true));
+            if (items.Count > 0)
+                wearPickFor = row.Id;
         }
 
         var busy = IsBusy; // read once: clicking starts work and flips it mid-frame
@@ -470,6 +477,9 @@ public sealed class SmartPriorityUi
             ImGui.SameLine();
             ImGui.TextColored(Dim, items[0].Name);
         }
+
+        if (picked is not null)
+            DrawAlwaysWear(row, picked, busy);
 
         var first = true;
         if (WearPlanner.CanWearAll(items))
@@ -508,6 +518,34 @@ public sealed class SmartPriorityUi
         }
     }
 
+    /// <summary>"Always wear this item": for the item chosen above. Ticking also marks the mod "Always on", or the item would lose the mod's look.</summary>
+    private void DrawAlwaysWear(ModRow row, WearItem picked, bool busy)
+    {
+        if (alwaysWorn is not { Loaded: true } always)
+            return;
+        var on = always.Has(row.Id, picked);
+        if (busy)
+            ImGui.BeginDisabled();
+        if (ImGui.Checkbox("Always wear this item", ref on))
+            running = Wrap(on
+                ? Task.WhenAll(always.AddAsync(row.Id, picked), service.SetProtectionAsync(row.Id, ProtectionKind.AlwaysOn, true))
+                : always.RemoveAsync(picked.Slot));
+        if (busy)
+            ImGui.EndDisabled();
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        {
+            var other = always.Items.FirstOrDefault(i => i.Slot == picked.Slot && (i.ItemId != picked.ItemId || i.Mod != row.Id.Directory));
+            ImGui.SetTooltip($"{picked.Name} ({WearPlanner.Label(picked.Slot)}) goes on with every outfit that puts gear on, also ones you save later\n"
+                             + "and ones made from a Glamourer design, in place of what the outfit has there.\nYour saved outfits are not changed.\n"
+                             + "It starts with the next outfit you wear. Also ticks Always on, so outfits leave this mod on; unticking here leaves that ticked.\n"
+                             + "Dyes: the normal ones it has on you when you tick this. Advanced dyes last only while it stays on you."
+                             + (other is null ? "" : $"\n\nReplaces {other.Name} of the mod folder \"{other.Mod}\", which you always wear in this slot now."));
+        }
+
+        if (on && !row.Enabled)
+            ImGui.TextColored(Warn, "This mod is off now. Press Wear this once; outfits then leave it on.");
+    }
+
     private static bool WearButton(string label, bool disabled, string tooltip)
     {
         if (disabled)
@@ -536,10 +574,12 @@ public sealed class SmartPriorityUi
             ImGui.SameLine();
     }
 
+    private static readonly UndoResult Quiet = new(0, [], []); // the tick box shows it: nothing to report
+
     private static async Task<UndoResult> Wrap(Task t)
     {
         await t.ConfigureAwait(false);
-        return new UndoResult(0, [], []) ;
+        return Quiet;
     }
 
     internal static string Label(ProtectionKind k) => k switch
@@ -608,7 +648,7 @@ public sealed class SmartPriorityUi
             ImGui.TextColored(Dim, message);
 
         ImGui.Separator();
-        history ??= service.GetHistoryAsync();
+        var history = this.history ??= service.GetHistoryAsync();
         if (!history.IsCompleted)
         {
             ImGui.TextColored(Dim, "Loading history…");

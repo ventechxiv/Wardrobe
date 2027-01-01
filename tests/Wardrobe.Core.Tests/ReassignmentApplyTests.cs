@@ -66,7 +66,7 @@ public sealed class ReassignmentApplyTests : IDisposable
             {
                 new Dictionary<string, object>
                 {
-                    ["Type"] = "Single", ["Id"] = Guid.NewGuid().ToString(), ["Name"] = "Colour",
+                    ["Type"] = "Single", ["Id"] = Guid.NewGuid().ToString(), ["Name"] = "Colour", ["Priority"] = 3,
                     ["Options"] = new[] { new Dictionary<string, object> { ["Id"] = Guid.NewGuid().ToString(), ["Name"] = "Red",
                         ["Files"] = new Dictionary<string, string> { ["chara/equipment/e0797/texture/v01_c0101e0797_top_s.tex"] = "extra.tex" } } },
                 },
@@ -113,8 +113,97 @@ public sealed class ReassignmentApplyTests : IDisposable
         Assert.True(status!.Worn, status.Message);
         Assert.Contains($"item {Wardrobe.Contracts.Outfits.GearSlot.Body} {ReassignmentTests.Target.ItemId}", glamourer.Calls);
 
+        glamourer.StateJson = Shows(ReassignmentTests.Target.ItemId);
         Assert.Null(await service.RemoveAsync(status.Saved.Id, TestContext.Current.CancellationToken));
-        Assert.Equal("LOOK-BEFORE", glamourer.State);
+        Assert.Equal("LOOK-ITEM-5", glamourer.State); // the body item from before
+    }
+
+    private static string Shows(ulong body)
+        => """{"FileVersion":1,"Equipment":{"Body":{"ItemId":#,"Stain":1,"Stain2":0,"Apply":true,"ApplyStain":true}}}""".Replace("#", body.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+    [Theory]
+    [InlineData(2UL, true)]  // another character is logged in
+    [InlineData(1UL, false)] // the slot shows something else by now
+    public async Task Removing_an_item_change_leaves_other_characters_and_later_looks_alone(ulong whoNow, bool stillWorn)
+    {
+        var (engine, store, game, contents, sync, lib) = Setup();
+        using var _ = lib;
+        using var __ = sync;
+        var glamourer = new OutfitTests.FakeGlamourer();
+        var who = new FixedCharacter(new Wardrobe.Contracts.Profiles.CurrentCharacter(1, "a", null));
+        using var service = new ReassignmentService(engine, new GameTables(game), new GameDataHolder(), new CategoryIndex(new RecordingStore(), sync), store,
+            glamourer, WorkFolder, who);
+        var (status, _) = await service.ApplyAsync(contents.Mod, "Shirt", ReassignmentTests.Source, ReassignmentTests.Target, wear: true, TestContext.Current.CancellationToken);
+        who.Who = new(whoNow, "x", null);
+        glamourer.StateJson = Shows(stillWorn ? ReassignmentTests.Target.ItemId : 77UL);
+        glamourer.Calls.Clear();
+
+        Assert.Null(await service.RemoveAsync(status!.Saved.Id, TestContext.Current.CancellationToken));
+        Assert.Empty(glamourer.Calls);
+    }
+
+    [Fact]
+    public async Task Removing_a_change_under_another_one_hands_on_what_was_worn_before_both()
+    {
+        var (engine, store, game, contents, sync, lib) = Setup();
+        using var _ = lib;
+        using var __ = sync;
+        var ct = TestContext.Current.CancellationToken;
+        var glamourer = new OutfitTests.FakeGlamourer { StateJson = Shows(5) };
+        using var service = Service(engine, store, game, sync, glamourer);
+        var (a, _) = await service.ApplyAsync(contents.Mod, "Shirt", ReassignmentTests.Source, ReassignmentTests.Target, wear: true, ct);
+        glamourer.StateJson = Shows(ReassignmentTests.Target.ItemId);
+        var second = ReassignmentTests.Target with { ItemId = 77 };
+        var (b, error) = await service.ApplyAsync(contents.Mod, "Shirt", ReassignmentTests.Source, second, wear: true, ct);
+        Assert.Null(error);
+        glamourer.StateJson = Shows(77);
+        Assert.Null(await service.RemoveAsync(a!.Saved.Id, ct));
+        Assert.Null(await service.RemoveAsync(b!.Saved.Id, ct));
+        Assert.Equal("LOOK-ITEM-5", glamourer.State);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Wearing_a_change_again_over_another_keeps_what_was_worn_before_both(bool firstFirst)
+    {
+        var (engine, store, game, contents, sync, lib) = Setup();
+        using var _ = lib;
+        using var __ = sync;
+        var ct = TestContext.Current.CancellationToken;
+        var glamourer = new OutfitTests.FakeGlamourer { StateJson = Shows(5) };
+        using var service = Service(engine, store, game, sync, glamourer);
+        var x = ReassignmentTests.Target.ItemId;
+        var (a, _) = await service.ApplyAsync(contents.Mod, "Shirt", ReassignmentTests.Source, ReassignmentTests.Target, wear: true, ct);
+        glamourer.StateJson = Shows(x);
+        var (b, _) = await service.ApplyAsync(contents.Mod, "Shirt", ReassignmentTests.Source, ReassignmentTests.Target with { ItemId = 77 }, wear: true, ct);
+        glamourer.StateJson = Shows(77);
+        Assert.Null(await service.WearAsync(a!.Saved.Id, ct));
+        glamourer.StateJson = Shows(x);
+        await service.RemoveAsync((firstFirst ? a : b!).Saved.Id, ct);
+        glamourer.StateJson = Shows(firstFirst ? 77ul : x);
+        await service.RemoveAsync((firstFirst ? b! : a).Saved.Id, ct);
+        Assert.Equal("LOOK-ITEM-5", glamourer.State);
+    }
+
+    [Fact]
+    public async Task Removing_an_older_change_keeps_the_item_on_that_a_newer_one_shows()
+    {
+        var (engine, store, game, contents, sync, lib) = Setup();
+        using var _ = lib;
+        using var __ = sync;
+        var ct = TestContext.Current.CancellationToken;
+        var glamourer = new OutfitTests.FakeGlamourer { StateJson = Shows(5) };
+        using var service = Service(engine, store, game, sync, glamourer);
+        var (a, _) = await service.ApplyAsync(contents.Mod, "Shirt", ReassignmentTests.Source, ReassignmentTests.Target, wear: true, ct);
+        glamourer.StateJson = Shows(ReassignmentTests.Target.ItemId);
+        var (b, _) = await service.ApplyAsync(contents.Mod, "Shirt", ReassignmentTests.Source, ReassignmentTests.Target, wear: true, ct);
+        Assert.NotEqual(a!.Saved.Id, b!.Saved.Id);
+        await service.ReapplyAllAsync(ct); // Penumbra was reloaded: both are still worn
+        await service.RemoveAsync(a.Saved.Id, ct);
+        Assert.NotEqual("LOOK-ITEM-5", glamourer.State); // the newer change still shows that item
+        await service.RemoveAsync(b.Saved.Id, ct);
+        Assert.Equal("LOOK-ITEM-5", glamourer.State);
     }
 
     [Fact]
@@ -232,6 +321,7 @@ public sealed class ReassignmentApplyTests : IDisposable
         Assert.Null(zip.GetEntry("old.json.bak"));
         Assert.Equal([result.OptionName], read.DefaultSelections![result.GroupName]); // the added group is on by default
         var data = read.Options[2];
+        Assert.Equal((3, 3), (read.Options[1].GroupPriority, data.GroupPriority)); // later and not lower: it wins over the mod's own groups
         Assert.Equal(plan.Meta.Count, data.Manipulations!.Count);
         // Every planned path is in the package: mod and edited files as files, game files as swaps.
         Assert.Equal(plan.Files.Select(f => f.GamePath).Order(), data.Redirects.Select(r => r.GamePath).Order());
@@ -247,6 +337,33 @@ public sealed class ReassignmentApplyTests : IDisposable
         Assert.Equal(plan.Files.Single(f => f.GamePath == model.GamePath).Data, bytesOut.ToArray());
         Assert.Equal(zip.Entries.Count - 1, result.Files);
         Assert.False(File.Exists(path + ".partial"));
+    }
+
+    [Fact]
+    public void Permanent_copy_keeps_what_the_mods_other_pieces_share_with_the_moved_item()
+    {
+        const string folder = "chara/equipment/e0797";
+        var (game, mod, contents) = ReassignmentTests.Setup();
+        mod["dwn.mdl"] = GameFileTests.Mdl("/mt_c0101e0797_dwn_a.mtrl");
+        mod["dwn_a.mtrl"] = GameFileTests.Mtrl([$"{folder}/texture/v01_c0101e0797_top_n.tex"]);
+        var option = contents.Options.Single();
+        contents = contents with { Options = [option with { Redirects = [.. option.Redirects,
+            new ResourceRedirect($"{folder}/material/v0001/mt_c0101e0797_dwn_a.mtrl", "dwn_a.mtrl", RedirectKind.File),
+            new ResourceRedirect($"{folder}/vfx/eff/ve0001.avfx", "n.tex", RedirectKind.File)] }] };
+        WriteMod(mod, contents);
+        var plan = ReassignmentPlanner.Plan(new ReassignmentRequest(contents.Mod, ReassignmentTests.Source, ReassignmentTests.Target, []), contents,
+            new GameTables(game), rel => ReassignmentService.ReadModFile(ModFolder, rel));
+        var path = Path.Combine(root, "out", "y.pmp");
+        DerivedModPackage.Write(plan, ModFolder, new DerivedModInfo("Copy", "A", "", "1", null, []), path);
+
+        using var zip = System.IO.Compression.ZipFile.OpenRead(path);
+        using var meta = zip.GetEntry("meta.json")!.Open();
+        using var ms = new MemoryStream();
+        meta.CopyTo(ms);
+        var kept = Wardrobe.Core.Formats.Penumbra.PenumbraContentsReader.Parse(ms.ToArray(), new ModId("copy")).Options[0].Redirects.Select(r => r.GamePath).ToList();
+        Assert.Contains($"{folder}/texture/v01_c0101e0797_top_n.tex", kept); // the legs' material still asks for it
+        Assert.Contains($"{folder}/vfx/eff/ve0001.avfx", kept); // effects belong to the whole set
+        Assert.DoesNotContain(kept, p => p.Contains("_top.mdl") || p.Contains("_top_a.mtrl"));
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Wardrobe.Contracts.Engine;
 using Wardrobe.Contracts.Equipment;
@@ -27,7 +28,8 @@ public sealed record PlannedFile(string GamePath, PlannedSource Source, string F
 }
 
 /// <summary>One metadata manipulation for the target, as meta.json writes it.</summary>
-public sealed record PlannedMeta(string Type, string Json, string Summary);
+/// <param name="Unchanged">The game's target item has this value already; it is written so that no other mod's value for the target gets in.</param>
+public sealed record PlannedMeta(string Type, string Json, string Summary, bool Unchanged = false);
 
 /// <summary>Move a mod's look for <see cref="SourceItem"/> onto <see cref="TargetItem"/> (same slot).</summary>
 /// <param name="OptionKeys">Selected option keys ("Group/Option"); the default data is always included.</param>
@@ -134,9 +136,9 @@ public static partial class ReassignmentPlanner
                 var shift = slotIndex * 2;
                 var srcBits = (ushort)(((manips.Eqdp(Src.SetId, slotName!, gr) ?? table.Get(Src.SetId)) >> shift) & 3);
                 var tgtBits = (ushort)((table.Get(Tgt.SetId) >> shift) & 3);
-                if (srcBits != tgtBits)
-                    meta.Add(new PlannedMeta("Eqdp", PenumbraMeta.Eqdp(Tgt.SetId, slotName!, gr, (ushort)(srcBits << shift)),
-                        $"{PenumbraMeta.DisplayGenderRace(gr)}: own model {Yes(tgtBits & 2)} → {Yes(srcBits & 2)}, own material {Yes(tgtBits & 1)} → {Yes(srcBits & 1)}"));
+                meta.Add(new PlannedMeta("Eqdp", PenumbraMeta.Eqdp(Tgt.SetId, slotName!, gr, (ushort)(srcBits << shift)),
+                    $"{PenumbraMeta.DisplayGenderRace(gr)}: own model {Yes(tgtBits & 2)} → {Yes(srcBits & 2)}, own material {Yes(tgtBits & 1)} → {Yes(srcBits & 1)}",
+                    srcBits == tgtBits));
                 if ((srcBits & 2) == 0)
                     continue; // this race borrows another race's model, on the source item and (after the change) on the target
 
@@ -158,13 +160,47 @@ public static partial class ReassignmentPlanner
             return Result(source, target, fromMod, fromGame, unused);
         }
 
+        /// <summary>
+        /// The options in the order Penumbra lets them win a file: by group priority (on a tie the later group), inside a group by option
+        /// priority (on a tie the earlier option), and the mod's default data last.
+        /// </summary>
+        private IEnumerable<ModOptionContents> WinnersFirst(IEnumerable<ModOptionContents> options)
+        {
+            var groups = contents.Options.Where(o => !o.IsDefault).Select(o => o.Group!).Distinct(StringComparer.Ordinal).ToList();
+            return options.OrderBy(o => o.IsDefault).ThenByDescending(o => o.GroupPriority)
+                .ThenByDescending(o => o.IsDefault ? 0 : groups.IndexOf(o.Group!)).ThenByDescending(o => o.OptionPriority);
+        }
+
+        /// <summary>
+        /// What the mod's Imc groups set for the source item with the ticked options, as metadata of those groups. Behaviour read in
+        /// Penumbra's ImcModGroup (branch testing, 2027-01-01): the default entry, its parts flipped (XOR) by every ticked option.
+        /// </summary>
+        private IEnumerable<ModOptionContents> ImcGroupEntries(HashSet<string> keys)
+        {
+            var slotName = PenumbraMeta.SlotName(Slot);
+            foreach (var g in contents.ImcGroups.Where(g => g.ObjectType == (Kind == 'a' ? "Accessory" : "Equipment") && g.PrimaryId == Src.SetId
+                         && g.EquipSlot == slotName && (g.AllVariants || g.Variant == Src.Variant)))
+            {
+                var ticked = g.Options.Where(o => keys.Contains($"{g.Group}/{o.Name}")).ToList();
+                if (ticked.Any(o => o.Disables))
+                    continue;
+                using var doc = JsonDocument.Parse(g.DefaultEntry);
+                var entry = PenumbraMeta.ModManipulations.ImcEntry(doc.RootElement);
+                var mask = ticked.Aggregate(entry.AttributeMask, (m, o) => (ushort)(m ^ o.AttributeMask));
+                if (g.OnlyAttributes && game.Imc(Kind, Src.SetId)?.Get(Src.Variant, EqdpTable.SlotIndex(Slot)) is { } own)
+                    entry = own;
+                yield return new ModOptionContents(g.Group, null, [], new Dictionary<string, int> { ["Imc"] = 1 },
+                    [PenumbraMeta.Imc(Kind, Src.SetId, Src.Variant, slotName!, entry with { AttributeMask = mask })], g.Priority);
+            }
+        }
+
         private void CollectSelected()
         {
             var keys = new HashSet<string>(request.OptionKeys, StringComparer.Ordinal) { string.Empty };
-            var selected = contents.Options.Where(o => keys.Contains(o.Key)).ToList();
+            var selected = WinnersFirst(contents.Options.Where(o => keys.Contains(o.Key)).Concat(ImcGroupEntries(keys))).ToList();
             foreach (var o in selected)
                 foreach (var r in o.Redirects)
-                    provided[GamePaths.Normalize(r.GamePath)] = r; // later options win, as within one mod in Penumbra's file order
+                    provided.TryAdd(GamePaths.Normalize(r.GamePath), r);
             manips = new PenumbraMeta.ModManipulations(selected.SelectMany(o => o.Manipulations ?? []));
             if (selected.Any(o => o.Manipulations is null && o.ManipulationCounts.Count > 0))
                 warnings.Add("The mod's metadata could not be read; the game's values for the source item are used instead.");
@@ -325,9 +361,9 @@ public static partial class ReassignmentPlanner
 
         private void PlanMeta(string slotName, ImcEntry srcEntry, ImcEntry tgtEntry)
         {
-            if (!srcEntry.Equals(tgtEntry))
-                meta.Add(new PlannedMeta("Imc", PenumbraMeta.Imc(Kind, Tgt.SetId, Tgt.Variant, slotName, srcEntry),
-                    $"Variant {Tgt.Variant}: material {tgtEntry.MaterialId} → {srcEntry.MaterialId}, parts 0x{tgtEntry.AttributeMask:X3} → 0x{srcEntry.AttributeMask:X3}, effect {tgtEntry.VfxId} → {srcEntry.VfxId}"));
+            meta.Add(new PlannedMeta("Imc", PenumbraMeta.Imc(Kind, Tgt.SetId, Tgt.Variant, slotName, srcEntry),
+                $"Variant {Tgt.Variant}: material {tgtEntry.MaterialId} → {srcEntry.MaterialId}, parts 0x{tgtEntry.AttributeMask:X3} → 0x{srcEntry.AttributeMask:X3}, effect {tgtEntry.VfxId} → {srcEntry.VfxId}",
+                srcEntry.Equals(tgtEntry)));
 
             if (Kind == 'e')
             {
@@ -336,8 +372,7 @@ public static partial class ReassignmentPlanner
                     var mask = EqpTable.SlotMask(Slot);
                     var src = (manips.Eqp(Src.SetId, slotName) ?? eqp.Get(Src.SetId)) & mask;
                     var tgt = eqp.Get(Tgt.SetId) & mask;
-                    if (src != tgt)
-                        meta.Add(new PlannedMeta("Eqp", PenumbraMeta.Eqp(Tgt.SetId, slotName, src), $"What the item hides or shows: 0x{tgt:X} → 0x{src:X}"));
+                    meta.Add(new PlannedMeta("Eqp", PenumbraMeta.Eqp(Tgt.SetId, slotName, src), $"What the item hides or shows: 0x{tgt:X} → 0x{src:X}", src == tgt));
                 }
                 else
                 {
@@ -360,9 +395,8 @@ public static partial class ReassignmentPlanner
                 {
                     var src = manips.Est(Src.SetId, estSlot, gr) ?? est.Get(Src.SetId, gr);
                     var tgt = est.Get(Tgt.SetId, gr);
-                    if (src != tgt)
-                        meta.Add(new PlannedMeta("Est", PenumbraMeta.Est(Tgt.SetId, estSlot, gr, src),
-                            $"{PenumbraMeta.DisplayGenderRace(gr)}: extra skeleton {tgt} → {src}"));
+                    meta.Add(new PlannedMeta("Est", PenumbraMeta.Est(Tgt.SetId, estSlot, gr, src),
+                        $"{PenumbraMeta.DisplayGenderRace(gr)}: extra skeleton {tgt} → {src}", src == tgt));
                 }
             }
         }

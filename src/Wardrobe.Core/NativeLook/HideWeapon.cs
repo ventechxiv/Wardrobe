@@ -37,7 +37,7 @@ public sealed class HideWeapon : IDisposable
     {
         chosen = true;
         on = hide;
-        return Task.Run(() => settings.SetAsync(SettingsKey, on ? "true" : "false", ct), ct);
+        return settings.SetAsync(SettingsKey, hide ? "true" : "false", ct);
     }
 
     /// <summary>Every frame, because the game goes back to its own setting when it loads the character anew.</summary>

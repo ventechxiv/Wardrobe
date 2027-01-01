@@ -523,6 +523,30 @@ public sealed class WearPriorityTests : IDisposable
         Assert.Equal(15, engine.SettingsStore[(self, B)].Priority);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task When_nothing_goes_on_the_priority_goes_back_at_once(bool wornBefore)
+    {
+        if (wornBefore)
+        {
+            await Wear(Items[0]);
+            engine.SettingsStore[(self, B)] = Fixtures.On(40);
+        }
+
+        look.Refuses.UnionWith([GearSlot.Body, GearSlot.Legs]);
+        await library.RefreshAsync(Ct);
+        var (plan, _) = await priority.PlanAsync(C, ct: Ct);
+        var r = await wear.WearAsync(C, Items, Ct, (await priority.ActivateAsync(plan!, Ct)).Raise);
+        Assert.False(r.Ok);
+        Assert.Equal(!wornBefore, r.Text.Contains("The mod's priority is back to 3."));
+        Assert.Equal((true, wornBefore ? 41 : 3), Now); // still needed while the first item is on
+
+        look.Refuses.Clear();
+        await wear.RemoveAsync(C, Ct);
+        Assert.Equal((true, 3), Now);
+    }
+
     [Fact]
     public async Task Two_raises_go_back_to_the_first_priority()
     {

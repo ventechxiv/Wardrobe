@@ -49,6 +49,7 @@ public sealed partial class SaveOutfitWindow : Window
     private string modSearch = string.Empty;
     private string? state;
     private string? stateProblem;
+    private (CaptureMode Mode, LookParts Parts)? modeBefore; // while a changed capture mode is still being read
     private bool fromWorn;
     private bool capturing;
     private string? image;
@@ -59,7 +60,9 @@ public sealed partial class SaveOutfitWindow : Window
     private volatile LookChange? lookChanged; // set by the look check after a screenshot
 
     private sealed record LookChange(string File, LookCapture Current);
-    private Action? openEditor; // set by the import task, run on the next frame (windows are only touched while drawing)
+    private int session; // one per opened dialog: whatever an earlier one still had running is dropped, never mixed into this outfit
+    private int captureRun; // only the newest capture counts
+    private Action<long>? savedOnce;
     private readonly List<string> importedThisTime = [];
     private Wardrobe.Core.Imaging.NormalRect? capturedPlayer; // where the player was on screen in the last screenshot (background removal hint)
     private string? error;
@@ -94,11 +97,17 @@ public sealed partial class SaveOutfitWindow : Window
     }
 
     /// <summary>Opens the dialog for a new outfit from the current look, or to edit <paramref name="existing"/>.</summary>
-    public void Open(Outfit? existing)
+    /// <param name="saved">Called with the outfit's id if it is saved from this opening of the dialog.</param>
+    public void Open(Outfit? existing, Action<long>? saved = null)
     {
         if (editorOpen)
             editor.IsOpen = false;
+        session++;
+        RunPending(); // results for the earlier dialog only clean up after themselves
         DiscardImports();
+        savedOnce = saved;
+        capturing = readingBody = readingHeels = checkingExternal = readingLook = false;
+        capturedPlayer = null;
         error = null;
         saving = false;
         modSearch = string.Empty;
@@ -121,6 +130,7 @@ public sealed partial class SaveOutfitWindow : Window
             state = null;
             mods = [];
             ResetAppearance(null);
+            RecheckExternal(include: true); // before the capture looks for them, so it sees what was missing
             Capture(keepState: false);
             WindowName = "Save Outfit###WardrobeSaveOutfit";
         }
@@ -139,9 +149,10 @@ public sealed partial class SaveOutfitWindow : Window
             lookChanged = null;
             edit = originalEdit = existing.PictureEdit;
             state = existing.Snapshot?.GlamourerState;
-            stateProblem = state is null ? "This outfit has no saved Glamourer look yet. Use \"Capture my current look\" to add one." : null;
+            stateProblem = NoLookYet();
             mods = existing.Mods.Select(m => m.Mod).ToHashSet();
             ResetAppearance(existing);
+            RecheckExternal(include: false);
             WindowName = $"Edit Outfit: {existing.Name}###WardrobeSaveOutfit";
         }
 
@@ -153,45 +164,113 @@ public sealed partial class SaveOutfitWindow : Window
     {
         if (editorOpen)
             editor.IsOpen = false; // its pictures belong to this dialog
-        if (!saving)
-            DiscardImports();
+        session++;
+        RunPending();
+        DiscardImports(); // a save that is still running has taken its own pictures along
     }
+
+    /// <summary>
+    /// Hands the result of background work to the next frame, if the dialog is still the one that asked for it; otherwise only
+    /// <paramref name="dropped"/> runs (to remove files nothing will use).
+    /// </summary>
+    private void Post(int from, Action apply, Action? dropped = null)
+    {
+        if (from != session)
+            dropped?.Invoke();
+        else
+            pending.Enqueue(() => (from == session ? apply : dropped)?.Invoke());
+    }
+
+    private bool readingLook; // the running capture also replaces the look
 
     /// <summary>Reads the whole look again (a legacy outfit becomes a complete appearance one: the user asked for the current look).</summary>
     private void Capture(bool keepState)
     {
         capturing = true;
-        modsRecaptured = true;
-        legacy = false;
+        readingLook = !keepState;
+        var kept = keepState ? null : state;
+        var (s, run) = (session, ++captureRun);
         var m = mode;
         var cats = capture;
-        outfits.CaptureLookAsync(m, cats, false, false).ContinueWith(t => pending.Enqueue(() =>
+        outfits.CaptureLookAsync(m, cats, false, false).ContinueWith(t => Post(s, () =>
         {
-            capturing = false;
+            if (run != captureRun)
+                return; // a newer capture is running (the mode changed meanwhile)
+            capturing = readingLook = false;
             if (!t.IsCompletedSuccessfully)
             {
-                stateProblem = t.Exception?.GetBaseException().Message ?? "Reading your current look failed.";
+                KeepOld(t.Exception?.GetBaseException().Message ?? "Reading your current look failed.");
                 return;
             }
 
-            if (m != mode)
-                return; // the mode changed again meanwhile
             var c = t.Result;
+            if (!c.CanReplace(kept))
+            {
+                KeepOld(c.GlamourerProblem);
+                return;
+            }
+
+            if (c.ModsProblem is { } unread && mods.Count > 0)
+            {
+                KeepOld($"your mods could not be read: {unread}");
+                return;
+            }
+
+            modsRecaptured = true;
+            legacy = false;
             if (!keepState)
             {
                 state = c.GlamourerState;
                 stateProblem = c.GlamourerProblem;
+                if (id != 0 && kept is null && state is not null)
+                {
+                    parts |= LookParts.Glamourer; // the outfit had no look, so these boxes could not be ticked before
+                    if (UsesAppearance && (capture & AppearanceCategory.AdvancedDyes) == 0)
+                        parts &= ~LookParts.AdvancedDyes; // the mod settings stay as the user ticked them
+                }
+            }
+            else
+            {
+                stateProblem = NoLookYet(); // an earlier failure is over
             }
 
+            modeBefore = null;
             ApplyCapture(c);
+            if (c.ModsProblem is { } noMods)
+                stateProblem = $"Your mods could not be read: {noMods}";
+            if (kept is not null)
+                CaptureExternal();
         }), TaskScheduler.Default);
-        CaptureExternal();
+        if (keepState && id != 0)
+        {
+            // Another capture mode for a saved outfit: its saved body scaling and heels stay, like its look.
+            if (includeBody && bodyScale is null)
+                CaptureBody();
+            if (includeHeels && heels is null)
+                CaptureHeels();
+        }
+        else if (kept is null)
+            CaptureExternal(); // otherwise only once the new look is there, so old and new never mix
+
+        void KeepOld(string? why)
+        {
+            stateProblem = kept is null ? why : $"Your current look could not be read, so nothing in this outfit changed: {why}";
+            if (modeBefore is not { } before)
+                return;
+            (mode, parts) = before; // the mods are still those of the earlier mode
+            modeBefore = null;
+            if (id == 0)
+                DefaultExternal();
+        }
     }
+
+    private string? NoLookYet()
+        => state is null ? "This outfit has no saved Glamourer look yet. Use \"Capture my current look\" to add one." : null;
 
     public override void Draw()
     {
-        Interlocked.Exchange(ref openEditor, null)?.Invoke();
         RunPending();
+        _ = screenshots.Options; // read before the first screenshot needs them
         var scale = ImGuiHelpers.GlobalScale;
         var footer = ImGui.GetFrameHeightWithSpacing() * 2 + ImGui.GetStyle().ItemSpacing.Y * 2;
         var bodyHeight = Math.Max(200 * scale, ImGui.GetContentRegionAvail().Y - footer);
@@ -291,19 +370,14 @@ public sealed partial class SaveOutfitWindow : Window
     private void TakeScreenshot()
     {
         error = null;
-        if (!screenshots.Take(OnCaptured, e => error = e))
+        var s = session;
+        if (!screenshots.Take((file, player) => Post(s, () => OnCaptured(file, player), () => TryDelete(file)), e => Post(s, () => error = e)))
             error = "A screenshot is already being taken.";
     }
 
     private void OnCaptured(string file, Wardrobe.Core.Imaging.NormalRect? player)
     {
         capturedPlayer = player;
-        if (!IsOpen)
-        {
-            TryDelete(file); // the dialog was closed meanwhile
-            return;
-        }
-
         importedThisTime.Add(file);
         var saved = state;
         var compared = parts & (LookParts.Equipment | LookParts.Dyes | LookParts.Customization);
@@ -313,12 +387,18 @@ public sealed partial class SaveOutfitWindow : Window
             return;
         }
 
+        var s = session;
         outfits.CaptureLookAsync(mode, capture, false, false).ContinueWith(t =>
         {
-            if (t.IsCompletedSuccessfully && t.Result.GlamourerState is { } now && !OutfitGallery.SameLook(saved, now, compared))
-                lookChanged = new LookChange(file, t.Result);
-            else
-                Interlocked.Exchange(ref openEditor, () => AfterCapture(file));
+            var changed = t.IsCompletedSuccessfully && t.Result.GlamourerState is { } now && !OutfitGallery.SameLook(saved, now, compared)
+                          && !OutfitGallery.SameLook(outfits.AlwaysWorn?.Into(saved, compared) ?? saved, now, compared);
+            Post(s, () =>
+            {
+                if (changed)
+                    lookChanged = new LookChange(file, t.Result);
+                else
+                    AfterCapture(file);
+            });
         }, TaskScheduler.Default);
     }
 
@@ -359,12 +439,18 @@ public sealed partial class SaveOutfitWindow : Window
         {
             lookChanged = null;
             ImGui.CloseCurrentPopup();
-            state = current.GlamourerState;
-            stateProblem = current.GlamourerProblem;
-            ApplyCapture(current);
-            CaptureExternal();
-            modsRecaptured = true;
-            legacy = false;
+            if (current.ModsProblem is { } unread && mods.Count > 0)
+                error = $"Your mods could not be read, so the outfit keeps the look captured before: {unread}";
+            else
+            {
+                state = current.GlamourerState;
+                stateProblem = current.GlamourerProblem;
+                ApplyCapture(current);
+                CaptureExternal();
+                modsRecaptured = true;
+                legacy = false;
+            }
+
             AfterCapture(file);
         }
 
@@ -384,18 +470,25 @@ public sealed partial class SaveOutfitWindow : Window
 
     /// <summary>Copies the screenshot in, then opens the crop editor; the dialog's picture only changes when the editor applies.</summary>
     private void Import(string path)
-        => images.ImportAsync(path).ContinueWith(t =>
+    {
+        var s = session;
+        images.ImportAsync(path).ContinueWith(t =>
         {
-            if (t.IsCompletedSuccessfully)
+            if (!t.IsCompletedSuccessfully)
             {
-                importedThisTime.Add(t.Result);
-                error = null;
-                var imported = t.Result;
-                Interlocked.Exchange(ref openEditor, () => OpenEditor(imported, null));
+                Post(s, () => error = t.Exception?.GetBaseException().Message ?? "The picture could not be imported.");
+                return;
             }
-            else
-                error = t.Exception?.GetBaseException().Message ?? "The picture could not be imported.";
+
+            var imported = t.Result;
+            Post(s, () =>
+            {
+                importedThisTime.Add(imported);
+                error = null;
+                OpenEditor(imported, null);
+            }, () => TryDelete(imported));
         }, TaskScheduler.Default);
+    }
 
     /// <summary>Re-crops the current picture from its original.</summary>
     private void EditPicture()
@@ -406,15 +499,17 @@ public sealed partial class SaveOutfitWindow : Window
 
     private void OpenEditor(string source, PictureEdit? current, BackgroundRequest? background = null)
     {
-        editorOpen = true;
+        var s = session;
         editor.Open(source, current, name.Trim().Length > 0 ? name.Trim() : "New outfit", r =>
         {
             editorOpen = false;
-            if (!IsOpen)
+            if (!IsOpen || s != session)
             {
                 // The dialog was closed meanwhile: nothing will use the new picture.
                 if (r.ImageFile != source)
                     TryDelete(r.ImageFile);
+                if (r.Edit?.Mask?.MaskFile is { } unused && unused != current?.Mask?.MaskFile)
+                    TryDelete(unused);
                 return;
             }
 
@@ -425,6 +520,7 @@ public sealed partial class SaveOutfitWindow : Window
             image = r.ImageFile;
             edit = r.Edit;
         }, () => editorOpen = false, TakeScreenshot, background);
+        editorOpen = true; // after Open: that first cancels an edit which was still open
     }
 
     /// <summary>The game's screenshot folder (Documents\My Games\FINAL FANTASY XIV - A Realm Reborn\screenshots) when it exists.</summary>
@@ -488,11 +584,14 @@ public sealed partial class SaveOutfitWindow : Window
             {
                 if (ImGui.Selectable(ModeName(m), m == mode) && m != mode)
                 {
+                    modeBefore ??= (mode, parts);
                     mode = m;
                     parts = m == CaptureMode.AppearanceOnly ? LookParts.Glamourer : LookParts.All;
+                    if (UsesAppearance)
+                        PartsFollowCapture(AppearanceCategory.AdvancedDyes | AppearanceCategory.ModSettings);
                     if (id == 0)
                         DefaultExternal();
-                    Capture(keepState: id != 0 || state is not null);
+                    Capture(keepState: (id != 0 || state is not null) && !readingLook); // a look being read now is still wanted
                 }
 
                 if (ImGui.IsItemHovered())
@@ -705,7 +804,8 @@ public sealed partial class SaveOutfitWindow : Window
         else
             ImGui.TextColored(Dim, "Saving changes nothing in game. Wearing the outfit later shows every change first.");
 
-        var canSave = !saving && !capturing && name.Trim().Length > 0 && (state is not null || mods.Count > 0);
+        var reading = capturing || recapturing is not null || readingBody || readingHeels || checkingExternal;
+        var canSave = !saving && !reading && name.Trim().Length > 0 && (state is not null || mods.Count > 0);
         var buttonWidth = 120 * scale;
         ImGui.SetCursorPosX(Math.Max(ImGui.GetCursorPosX(), ImGui.GetWindowContentRegionMax().X - buttonWidth * 2 - ImGui.GetStyle().ItemSpacing.X));
         if (ImGui.Button("Cancel", new Vector2(buttonWidth, 0)))
@@ -718,13 +818,17 @@ public sealed partial class SaveOutfitWindow : Window
         if (!canSave)
             ImGui.EndDisabled();
         if (!canSave && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip(name.Trim().Length == 0 ? "Give the outfit a name." : "There is nothing to save yet: no Glamourer look and no mods.");
+            ImGui.SetTooltip(reading ? "Your appearance is still being read." : name.Trim().Length == 0 ? "Give the outfit a name." : "There is nothing to save yet: no Glamourer look and no mods.");
     }
 
     private void Save()
     {
         saving = true;
         error = null;
+        // A picture not touched here stays what the outfit has now (the gallery can change it while this dialog is open).
+        if (id != 0 && image == originalImage && outfits.Outfits.FirstOrDefault(o => o.Id == id) is { } current
+            && (edit == originalEdit || current.ImageFile != originalImage))
+            (image, edit, originalImage, originalEdit) = (current.ImageFile, current.PictureEdit, current.ImageFile, current.PictureEdit);
         var appearanceOnly = mode == CaptureMode.AppearanceOnly;
         var saveParts = (appearanceOnly ? parts & LookParts.Glamourer : parts & ~LookParts.External)
                         | (includeBody && bodyScale is not null ? LookParts.BodyScale : LookParts.None)
@@ -739,31 +843,43 @@ public sealed partial class SaveOutfitWindow : Window
             Heels: includeHeels ? heels : null,
             Gaps: gaps.Where(g => (includeBody && !g.Contains("Heels", StringComparison.Ordinal)) || (includeHeels && g.Contains("Heels", StringComparison.Ordinal))).ToList(),
             Refresh: refresh);
-        var keep = new HashSet<string>(new[] { image, image is null ? null : edit?.OriginalFile }.OfType<string>());
-        var replaced = new[] { originalImage, originalEdit?.OriginalFile }.OfType<string>().Where(f => !keep.Contains(f)).ToList();
-        var keptEdit = image is null ? null : edit;
+        var keep = new HashSet<string>(new[] { image, image is null ? null : edit?.OriginalFile,
+            image is null ? null : edit?.Mask?.MaskFile }.OfType<string>());
+        var replaced = new[] { originalImage, originalEdit?.OriginalFile, originalEdit?.Mask?.MaskFile }.OfType<string>().Where(f => !keep.Contains(f)).ToList();
+        var made = importedThisTime.ToList(); // these belong to this save from here on, also when the dialog is closed meanwhile
+        importedThisTime.Clear();
+        var (s, once) = (session, savedOnce);
         outfits.SaveLookAsync(request).ContinueWith(t =>
         {
-            saving = false;
             if (!t.IsCompletedSuccessfully)
             {
-                error = t.Exception?.GetBaseException().Message ?? "Saving failed.";
+                Post(s, () =>
+                {
+                    saving = false;
+                    importedThisTime.AddRange(made);
+                    error = t.Exception?.GetBaseException().Message ?? "Saving failed.";
+                }, () => DeleteUnused(made));
                 return;
             }
 
             // Pictures imported but not kept, and the outfit's old picture if it was replaced, are no longer used.
             // (A re-cropped picture's original stays while it is in use.)
-            foreach (var f in importedThisTime.Where(f => !keep.Contains(f)).ToList())
-                TryDelete(f);
-            importedThisTime.Clear();
-            foreach (var f in replaced.Where(f => !outfits.PictureInUse(f)))
-                TryDelete(f);
-            originalImage = image;
-            originalEdit = keptEdit;
-            // Report the save before closing: the Outfits tab drops a pending "add as variant" once this window is closed.
+            DeleteUnused(made.Where(f => !keep.Contains(f)));
+            DeleteUnused(replaced);
             Saved?.Invoke(t.Result);
-            IsOpen = false;
+            once?.Invoke(t.Result);
+            Post(s, () =>
+            {
+                saving = false;
+                IsOpen = false;
+            });
         }, TaskScheduler.Default);
+    }
+
+    private void DeleteUnused(IEnumerable<string> pictures)
+    {
+        foreach (var f in pictures.Where(f => !outfits.PictureInUse(f)))
+            TryDelete(f);
     }
 
     private void DiscardImports()
