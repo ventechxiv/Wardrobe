@@ -577,9 +577,12 @@ public sealed class OutfitService(IModEngine engine, ModLibraryService library, 
             .Concat(outfits.Select(o => o.Category).OfType<string>())
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
 
-    /// <summary>Stars or un-stars an outfit. Nothing else about it changes.</summary>
-    public Task SetFavouriteAsync(long id, bool favourite, CancellationToken ct = default)
-        => outfits.FirstOrDefault(o => o.Id == id) is { } o ? SaveOutfitAsync(o with { Favourite = favourite }, ct) : Task.CompletedTask;
+    /// <summary>Stars or un-stars an outfit. Nothing else about it changes, its "last changed" date included.</summary>
+    public async Task SetFavouriteAsync(long id, bool favourite, CancellationToken ct = default)
+    {
+        await store.SetFavouriteAsync(id, favourite, ct).ConfigureAwait(false);
+        await ReloadAsync(ct).ConfigureAwait(false);
+    }
 
     /// <summary>Whether any saved outfit still uses the picture file (as its shown picture or as the original it was cropped from).</summary>
     public bool PictureInUse(string file) => outfits.Any(o => o.PictureFiles.Contains(file));

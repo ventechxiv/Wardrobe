@@ -201,6 +201,32 @@ public sealed class OutfitStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task A_star_changes_nothing_else_about_an_outfit()
+    {
+        using var db = new WardrobeDatabase(Path.Combine(dir.FullName, "f.db"));
+        db.Initialize();
+        var store = new SqliteOutfitStore(db);
+        var id = await store.SaveAsync(new Wardrobe.Contracts.Outfits.Outfit(0, "Gown",
+            [new Wardrobe.Contracts.Outfits.OutfitMod(new ModId("Gown"), "Gown", new Dictionary<string, IReadOnlyList<string>>(), 3)],
+            ["clothing"], null, null, "note", DateTimeOffset.Now, DateTimeOffset.Now), Ct);
+        var before = Assert.Single(await store.GetAllAsync(Ct));
+
+        await Task.Delay(20, Ct); // a rewritten date would differ
+        await store.SetFavouriteAsync(id, true, Ct);
+        var starred = Assert.Single(await store.GetAllAsync(Ct));
+        Assert.True(starred.Favourite);
+        Assert.Equal((before.UpdatedAt, "Gown", "note", 3), (starred.UpdatedAt, starred.Name, starred.Note, Assert.Single(starred.Mods).Priority));
+
+        await store.SaveAsync(before with { Name = "Ball gown" }, Ct); // a save that read the outfit before the star click
+        var renamed = Assert.Single(await store.GetAllAsync(Ct));
+        Assert.Equal(("Ball gown", true), (renamed.Name, renamed.Favourite));
+
+        await store.SetFavouriteAsync(id, false, Ct);
+        var after = Assert.Single(await store.GetAllAsync(Ct));
+        Assert.Equal((renamed.UpdatedAt, false), (after.UpdatedAt, after.Favourite));
+    }
+
+    [Fact]
     public async Task Snapshot_category_tags_picture_and_priorities_round_trip()
     {
         using var db = new WardrobeDatabase(Path.Combine(dir.FullName, "s.db"));

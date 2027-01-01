@@ -1,5 +1,18 @@
 # Progress
 
+## 2027-01-01 — Starred outfits and mods come first (1.3.3.0)
+
+### Done
+- Asked for by the user. Outfit cards (also families with a starred variant) and mods with a star come first, whatever the sorting; the rest
+  keeps its order. Recently Added stays newest first. Audited: findings 150 to 162 in AUDIT.md.
+
+### Not verified yet (needs the game)
+- [ ] Click the star on an outfit and on a mod: each moves to the front of its list; click again: it goes back (also sorted by "Recently edited").
+- [ ] Double-click a star: only that one card changes. The mods' table view shows the star before the name.
+- [ ] A starred family: "Favourite family" is ticked; un-ticking clears the card's star; ungrouping a starred family keeps the stars.
+
+- Release build 0 warnings; tests 686 → 698: 693 passed, 5 skipped, 0 failed.
+
 ## 2027-01-01 — "Always wear this item" (1.3.2.0)
 
 ### Done

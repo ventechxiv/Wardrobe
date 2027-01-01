@@ -12,17 +12,23 @@ public sealed class OutfitTests
 
     private sealed class MemoryOutfits : IOutfitStore
     {
-        private readonly List<Outfit> all = [];
+        private List<Outfit> all = [];
         private long next = 1;
 
         public Task<IReadOnlyList<Outfit>> GetAllAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<Outfit>>(all.ToList());
 
         public Task<long> SaveAsync(Outfit outfit, CancellationToken ct = default)
         {
-            var o = outfit.Id == 0 ? outfit with { Id = next++ } : outfit;
+            var o = outfit.Id == 0 ? outfit with { Id = next++ } : outfit with { Favourite = all.Any(x => x.Id == outfit.Id && x.Favourite) };
             all.RemoveAll(x => x.Id == o.Id);
             all.Add(o);
             return Task.FromResult(o.Id);
+        }
+
+        public Task SetFavouriteAsync(long id, bool favourite, CancellationToken ct = default)
+        {
+            all = all.Select(o => o.Id == id ? o with { Favourite = favourite } : o).ToList();
+            return Task.CompletedTask;
         }
 
         public Task DeleteAsync(long id, CancellationToken ct = default)
@@ -453,6 +459,49 @@ public sealed class OutfitTests
         var none = Assert.Single(rig.Service.Outfits);
         Assert.Equal((null, null), (none.ImageFile, none.PictureEdit));
         Assert.False(rig.Service.PictureInUse("shot.png"));
+    }
+
+    [Fact]
+    public async Task A_family_star_goes_off_with_its_variants_stars_and_survives_ungrouping()
+    {
+        using var rig = await Create();
+        var ids = new List<long>();
+        foreach (var name in new[] { "Day", "Night" })
+            ids.Add(await rig.Service.SaveOutfitAsync(new Outfit(0, name, [], OutfitPlanner.DefaultScope, null, null, null, DateTimeOffset.Now, DateTimeOffset.Now), Ct));
+        List<string> Starred() => rig.Service.Outfits.Where(o => o.Favourite).Select(o => o.Name).Order().ToList();
+        var families = new OutfitFamilies(new OutfitFamilyTests.MemorySettings());
+
+        // Starred before it joined: off clears both stars, so the card is not starred any more.
+        await rig.Service.SetFavouriteAsync(ids[0], true, Ct);
+        await families.AddAsync(rig.Service.Outfits.Single(o => o.Id == ids[0]), [ids[1]]);
+        await FamilyStars.SetAsync(families, rig.Service, families.All[0], rig.Service.Outfits, on: false);
+        Assert.False(Assert.Single(OutfitFamilies.Group(rig.Service.Outfits, families.All, new GalleryQuery(), grouped: true)).Favourite);
+
+        // Only the family is starred: ungrouping hands the star to its variants.
+        await FamilyStars.SetAsync(families, rig.Service, families.All[0], rig.Service.Outfits, on: true);
+        Assert.Empty(Starred());
+        await FamilyStars.UngroupAsync(families, rig.Service, families.All[0]);
+        Assert.Empty(families.All);
+        Assert.Equal(["Day", "Night"], Starred());
+
+        // A variant's own star says which one is the favourite.
+        await rig.Service.SetFavouriteAsync(ids[1], false, Ct);
+        await families.AddAsync(rig.Service.Outfits.Single(o => o.Id == ids[0]), [ids[1]]);
+        await FamilyStars.UngroupAsync(families, rig.Service, families.All[0]);
+        Assert.Equal(["Day"], Starred());
+
+        // Grouped around a starred outfit, which is then un-starred on its own card (not grouped): nothing brings the star back.
+        await families.AddAsync(rig.Service.Outfits.Single(o => o.Id == ids[0]), [ids[1]]);
+        await rig.Service.SetFavouriteAsync(ids[0], false, Ct);
+        Assert.False(Assert.Single(OutfitFamilies.Group(rig.Service.Outfits, families.All, new GalleryQuery(), grouped: true)).Favourite);
+
+        // Taken out one by one, the last one keeps the star only the family had.
+        await FamilyStars.SetAsync(families, rig.Service, families.All[0], rig.Service.Outfits, on: true);
+        await FamilyStars.MakeStandaloneAsync(families, rig.Service, ids[1]);
+        Assert.Empty(Starred());
+        await FamilyStars.MakeStandaloneAsync(families, rig.Service, ids[0]);
+        Assert.Empty(families.All);
+        Assert.Equal(["Day"], Starred());
     }
 
     [Fact]

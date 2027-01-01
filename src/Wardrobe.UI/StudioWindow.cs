@@ -29,6 +29,7 @@ public sealed class StudioWindow : Window
 
     private readonly StudioService studio;
     private readonly OutfitService outfits;
+    private readonly OutfitFamilies families;
     private readonly ProfileService profiles;
     private readonly OutfitImages images;
     private readonly ITextureProvider textures;
@@ -63,12 +64,13 @@ public sealed class StudioWindow : Window
     private long? scopeProfile;
     private HashSet<long> unticked = [];
 
-    public StudioWindow(StudioService studio, OutfitService outfits, ProfileService profiles, OutfitImages images, ITextureProvider textures,
+    public StudioWindow(StudioService studio, OutfitService outfits, OutfitFamilies families, ProfileService profiles, OutfitImages images, ITextureProvider textures,
         BackgroundRemover remover, PortraitBatch batch)
         : base("Wardrobe Studio###WardrobeStudio")
     {
         this.studio = studio;
         this.outfits = outfits;
+        this.families = families;
         this.profiles = profiles;
         this.images = images;
         this.textures = textures;
@@ -809,7 +811,8 @@ public sealed class StudioWindow : Window
         IEnumerable<Outfit> all = scopeKind == 3 ? outfits.Outfits : outfits.VisibleOutfits();
         all = scopeKind switch
         {
-            1 => all.Where(o => o.Favourite),
+            // What "favourites only" shows on the Outfits tab: a starred card with all its variants.
+            1 => OutfitFamilies.Group(all.ToList(), families.All, new GalleryQuery(FavouritesOnly: true), grouped: true).SelectMany(e => e.Variants),
             2 => scopeCategory is null ? [] : all.Where(o => string.Equals(o.Category, scopeCategory, StringComparison.OrdinalIgnoreCase)),
             3 => scopeProfile is null ? [] : all.Where(o => o.ProfileId == scopeProfile),
             _ => all,

@@ -1,6 +1,6 @@
 # Status
 
-Current version: **1.3.2.0** (2027-01-01; `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and `repo.json`).
+Current version: **1.3.3.0** (2027-01-01; `src/Wardrobe.Plugin/Wardrobe.Plugin.csproj` and `repo.json`).
 1.1.0.0 added startup isolation, backup pruning, split service registrations, doc fixes,
 CI and release workflows (monorepo root `.github/workflows/wardrobe-*.yml`), "Experimental" marks in the UI and a simpler main window
 (four tabs, View/More menus, one menu per card).
@@ -14,11 +14,16 @@ recommended (`COMPANION_RESEARCH.md`).
 
 1.3.2.0 added "Always wear this item" and the fixes for audit findings 21 to 25 and 34 to 149. It was released before the in-game checks still open below.
 
+1.3.3.0 puts starred outfits and mods first in their lists and fixes how stars are kept (audit findings 150 to 162). It was released before its in-game checks below.
+
 This page lists only what is still open. History: `PROGRESS.md` (from 2026-12-05) and `PROGRESS_ARCHIVE.md` (older). Tick an item in
 the PROGRESS entry it came from once it is confirmed in game, then remove it here. Features marked "Experimental" in the UI
 are listed in `src/Wardrobe.UI/ExperimentalFeatures.cs`: remove a feature there once its checks below pass.
 
 ## Not verified yet in game
+
+### Starred outfits and mods first (1.3.3.0)
+- [ ] Starring an outfit or a mod moves it to the front of its list, un-starring moves it back.
 
 ### Hide my weapon when it's put away (rebuilt after 1.3.1.0, audit #22)
 Hiding when put away, showing when drawn and the tick box both ways: confirmed by the user 2027-01-01. Still open:

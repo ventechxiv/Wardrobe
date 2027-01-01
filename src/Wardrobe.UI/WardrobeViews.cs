@@ -14,6 +14,7 @@ namespace Wardrobe.UI;
 public static class Favourites
 {
     public const string Tag = "favourite";
+    public static readonly Vector4 Gold = new(1f, 0.82f, 0.25f, 1f);
 
     public static bool Is(CategoryIndex index, ModId mod) => index.TagsFor(mod).Any(t => t.Tag == Tag);
 
@@ -21,17 +22,22 @@ public static class Favourites
     {
         var fav = Is(index, mod);
         ImGui.PushID($"fav_{mod.Directory}");
-        var gold = new Vector4(1f, 0.82f, 0.25f, 1f);
         var grey = new Vector4(0.45f, 0.45f, 0.45f, 1f);
-        ImGui.PushStyleColor(ImGuiCol.Text, fav ? gold : grey);
+        ImGui.PushStyleColor(ImGuiCol.Text, fav ? Gold : grey);
         var clicked = ImGuiComponents.IconButton(0, FontAwesomeIcon.Star, new Vector4(0, 0, 0, 0), null, null, null);
         ImGui.PopStyleColor();
         ImGui.PopID();
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(fav ? "Remove from favourites" : "Add to favourites");
-        if (clicked)
+        if (clicked && !IsRepeatClick())
             _ = corrections.SetTagAsync(mod, Tag, !fav);
     }
+
+    /// <summary>
+    /// The second press of a double-click. The first one moves the card, so the second would hit the star of the card now in its place.
+    /// </summary>
+    public static bool IsRepeatClick()
+        => (ImGui.IsMouseClicked(ImGuiMouseButton.Left) || ImGui.IsMouseReleased(ImGuiMouseButton.Left)) && ImGui.GetIO().MouseClickedLastCount[0] > 1;
 }
 
 /// <summary>

@@ -97,6 +97,13 @@ public sealed class LibraryNavigationTests
     }
 
     [Fact]
+    public void Favourites_first_keeps_the_order_otherwise()
+    {
+        var counts = new NavigationCounts(Nav, [Mod("a"), Mod("b") with { Favourite = true }, Mod("c"), Mod("d") with { Favourite = true }], DateTimeOffset.MinValue);
+        Assert.Equal(["b", "d", "a", "c"], counts.FavouritesFirst(["a", "b", "c", "d"], id => new ModId(id)));
+    }
+
+    [Fact]
     public void Preferences_round_trip_and_survive_bad_text()
     {
         var p = new NavigationPreferences { Layout = NavLayout.Tree, Accordion = true, Pinned = ["clothing/shoes"], Expanded = ["nav:clothing"], SidebarWidth = 260, Selected = "clothing/tops" };

@@ -547,8 +547,8 @@ public sealed partial class OutfitsTab(OutfitService outfits, IGlamourerBridge g
         ImGui.PopFont();
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(entry.Favourite ? "Favourite (click to remove)" : "Add to favourites");
-        if (ImGui.IsItemClicked())
-            Run(() => entry.Family is { } fam ? ToggleFamilyFavouriteAsync(entry, fam) : outfits.SetFavouriteAsync(o.Id, !o.Favourite));
+        if (ImGui.IsItemClicked() && !Favourites.IsRepeatClick())
+            Run(() => entry.Family is { } fam ? FamilyStars.SetAsync(families, outfits, fam, entry.Variants, !entry.Favourite) : outfits.SetFavouriteAsync(o.Id, !o.Favourite));
         pillHovered = false;
         var badgeTop = pad;
         if (automation.RulesFor(o.Id) is { Count: > 0 } rules)

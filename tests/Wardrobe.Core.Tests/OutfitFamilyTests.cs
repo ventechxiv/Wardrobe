@@ -12,7 +12,7 @@ public sealed class OutfitFamilyTests
     private static Outfit O(long id, string name, string? category = null, bool favourite = false, int created = 0, long? profile = null)
         => new(id, name, [], OutfitPlanner.DefaultScope, null, null, null, T0.AddDays(created), T0.AddDays(created), profile, category, Favourite: favourite);
 
-    private sealed class MemorySettings : ISettingsStore
+    internal sealed class MemorySettings : ISettingsStore
     {
         public Dictionary<string, string> Values { get; } = [];
         public Task<string?> GetAsync(string key, CancellationToken ct = default) => Task.FromResult(Values.GetValueOrDefault(key));
@@ -230,8 +230,7 @@ public sealed class OutfitFamilyTests
     public async Task A_family_made_from_a_favourite_outfit_stays_a_favourite()
     {
         var families = new OutfitFamilies(new MemorySettings());
-        var f = await families.AddAsync(Wardrobe[2], [4]); // Ball Gown is a favourite
-        Assert.True(f.Favourite);
+        await families.AddAsync(Wardrobe[2], [4]); // Ball Gown is a favourite
         Assert.Single(OutfitFamilies.Group(Wardrobe, families.All, new GalleryQuery(FavouritesOnly: true), grouped: true));
     }
 
@@ -277,5 +276,22 @@ public sealed class OutfitFamilyTests
         var cards = OutfitFamilies.Group(outfits, families.All, new GalleryQuery(), grouped: true);
         Assert.True(Assert.Single(cards, c => c.HasVariants).Favourite);
         Assert.Contains(OutfitFamilies.Group(outfits, families.All, new GalleryQuery(FavouritesOnly: true), grouped: true), c => c.HasVariants);
+    }
+
+    [Theory]
+    [InlineData(OutfitSort.Name)]
+    [InlineData(OutfitSort.Newest)]
+    [InlineData(OutfitSort.RecentlyChanged)]
+    [InlineData(OutfitSort.Category)]
+    public async Task Starred_cards_come_first_in_every_sort(OutfitSort sort)
+    {
+        var families = new OutfitFamilies(new MemorySettings());
+        await families.AddAsync(Wardrobe[0], [2]);
+        foreach (var star in Wardrobe)
+        {
+            var outfits = Wardrobe.Select(o => o with { Favourite = o.Id == star.Id }).ToList();
+            var cards = OutfitFamilies.Group(outfits, families.All, new GalleryQuery(Sort: sort), grouped: true);
+            Assert.Contains(cards[0].Variants, v => v.Id == star.Id);
+        }
     }
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.3.0 — 2027-01-01
+- Outfits and mods with a star now come first in their lists. The rest keeps the order you chose. Recently Added still shows the newest first.
+- Clicking an outfit's star no longer counts as editing the outfit, and no longer gets lost while the outfit is being saved.
+- "Favourite family" in Manage Variants always matches the star on the card, and "Ungroup Family" keeps the star.
+- "Favourites" in the Studio's batch includes starred cards with variants.
+
 ## 1.3.2.0 — 2027-01-01
 - New "Always wear this item" in a mod's Wear tab: the item, for example your wedding ring, goes on with every outfit that puts gear on, also ones you save later. Your saved outfits stay as they are. Stop it there, or under Outfits > More > Always worn.
 - Mods with very plain textures are no longer refused as "suspicious". Files refused before are checked again and wait in Imports for you.

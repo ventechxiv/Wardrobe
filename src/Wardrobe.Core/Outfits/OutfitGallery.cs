@@ -12,10 +12,14 @@ public enum OutfitSort
     Category = 3,
 }
 
-/// <summary>What the gallery toolbar asks for. <see cref="Category"/> null = every category, "" = outfits without one.</summary>
-public sealed record GalleryQuery(string Search = "", string? Category = null, bool FavouritesOnly = false, OutfitSort Sort = OutfitSort.Name);
+/// <summary>
+/// What the gallery toolbar asks for. <see cref="Category"/> null = every category, "" = outfits without one. <see cref="FavouritesFirst"/>
+/// off: for plain pick lists that show no star.
+/// </summary>
+public sealed record GalleryQuery(string Search = "", string? Category = null, bool FavouritesOnly = false, OutfitSort Sort = OutfitSort.Name,
+    bool FavouritesFirst = true);
 
-/// <summary>Search, filter and sort for the outfit gallery, and the check behind its "Applied" badge.</summary>
+/// <summary>Search, filter and sort (favourites first) for the outfit gallery, and the check behind its "Applied" badge.</summary>
 public static class OutfitGallery
 {
     public static IReadOnlyList<Outfit> Apply(IEnumerable<Outfit> outfits, GalleryQuery q)
@@ -23,14 +27,15 @@ public static class OutfitGallery
         var words = q.Search.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var list = outfits.Where(o => (!q.FavouritesOnly || o.Favourite)
                                       && (q.Category is null || string.Equals(o.Category ?? string.Empty, q.Category, StringComparison.OrdinalIgnoreCase))
-                                      && words.All(w => Matches(o, w)));
+                                      && words.All(w => Matches(o, w)))
+            .OrderByDescending(o => q.FavouritesFirst && o.Favourite);
         return (q.Sort switch
         {
-            OutfitSort.Newest => list.OrderByDescending(o => o.CreatedAt),
-            OutfitSort.RecentlyChanged => list.OrderByDescending(o => o.UpdatedAt),
-            OutfitSort.Category => list.OrderBy(o => o.Category is null ? 1 : 0).ThenBy(o => o.Category, StringComparer.OrdinalIgnoreCase)
+            OutfitSort.Newest => list.ThenByDescending(o => o.CreatedAt),
+            OutfitSort.RecentlyChanged => list.ThenByDescending(o => o.UpdatedAt),
+            OutfitSort.Category => list.ThenBy(o => o.Category is null ? 1 : 0).ThenBy(o => o.Category, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(o => o.Name, StringComparer.OrdinalIgnoreCase),
-            _ => list.OrderBy(o => o.Name, StringComparer.OrdinalIgnoreCase),
+            _ => list.ThenBy(o => o.Name, StringComparer.OrdinalIgnoreCase),
         }).ThenBy(o => o.Id).ToList();
     }
 

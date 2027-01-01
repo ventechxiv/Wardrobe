@@ -101,11 +101,11 @@ public sealed class LibraryNavigator
     /// <summary>True when the mod is in the selected entry (the base filter is applied by the caller).</summary>
     public bool Includes(ModId mod) => counts?.Contains(mod, Selected.Id) ?? true;
 
-    /// <summary>Newest first for Recently Added; otherwise the list order is kept.</summary>
+    /// <summary>Newest first for Recently Added; otherwise favourites first, then the list order.</summary>
     public IReadOnlyList<ModRow> Order(List<ModRow> rows)
         => Selected.Id == LibraryNavigation.Recent
             ? rows.OrderByDescending(r => imported.TryGetValue(r.Id, out var d) ? d : DateTimeOffset.MinValue).ToList()
-            : rows;
+            : counts?.FavouritesFirst(rows, r => r.Id) ?? rows;
 
     private int Count(NavNode n) => counts?.Count(n.Id) ?? 0;
 

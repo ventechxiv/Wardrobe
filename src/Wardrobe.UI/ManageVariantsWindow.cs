@@ -134,9 +134,11 @@ public sealed class ManageVariantsWindow : Window
             ImGui.EndCombo();
         }
 
-        var fav = f.Favourite;
+        // The same star as on the card: the family's or any variant's own (of the current character).
+        var mineNow = outfits.VisibleOutfits().Where(o => f.Variants.Contains(o.Id)).ToList();
+        var fav = f.Favourite || mineNow.Any(v => v.Favourite);
         if (ImGui.Checkbox("Favourite family", ref fav))
-            Run(families.SetFavouriteAsync(f.Id, fav), null);
+            Run(FamilyStars.SetAsync(families, outfits, f, mineNow, fav), null);
 
         ImGui.Separator();
         ImGui.TextColored(Dim, "Drag a row (or use the arrows) to reorder. Choosing a variant here or on the card never puts it on.");
@@ -230,7 +232,7 @@ public sealed class ManageVariantsWindow : Window
                 Run(DuplicateAsVariantAsync(o), "Variant duplicated");
             ImGui.SameLine();
             if (ImGui.Button("Make Standalone"))
-                Run(families.MoveAsync(o.Id, null), $"\"{o.Name}\" is a standalone outfit again");
+                Run(FamilyStars.MakeStandaloneAsync(families, outfits, o.Id), $"\"{o.Name}\" is a standalone outfit again");
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip("Takes it out of the family. The outfit itself is kept as it is.");
             ImGui.SameLine();
@@ -247,7 +249,7 @@ public sealed class ManageVariantsWindow : Window
         ImGui.Spacing();
         if (ImGui.Button("Ungroup Family"))
         {
-            Run(families.UngroupAsync(f.Id), "Every variant is a standalone outfit again");
+            Run(FamilyStars.UngroupAsync(families, outfits, f), "Every variant is a standalone outfit again");
             familyId = null;
         }
 
@@ -275,7 +277,7 @@ public sealed class ManageVariantsWindow : Window
         ImGui.TextColored(Dim, "For outfits you saved before families existed. Outfits in another family move here.");
         ImGui.SetNextItemWidth(-1);
         ImGui.InputTextWithHint("##addsearch", "Search outfits", ref addSearch, 100);
-        var candidates = OutfitGallery.Apply(outfits.VisibleOutfits().Where(o => !f.Variants.Contains(o.Id)), new GalleryQuery(addSearch));
+        var candidates = OutfitGallery.Apply(outfits.VisibleOutfits().Where(o => !f.Variants.Contains(o.Id)), new GalleryQuery(addSearch, FavouritesFirst: false));
         if (ImGui.BeginChild("##addlist", new Vector2(0, 180 * ImGuiHelpers.GlobalScale), true))
             foreach (var o in candidates)
             {
@@ -332,7 +334,7 @@ public sealed class ManageVariantsWindow : Window
         {
             ImGui.PushID($"suggest{list[0].Id}"); // two suggestions can have the same name
             if (ImGui.Button("Make Family"))
-                Run(families.CreateAsync(name, list.Select(o => o.Id).ToList(), list[0].Category, list.Any(o => o.Favourite)), $"Made the family \"{name}\"");
+                Run(families.CreateAsync(name, list.Select(o => o.Id).ToList(), list[0].Category), $"Made the family \"{name}\"");
             ImGui.SameLine();
             ImGui.TextUnformatted($"{name}: {string.Join(", ", list.Select(o => o.Name))}");
             ImGui.PopID();

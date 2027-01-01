@@ -339,6 +339,14 @@ public sealed class MainWindow : Window
                 ImGui.EndDisabled();
 
             ImGui.TableNextColumn();
+            if (Favourites.Is(categories, row.Id)) // why it comes first
+            {
+                ImGui.PushFont(UiBuilder.IconFont);
+                ImGui.TextColored(Favourites.Gold, FontAwesomeIcon.Star.ToIconString());
+                ImGui.PopFont();
+                ImGui.SameLine();
+            }
+
             if (ImGui.Selectable($"{row.Name}##name_{row.Id.Directory}", selectedMod == row.Id))
                 selectedMod = row.Id;
             if (ImGui.IsItemHovered() && !ImGui.IsPopupOpen($"##ctx_{row.Id.Directory}"))

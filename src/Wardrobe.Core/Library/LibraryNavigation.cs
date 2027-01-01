@@ -303,6 +303,10 @@ public sealed class NavigationCounts
 
     public bool Contains(ModId mod, string id) => membership.TryGetValue(mod, out var s) && s.Contains(id);
 
+    /// <summary>Favourites first; otherwise the given order is kept.</summary>
+    public IReadOnlyList<T> FavouritesFirst<T>(IEnumerable<T> items, Func<T, ModId> mod)
+        => items.OrderByDescending(i => Contains(mod(i), LibraryNavigation.Favourites)).ToList();
+
     public int Total => membership.Count;
 }
 

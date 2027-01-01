@@ -41,17 +41,23 @@ internal sealed class FixedCharacter(CurrentCharacter? who) : ICurrentCharacterS
 
 internal sealed class MemoryOutfitStore : IOutfitStore
 {
-    private readonly List<Outfit> all = [];
+    private List<Outfit> all = [];
     private long next = 1;
 
     public Task<IReadOnlyList<Outfit>> GetAllAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<Outfit>>(all.ToList());
 
     public Task<long> SaveAsync(Outfit outfit, CancellationToken ct = default)
     {
-        var o = outfit.Id == 0 ? outfit with { Id = next++ } : outfit;
+        var o = outfit.Id == 0 ? outfit with { Id = next++ } : outfit with { Favourite = all.Any(x => x.Id == outfit.Id && x.Favourite) };
         all.RemoveAll(x => x.Id == o.Id);
         all.Add(o);
         return Task.FromResult(o.Id);
+    }
+
+    public Task SetFavouriteAsync(long id, bool favourite, CancellationToken ct = default)
+    {
+        all = all.Select(o => o.Id == id ? o with { Favourite = favourite } : o).ToList();
+        return Task.CompletedTask;
     }
 
     public Task DeleteAsync(long id, CancellationToken ct = default)
@@ -146,6 +152,35 @@ public sealed class ProfileTests
 
         await rig.Profiles.SaveAsync(rig.Profiles.Active! with { CollectionId = Guid.NewGuid(), CollectionName = "Gpose" }, Ct);
         Assert.Contains("Gpose", rig.Profiles.CollectionWarning());
+    }
+
+    [Fact]
+    public async Task Ungrouping_keeps_the_star_of_this_characters_card_when_another_characters_variant_is_starred()
+    {
+        using var rig = await Create();
+        await rig.Profiles.SaveAsync(await rig.Profiles.DraftFromCurrentAsync(Ct), Ct);
+        var other = await rig.Profiles.SaveAsync(new CharacterProfile(0, "Alt", 7, "Alt", null, null, null, null, null, DateTimeOffset.Now, DateTimeOffset.Now), Ct);
+        var service = new OutfitService(rig.Engine, rig.Library, rig.Index, new MemoryOutfitStore(), null, null, rig.Profiles);
+        await service.SaveAsync(0, "Shared", [new ModId("Plain")], null, null, Ct);
+        await service.SaveAsync(0, "Theirs", [new ModId("Plain")], null, null, Ct, other);
+        var shared = service.Outfits.Single(o => o.Name == "Shared");
+        var theirs = service.Outfits.Single(o => o.Name == "Theirs");
+        await service.SetFavouriteAsync(theirs.Id, true, Ct);
+
+        var families = new OutfitFamilies(new OutfitFamilyTests.MemorySettings());
+        var family = await families.AddAsync(shared, [theirs.Id]);
+        Assert.Equal(["Shared"], service.VisibleOutfits().Select(o => o.Name));
+        await FamilyStars.SetAsync(families, service, family, service.VisibleOutfits(), on: true);
+        await FamilyStars.UngroupAsync(families, service, families.All[0]);
+        Assert.Equal(["Shared", "Theirs"], service.Outfits.Where(o => o.Favourite).Select(o => o.Name).Order());
+
+        // The same when the card's only outfit is taken out of the family.
+        await service.SetFavouriteAsync(shared.Id, false, Ct);
+        family = await families.AddAsync(shared, [theirs.Id]);
+        await FamilyStars.SetAsync(families, service, family, service.VisibleOutfits(), on: true);
+        await FamilyStars.MakeStandaloneAsync(families, service, shared.Id);
+        Assert.Equal([theirs.Id], Assert.Single(families.All).Variants);
+        Assert.True(Assert.Single(service.VisibleOutfits()).Favourite);
     }
 
     [Fact]

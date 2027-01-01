@@ -34,6 +34,19 @@ public sealed class OutfitGalleryTests
         => Assert.Equal(["Ball Gown", "Beach Day", "Glamourer: Raid", "Lost Picture", "No Picture Yet", "Winter Sweater"],
             OutfitGallery.Apply(Six(), new GalleryQuery()).Select(o => o.Name));
 
+    [Theory]
+    [InlineData(OutfitSort.Name)]
+    [InlineData(OutfitSort.Newest)]
+    [InlineData(OutfitSort.RecentlyChanged)]
+    [InlineData(OutfitSort.Category)]
+    public void Favourites_come_first_in_every_sort(OutfitSort sort)
+    {
+        // The favourite is last by name, category and date, so only its star can put it first.
+        IReadOnlyList<Outfit> outfits = [O(1, "A", category: "A", created: 3), O(2, "B", category: "B", created: 2), O(3, "Z", category: "Z", favourite: true)];
+        Assert.Equal([3L, 1L, 2L], OutfitGallery.Apply(outfits, new GalleryQuery(Sort: sort)).Select(o => o.Id));
+        Assert.Equal([1L, 2L, 3L], OutfitGallery.Apply(outfits, new GalleryQuery(Sort: sort, FavouritesFirst: false)).Select(o => o.Id));
+    }
+
     [Fact]
     public void Search_category_favourites_and_sort()
     {
@@ -43,8 +56,8 @@ public sealed class OutfitGalleryTests
         Assert.Equal(["Lost Picture", "Winter Sweater"], OutfitGallery.Apply(Six(), new GalleryQuery(Category: "casual")).Select(o => o.Name));
         Assert.Equal(["Glamourer: Raid", "No Picture Yet"], OutfitGallery.Apply(Six(), new GalleryQuery(Category: "")).Select(o => o.Name));
         Assert.Equal(["Ball Gown"], OutfitGallery.Apply(Six(), new GalleryQuery(FavouritesOnly: true)).Select(o => o.Name));
-        Assert.Equal(6, OutfitGallery.Apply(Six(), new GalleryQuery(Sort: OutfitSort.Newest))[0].Id);
-        Assert.Equal(["Lost Picture", "Winter Sweater", "Ball Gown", "Beach Day", "Glamourer: Raid", "No Picture Yet"],
+        Assert.Equal([5L, 6L, 2L, 4L, 3L, 1L], OutfitGallery.Apply(Six(), new GalleryQuery(Sort: OutfitSort.Newest)).Select(o => o.Id)); // favourite first
+        Assert.Equal(["Ball Gown", "Lost Picture", "Winter Sweater", "Beach Day", "Glamourer: Raid", "No Picture Yet"],
             OutfitGallery.Apply(Six(), new GalleryQuery(Sort: OutfitSort.Category)).Select(o => o.Name));
     }
 

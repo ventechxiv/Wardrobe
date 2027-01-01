@@ -103,13 +103,14 @@ public sealed class OutfitFamilies(ISettingsStore settings)
             return families.FirstOrDefault(f => f.Variants.Contains(outfitId));
     }
 
-    /// <summary>Makes a new family from outfits (each leaves any family it was in). The first is the default.</summary>
-    public Task<OutfitFamily> CreateAsync(string name, IReadOnlyList<long> outfitIds, string? category = null, bool favourite = false)
+    /// <summary>Makes a new family from outfits (each leaves any family it was in). The first is the default.
+    /// Not starred itself: a starred outfit in it stars its card (<see cref="GalleryEntry.Favourite"/>).</summary>
+    public Task<OutfitFamily> CreateAsync(string name, IReadOnlyList<long> outfitIds, string? category = null)
         => outfitIds.Count == 0
             ? throw new ArgumentException("A family needs at least one outfit.", nameof(outfitIds))
-            : AfterLoad(() => CreateCore(name, outfitIds, category, favourite));
+            : AfterLoad(() => CreateCore(name, outfitIds, category));
 
-    private Task<OutfitFamily> CreateCore(string name, IReadOnlyList<long> outfitIds, string? category, bool favourite)
+    private Task<OutfitFamily> CreateCore(string name, IReadOnlyList<long> outfitIds, string? category)
     {
         OutfitFamily created;
         lock (gate)
@@ -117,8 +118,7 @@ public sealed class OutfitFamilies(ISettingsStore settings)
             var ids = outfitIds.Distinct().ToList();
             families = families.Select(f => Without(f, ids)).OfType<OutfitFamily>().ToList();
             var id = families.Count == 0 ? 1 : families.Max(f => f.Id) + 1;
-            created = new OutfitFamily(id, string.IsNullOrWhiteSpace(name) ? "Outfit family" : name.Trim(), ids, ids[0], null, category,
-                Favourite: favourite);
+            created = new OutfitFamily(id, string.IsNullOrWhiteSpace(name) ? "Outfit family" : name.Trim(), ids, ids[0], null, category);
             families.Add(created);
         }
 
@@ -142,7 +142,7 @@ public sealed class OutfitFamilies(ISettingsStore settings)
     {
         var family = FamilyOf(anchor.Id);
         if (family is null)
-            return CreateCore(anchor.Name, [anchor.Id, .. outfitIds.Where(i => i != anchor.Id)], anchor.Category, anchor.Favourite);
+            return CreateCore(anchor.Name, [anchor.Id, .. outfitIds.Where(i => i != anchor.Id)], anchor.Category);
         OutfitFamily updated;
         lock (gate)
         {
@@ -231,7 +231,7 @@ public sealed class OutfitFamilies(ISettingsStore settings)
 
     /// <summary>
     /// Gallery cards. Grouped: one card per family (search matches the family or any variant's name, tags, mods…; the category filter
-    /// matches the family's or any variant's category; sorting uses the family's name and category), showing the variant chosen in its
+    /// matches the family's or any variant's category; sorting uses the family's name and category, favourites first), showing the variant chosen in its
     /// dropdown, else the worn one, else the default. Expanded: every outfit on its own card, as before families.
     /// </summary>
     public static IReadOnlyList<GalleryEntry> Group(IReadOnlyList<Outfit> visible, IReadOnlyList<OutfitFamily> families, GalleryQuery q, bool grouped,
@@ -262,14 +262,15 @@ public sealed class OutfitFamilies(ISettingsStore settings)
         var words = q.Search.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var list = entries.Where(e => (!q.FavouritesOnly || e.Entry.Favourite)
                                       && (q.Category is null || CategoryMatches(e.Entry, q.Category))
-                                      && words.All(w => Matches(e.Entry, w)));
+                                      && words.All(w => Matches(e.Entry, w)))
+            .OrderByDescending(e => q.FavouritesFirst && e.Entry.Favourite);
         return (q.Sort switch
             {
-                OutfitSort.Newest => list.OrderByDescending(e => e.Created),
-                OutfitSort.RecentlyChanged => list.OrderByDescending(e => e.Updated),
-                OutfitSort.Category => list.OrderBy(e => e.Entry.Category is null ? 1 : 0).ThenBy(e => e.Entry.Category, StringComparer.OrdinalIgnoreCase)
+                OutfitSort.Newest => list.ThenByDescending(e => e.Created),
+                OutfitSort.RecentlyChanged => list.ThenByDescending(e => e.Updated),
+                OutfitSort.Category => list.ThenBy(e => e.Entry.Category is null ? 1 : 0).ThenBy(e => e.Entry.Category, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(e => e.Entry.Name, StringComparer.OrdinalIgnoreCase),
-                _ => list.OrderBy(e => e.Entry.Name, StringComparer.OrdinalIgnoreCase),
+                _ => list.ThenBy(e => e.Entry.Name, StringComparer.OrdinalIgnoreCase),
             })
             .ThenBy(e => e.Entry.Shown.Id).Select(e => e.Entry).ToList();
     }

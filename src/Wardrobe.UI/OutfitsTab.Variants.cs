@@ -49,19 +49,6 @@ public sealed partial class OutfitsTab
         ImGui.EndCombo();
     }
 
-    /// <summary>
-    /// The family card's star: on stars the family; off clears the family and its variants' own stars, since any of them keeps the
-    /// card starred.
-    /// </summary>
-    private async Task ToggleFamilyFavouriteAsync(GalleryEntry entry, OutfitFamily family)
-    {
-        var on = !entry.Favourite;
-        await families.SetFavouriteAsync(family.Id, on).ConfigureAwait(false);
-        if (!on)
-            foreach (var v in entry.Variants.Where(v => v.Favourite))
-                await outfits.SetFavouriteAsync(v.Id, false).ConfigureAwait(false);
-    }
-
     private void RequestDelete(GalleryEntry entry)
     {
         pendingDelete = entry.Shown.Id;
@@ -124,7 +111,7 @@ public sealed partial class OutfitsTab
                 if (others.Count > 0)
                     ImGui.Separator();
                 if (ImGui.MenuItem("Make Standalone Outfit"))
-                    Run(families.MoveAsync(o.Id, null), $"\"{o.Name}\" is a standalone outfit again");
+                    Run(FamilyStars.MakeStandaloneAsync(families, outfits, o.Id), $"\"{o.Name}\" is a standalone outfit again");
             }
 
             ImGui.EndMenu();
@@ -154,7 +141,7 @@ public sealed partial class OutfitsTab
         ImGui.SetNextItemWidth(420 * scale);
         ImGui.InputTextWithHint("##addvariantsearch", "Search outfits", ref addExistingSearch, 100);
         var candidates = OutfitGallery.Apply(outfits.VisibleOutfits().Where(x => x.Id != anchor.Id && family?.Variants.Contains(x.Id) != true),
-            new GalleryQuery(addExistingSearch));
+            new GalleryQuery(addExistingSearch, FavouritesFirst: false));
         if (ImGui.BeginChild("##addvariantlist", new Vector2(420 * scale, 240 * scale), true))
         {
             if (candidates.Count == 0)

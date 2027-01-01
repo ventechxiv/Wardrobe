@@ -409,3 +409,25 @@ Four more rounds by fresh reviewers after the first; the last one found nothing.
 - When a character gets another collection while automation is at work, "restore the look from before" puts back only the mods of the collection in use; the other one keeps what the outfit changed there (#86).
 - Two item changes onto the same item, with another item put on by hand in Glamourer in between: removing both can bring back the item from before the first one (#100).
 - Switching Wardrobe off at the character list leaves the heel offset it assigned: Simple Heels can only be asked to drop it while the character is there (#141).
+
+## 2027-01-01 — Starred outfits and mods first (1.3.3.0)
+
+Scope: the change itself and everything it touches, audited until a pass came back clean. Not run in game.
+
+### Fixed
+
+| # | Severity | Finding | Fix |
+|---|---|---|---|
+| 150 | Medium | A star click saved the whole outfit and so counted as an edit: sorted by "Recently edited", an un-starred outfit stayed in front, and Edit showed the click as "last changed". | The store sets only the star. Test `A_star_changes_nothing_else_about_an_outfit`. |
+| 151 | Low | Double-clicking a star could also star the card that moved into its place. | The second press of a double-click is ignored. |
+| 152 | Low | The pick lists for adding variants put starred outfits first without showing a star. | They stay in name order. |
+| 153 | Low | The table view of the mods showed no star, so starred mods seemed out of order. | A star before the name. |
+| 154 | Low | Un-ticking "Favourite family" in Manage Variants could leave the card starred, and the box could be empty on a starred card. Older bug. | The box shows and sets the same star as the card (`FamilyStars`). Test `A_family_star_goes_off_with_its_variants_stars_and_survives_ungrouping`. |
+| 155 | Low | A star clicked while the same outfit was being saved could be lost. Older bug. | Saving an existing outfit leaves the stored star alone. Checked in the test of #150. |
+| 156 | Low | "Ungroup Family" lost a star that only the family had. Older bug. | Its variants get the star. Same test as #154. |
+| 157 | Low | "Make Standalone" on the last variant lost a star that only the family had (#156 left this out). | The outfit gets the star, in both menus. Same test as #154. |
+| 158 | Low | A new family copied its outfit's star. Un-starring the outfit with variants not grouped left the copy, so the card stayed starred, and ungrouping starred every variant. | The copy is gone: the outfit's own star stars the card. Same test. Families made before keep their copied star until it is clicked on the card. |
+| 159 | Low | The first fix of #158 went too far: starring and un-starring one variant also removed a star put on the family itself. | An outfit's star changes only that outfit. |
+| 160 | Low | "Favourites" in the Studio's batch left out families whose card is starred. Older bug. | It takes what "favourites only" shows on the Outfits tab, with all variants. |
+| 161 | Low | #156 missed a family shared by two characters: the other character's starred variant kept this character's card from handing its star over. | The star goes to the variants on this character's card. Test `Ungrouping_keeps_the_star_of_this_characters_card_when_another_characters_variant_is_starred`. |
+| 162 | Low | The same gap for "Make Standalone" (#157): with another character's variant in the family, this character's last one lost the star. | "Last" now means the last one on this character's card. Same test as #161. |

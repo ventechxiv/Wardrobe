@@ -109,8 +109,14 @@ public interface IOutfitStore
 {
     Task<IReadOnlyList<Outfit>> GetAllAsync(CancellationToken ct = default);
 
-    /// <summary>Inserts (Id 0) or replaces an outfit; returns its id.</summary>
+    /// <summary>
+    /// Inserts (Id 0) or replaces an outfit; returns its id. The star of an existing outfit stays as stored (<see cref="SetFavouriteAsync"/>),
+    /// so a save that started before a star click does not take it back.
+    /// </summary>
     Task<long> SaveAsync(Outfit outfit, CancellationToken ct = default);
+
+    /// <summary>Sets only the star; the date of the last change stays. Nothing happens for an unknown id.</summary>
+    Task SetFavouriteAsync(long id, bool favourite, CancellationToken ct = default);
 
     Task DeleteAsync(long id, CancellationToken ct = default);
 }

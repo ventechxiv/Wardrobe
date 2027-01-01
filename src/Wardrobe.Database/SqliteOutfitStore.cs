@@ -72,7 +72,7 @@ public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
                       """
                     : """
                       UPDATE outfits SET name = $name, scope_json = $scope, design_id = $did, design_name = $dname, note = $note, updated_at = $now, profile_id = $profile,
-                          category = $cat, tags_json = $tags, image_file = $img, snapshot_json = $snap, favourite = $fav, picture_edit_json = $edit
+                          category = $cat, tags_json = $tags, image_file = $img, snapshot_json = $snap, picture_edit_json = $edit
                       WHERE id = $id RETURNING id;
                       """;
                 cmd.Parameters.AddWithValue("$id", outfit.Id);
@@ -118,6 +118,17 @@ public sealed class SqliteOutfitStore(WardrobeDatabase db) : IOutfitStore
 
             tx.Commit();
             return id;
+        }, ct);
+
+    public Task SetFavouriteAsync(long id, bool favourite, CancellationToken ct = default)
+        => Task.Run(() =>
+        {
+            using var c = db.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "UPDATE outfits SET favourite = $fav WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$fav", favourite ? 1 : 0);
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.ExecuteNonQuery();
         }, ct);
 
     public Task DeleteAsync(long id, CancellationToken ct = default)
